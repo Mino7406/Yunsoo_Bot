@@ -5,9 +5,17 @@ from dataclasses import dataclass
 
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData, build_prompt
+from bot.trigger import is_invocation, strip_invocation
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
+# instant reactions to a bare "하이 윤수" (user-specified feel), no LLM call
+GREETINGS = ("왜", "왜 이년아.", "왜 이씨1발아", "왜 날 부름", "뭐", "왜 불러 시1발", "ㅇ")
 log = logging.getLogger("yunsoo.responder")
+
+
+def is_bare_invocation(texts: list[str]) -> bool:
+    """True when the batch is just one '하이 윤수' with nothing else said."""
+    return len(texts) == 1 and is_invocation(texts[0]) and not strip_invocation(texts[0]).strip(" ~!.,?")
 
 
 @dataclass
@@ -59,6 +67,9 @@ class Responder:
         if not r.reply:
             return Outcome([], None, False)
         return Outcome(r.messages, self._gif(r.gif), False)
+
+    def greet(self) -> Outcome:
+        return Outcome([self._rng.choice(GREETINGS)], None, False)
 
     def farewell(self, history: list[ChatLine]) -> Outcome:
         try:

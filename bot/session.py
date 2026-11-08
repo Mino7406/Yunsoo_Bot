@@ -18,12 +18,15 @@ class ChannelSession:
         self._last_msg = 0.0
         self._deadline = 0.0
         self._immediate = False  # the call that opens a session is answered without waiting
+        self.start_id: int | None = None  # message that opened the current session
 
     def on_human_message(self, msg_id: int, invoked: bool) -> None:
         if not self.active and not invoked:
             return
         now = self._clock()
         self._immediate = not self.active and invoked
+        if self._immediate:
+            self.start_id = msg_id
         self.active = True
         self._pending.append(msg_id)
         self._last_msg = now

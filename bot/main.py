@@ -10,7 +10,7 @@ import discord
 
 from bot.llm import make_provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData
-from bot.responder import Outcome, Responder
+from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.trigger import is_invocation
 from config import load_config
@@ -77,13 +77,15 @@ class YunsooBot(discord.Client):
             session = self.sessions[message.channel.id] = self.make_session()
         session.on_human_message(message.id, invoked)
 
-    async def _history(self, channel, new_ids: frozenset[int] = frozenset()) -> list[ChatLine]:
+    async def _history(self, channel, new_ids: frozenset[int] = frozenset(),
+                       start_id: int | None = None) -> list[ChatLine]:
         msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
         msgs.reverse()
         lines = []
         for m in msgs:
             line = to_chat_line(m.author.id, m.author.display_name, _message_text(m), self.user.id, self.cfg.target_user_id)
             line.new = m.id in new_ids
+            line.session_start = m.id == start_id
             lines.append(line)
         return lines
 
@@ -112,7 +114,8 @@ class YunsooBot(discord.Client):
         if channel is None:
             return
         if session.is_expired():
-            outcome = await asyncio.to_thread(self.responder.farewell, await self._history(channel))
+            outcome = await asyncio.to_thread(self.responder.farewell,
+                                              await self._history(channel, start_id=session.start_id))
             await self._send(channel, outcome)
             session.end()
             log.info("session ended (idle) in %s; stats %s", channel_id, self.responder.stats)
@@ -120,10 +123,14 @@ class YunsooBot(discord.Client):
         batch = session.take_batch()
         if batch is None:
             return
-        started = time.monotonic()
-        async with channel.typing():  # "입력 중..." while the LLM thinks
-            outcome = await asyncio.to_thread(self.responder.respond, await self._history(channel, frozenset(batch)))
-        log.info("LLM took %.1fs", time.monotonic() - started)
+        history = await self._history(channel, frozenset(batch), session.start_id)
+        if is_bare_invocation([l.text for l in history if l.new]):
+            outcome = self.responder.greet()  # instant, no LLM
+        else:
+            started = time.monotonic()
+            async with channel.typing():  # "입력 중..." while the LLM thinks
+                outcome = await asyncio.to_thread(self.responder.respond, history)
+            log.info("LLM took %.1fs", time.monotonic() - started)
         await self._send(channel, outcome)
         if outcome.end_session:
             session.end()

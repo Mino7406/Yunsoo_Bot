@@ -94,3 +94,19 @@ def test_farewell_unavailable_uses_farewells():
     from bot.llm import LLMUnavailable
     out = responder(Fake(LLMUnavailable("503"))).farewell(HIST)
     assert out.messages == ["자러감 ㅂㅂ"] and out.end_session
+
+
+def test_greet_picks_from_user_given_reactions():
+    from bot.responder import GREETINGS
+    r = responder(Fake())  # no LLM call allowed
+    seen = {r.greet().messages[0] for _ in range(50)}
+    assert seen <= set(GREETINGS) and len(seen) > 2
+    assert {"왜", "왜 이년아.", "왜 이씨1발아"} <= set(GREETINGS)
+
+
+def test_is_bare_invocation():
+    from bot.responder import is_bare_invocation
+    assert is_bare_invocation(["하이 엄윤수"])
+    assert is_bare_invocation(["하이윤수!"])
+    assert not is_bare_invocation(["하이 윤수 점심 뭐먹냐"])
+    assert not is_bare_invocation(["하이 윤수", "점심 뭐먹냐"])

@@ -19,6 +19,7 @@ class ChatLine:
     text: str
     kind: Literal["human", "real_target", "bot"]
     new: bool = False  # arrived in the batch the bot is answering now
+    session_start: bool = False  # the 하이 윤수 message that opened this conversation
 
 
 @dataclass
@@ -112,6 +113,8 @@ def _gif_candidates(data: PersonaData, query: str) -> list[dict]:
 
 
 RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 아래 말투 설명서와 실제 대화 예시를 따라 윤수처럼 말해라.
+엄윤수, 우윤수, 윤수, 윤수봇은 전부 네 이름(별명)이다. "하이 엄윤수"는 친구가 너를 부르는 인사다 — 그 이름이나 "하이"를 낯선 말처럼 따지지 마라.
+"--- 여기서부터 지금 대화 ---" 위쪽은 지난 대화다. 지난 대화에서 네가 작별했던 건 이미 끝난 일이니, 지금 대화에만 반응해라.
 
 [출력 규칙]
 - JSON 하나만 출력: {"reply": true/false, "messages": ["메시지", ...], "gif": null 또는 아래 GIF 목록의 URL}
@@ -149,13 +152,18 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))
     system = "\n\n".join(parts)
 
-    convo = "\n".join(_render_line(l) for l in history)
+    rendered = []
+    for l in history:
+        if l.session_start:
+            rendered.append("--- 여기서부터 지금 대화 ---")
+        rendered.append(_render_line(l))
+    convo = "\n".join(rendered)
     if farewell:
         ask = "대화가 끊겼다. 윤수 말투로 짧게 작별 인사 한 마디 해라 (reply는 true)."
     else:
         ask = "▶ 새 메시지에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
         if any(l.new and is_invocation(l.text) for l in history):
-            ask = ("누가 '하이 윤수'처럼 너를 불렀다. 귀찮은 듯 툭 받아쳐라. 이런 느낌: "
+            ask = ("누가 '하이 윤수'처럼 너를 불렀다. 한 줄로 귀찮은 듯 툭 받아쳐라 (바로 작별하지 말 것). 이런 느낌: "
                    "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
                    "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)
     return system, f"[최근 대화]\n{convo}\n\n{ask}"

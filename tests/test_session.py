@@ -115,3 +115,13 @@ def test_invocation_while_active_still_debounced():
     c.t = 10
     s.on_human_message(2, invoked=True)
     assert s.take_batch() is None
+
+
+def test_session_remembers_start_message():
+    c, s = make()
+    s.on_human_message(7, invoked=True)
+    s.on_human_message(8, invoked=False)
+    assert s.start_id == 7
+    s.end()
+    s.on_human_message(9, invoked=True)
+    assert s.start_id == 9

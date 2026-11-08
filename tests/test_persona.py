@@ -107,3 +107,18 @@ def test_system_anchors_terse_style():
     assert "되묻지" in system            # no friendly follow-up questions
     assert "한 줄" in system             # mostly a single message
     assert "흠." in system and "ㅇㅇ" in system  # real short replies listed as an anchor
+
+
+def test_prompt_says_nicknames_are_its_own_name():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "하이 엄윤수", "human", new=True)])
+    assert "엄윤수" in system and "네 이름" in system
+
+
+def test_prompt_separates_current_conversation():
+    d = data()
+    hist = [ChatLine("윤수봇", "자러감 ㅃㅃ", "bot"),
+            ChatLine("민호", "하이 엄윤수", "human", new=True, session_start=True)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    before, after = prompt.split("--- 여기서부터 지금 대화 ---")
+    assert "자러감 ㅃㅃ" in before and "하이 엄윤수" in after
