@@ -95,7 +95,7 @@ class YunsooBot(discord.Client):
 
     def _settings_command(self) -> app_commands.Command:
         @app_commands.command(name="설정", description="윤수봇 GIF·이모지 설정 보기 / 바꾸기 (옵션 없이 쓰면 지금 설정 보기)")
-        @app_commands.describe(gif="GIF 보내기", gif_확률="GIF 보낼 확률 (%)", 이모지반응="친구 메시지에 이모지 반응 달기",
+        @app_commands.describe(gif="GIF 보내기", gif_확률="답장에 GIF가 붙을 확률 (%)", 이모지반응="친구 메시지에 이모지 반응 달기",
                                반응_확률="이모지 반응 확률 (%)", 이모지="답장에 이모지 쓰기")
         async def settings_cmd(interaction: discord.Interaction, gif: bool | None = None,
                                gif_확률: app_commands.Range[int, 0, 100] | None = None,

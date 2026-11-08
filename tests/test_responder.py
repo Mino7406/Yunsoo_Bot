@@ -50,8 +50,30 @@ def test_rate_limited_ends_session_with_quota_message():
 
 
 def test_unknown_gif_dropped():
-    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], "https://tenor.com/view/made-up-9")), gif_probability=1.0).respond(HIST)
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], "https://tenor.com/view/made-up-9")), gif_probability=0.0).respond(HIST)
     assert out.gif is None
+
+
+def test_model_picked_catalog_gif_always_sent():
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], "https://tenor.com/view/duck-1")), gif_probability=0.0).respond(HIST)
+    assert out.gif == "https://tenor.com/view/duck-1"
+
+
+def test_auto_gif_added_at_probability_when_model_picked_none():
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=1.0).respond(HIST)
+    assert out.gif == "https://tenor.com/view/duck-1"   # only catalog GIF
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=0.0).respond(HIST)
+    assert out.gif is None
+
+
+def test_auto_gif_prefers_context_match():
+    from bot.responder import pick_gif
+    import random as _r
+    gifs = {"u-cat": {"url": "u-cat", "slug": "oiia cat", "contexts": [], "count": 151},
+            "u-cinema": {"url": "u-cinema", "slug": "absolute cinema", "contexts": ["명작이네"], "count": 15}}
+    assert pick_gif(gifs, "이 영화 명작이네", _r.Random(0)) == "u-cinema"
+    picks = [pick_gif(gifs, "", _r.Random(i)) for i in range(50)]
+    assert picks.count("u-cat") > picks.count("u-cinema")   # no match -> weighted by his use count
 
 
 def test_known_gif_kept_when_probability_1():
@@ -114,7 +136,7 @@ def test_is_bare_invocation():
 
 def test_urls_inside_messages_are_checked_against_catalog():
     out = responder(Fake(LLMReply(True, ["ㅋㅋ", "https://tenor.com/view/fake-1", "봐라 https://evil.example/x"], None)),
-                    gif_probability=1.0).respond(HIST)
+                    gif_probability=0.0).respond(HIST)
     assert out.messages == ["ㅋㅋ", "봐라"] and out.gif is None
 
 

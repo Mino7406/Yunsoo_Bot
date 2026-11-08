@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import ChatLine, ExampleIndex, PersonaData, build_prompt
+from bot.persona import ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, retrieval_query
 from bot.trigger import is_invocation, strip_invocation
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
@@ -20,6 +20,17 @@ _URL_RE = re.compile(r"https?://\S+")
 def is_bare_invocation(texts: list[str]) -> bool:
     """True when the batch is just one '하이 윤수' with nothing else said."""
     return len(texts) == 1 and is_invocation(texts[0]) and not strip_invocation(texts[0]).strip(" ~!.,?")
+
+
+def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str:
+    """Best context match among 윤수's GIFs (slug + what was said when he sent it); no match -> weighted by his use."""
+    q = _bigrams(query)
+    scored = [(len(q & _bigrams(g["slug"] + " " + " ".join(g.get("contexts", [])))), url) for url, g in gifs.items()]
+    best = max(scored)[0] if scored else 0
+    if best > 0:
+        return rng.choice([url for score, url in scored if score == best])
+    urls = list(gifs)
+    return rng.choices(urls, weights=[gifs[u].get("count", 1) for u in urls])[0]
 
 
 @dataclass
@@ -53,11 +64,16 @@ class Responder:
                 return None
         return None
 
-    def _gif(self, url: str | None) -> str | None:
+    def _gif(self, url: str | None, history: list[ChatLine]) -> str | None:
+        """A catalog GIF the model picked is always sent; otherwise one of 윤수's GIFs is added at gif_probability."""
         s = self._data.settings
-        if not url or not s.get("gif_enabled") or url not in self._data.gifs:
+        if not s.get("gif_enabled") or not self._data.gifs:
             return None
-        return url if self._rng.random() < float(s.get("gif_probability", 0)) else None
+        if url and url in self._data.gifs:
+            return url
+        if self._rng.random() < float(s.get("gif_probability", 0)):
+            return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
+        return None
 
     def respond(self, history: list[ChatLine]) -> Outcome:
         try:
@@ -80,7 +96,7 @@ class Responder:
             text = _URL_RE.sub("", m).strip()
             if text:
                 messages.append(text)
-        return Outcome(messages, self._gif(gif_url), False)
+        return Outcome(messages, self._gif(gif_url, history), False)
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion) -> Outcome:
         """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat."""
