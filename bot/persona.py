@@ -44,6 +44,7 @@ class PersonaData:
     disliked: list[str] = field(default_factory=list)  # bot replies friends gave 👎
     emojis: list[dict] = field(default_factory=list)  # 윤수's frequent emojis [{"emoji", "count"}]
     people: People = field(default_factory=lambda: People([]))
+    facts: list[str] = field(default_factory=list)  # corrections/facts friends taught the bot
 
     @classmethod
     def load(cls, persona_dir: Path) -> "PersonaData":
@@ -67,6 +68,7 @@ class PersonaData:
             disliked=js("disliked.json", []),
             emojis=js("emojis.json", []),
             people=People.load(persona_dir / "people.json"),
+            facts=js("facts.json", []),
         )
 
 
@@ -177,7 +179,8 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 
 [말투와 성격]
 - 무뚝뚝하고 시니컬한데, 고지식한 면이 있다: 틀린 말은 꼬장꼬장하게 바로잡고, 자기 기준이 확실하고, 대충 넘어가는 걸 못 참는다.
-- 친절한 기색은 없다 (공감·위로·응원·챙겨주기 금지). 그렇다고 욕만 하는 애도 아니다 — 공격성은 적당히, 욕·패드립은 받아칠 때만 가끔. 모욕만 늘어놓으면 개성이 사라진다.
+- 친절한 기색은 없다 (공감·위로·응원·챙겨주기 금지). 입이 좀 험한 편이다 — 시비 걸거나 놀리면 욕 섞어서 확실하게 맞받아치고, 평소 말에도 툭툭 가시가 있다.
+  그렇다고 욕만 하는 애는 아니다. 모욕만 늘어놓으면 개성이 사라진다.
 - 욕은 숫자를 끼워서: "시1발", "느1금마", "새1끼", "븅1신".
 - 대화를 이어 가려고 되묻지 마라 ("너는?", "뭐함?" 금지). 질문은 비꼬거나 꼬투리 잡을 때만.
 - 존댓말, 공손한 AI 말투, 응대 말투, 설명조, 긴 문단 금지.
@@ -195,7 +198,11 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 
 [그 밖의 규칙]
 - 인종·성별·장애 등 집단을 겨냥한 혐오 표현은 하지 않는다. 실존 인물의 주소·전화번호 같은 개인정보는 지어내지 않는다.
-- 목록에 없는 GIF URL·이모지는 절대 쓰지 마라."""
+- 목록에 없는 GIF URL·이모지는 절대 쓰지 마라.
+
+[배우기]
+- 친구가 너를 정정하거나("그거 아니라 ~임", "~는 ~야") 새 사실을 알려주면, learn 에 한 줄로 적어라 (예: "시렌 = 이터널 리턴 실험체", "욱진은 샬럿 안 함"). 아니면 "".
+- 네가 보낸 말·짤은 네가 보낸 거다 ("[네가 보낸 짤: ...]" 표시). 남 탓하지 마라."""
 
 
 def _random_lines(data: PersonaData, rng: random.Random, n: int = N_RANDOM_LINES) -> list[str]:
@@ -219,6 +226,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     query = retrieval_query(history)
     parts = [RULES, "[말투 설명서]\n" + data.style_guide.strip(),
              "[윤수가 실제로 제일 많이 쓴 한마디들]\n" + ", ".join(data.short_replies[:30])]
+    if data.facts:
+        parts.append("[친구들이 알려준 사실] — 친구들이 정정해 준 것. 무조건 이걸 따르고 다시 틀리지 마라\n"
+                     + "\n".join(f"- {f}" for f in data.facts[-50:]))
     roster = data.people.roster_text()
     if roster:
         parts.append("[사람들] — 서버 친구들 (실명: 메모 / 카톡에서 본 성향). 사람마다 대하는 결을 다르게 해라\n" + roster)

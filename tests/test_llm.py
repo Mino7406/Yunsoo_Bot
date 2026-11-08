@@ -126,3 +126,8 @@ def test_gemini_server_error_exhausted_raises_unavailable(monkeypatch):
 def test_parse_reply_reads_reply_to_and_reaction():
     r = parse_reply('{"reply": true, "reply_to": 3, "messages": ["ㅇㅇ"], "gif": "", "reaction": "💀"}')
     assert r.reply_to == 3 and r.reaction == "💀" and r.gif is None
+
+
+def test_parse_reply_false_keeps_reaction_target():
+    r = parse_reply('{"reply": false, "reply_to": 2, "messages": [], "gif": "", "reaction": "💀"}')
+    assert r.reply is False and r.reaction == "💀" and r.reply_to == 2

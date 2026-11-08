@@ -11,21 +11,25 @@ from collections.abc import Callable
 import discord
 from discord import app_commands
 
-from bot.learning import LearnedStore, reaction_kind
+from bot.learning import FactStore, LearnedStore, reaction_kind
 from bot.llm import make_provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
-from bot.settings import apply_changes, format_settings, save_settings
+from bot.settings import save_settings
+from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
 from bot.trigger import is_dismissal, is_invocation, strip_invocation
 from config import load_config
-from persona.build import load_blocklist
+from persona.build import _slug as gif_slug, load_blocklist
+from persona.sources import TENOR_RE
 
 HISTORY_LIMIT = 20
 TICK_S = 0.25  # how often sessions are checked
 GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
-STATUS_TEXT = "✏️ 우윤수 보고 배우는 중..."
+TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
+MAX_CAPTIONS = 3  # images described per message
+STATUS_TEXT = "우윤수 보고 배우는 중...📖"
 log = logging.getLogger("yunsoo")
 
 
@@ -68,6 +72,41 @@ def strip_unusable_emojis(text: str, usable_ids: set[int]) -> str:
 _EMOJI_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
 
 
+def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
+    """Quote (Discord reply) only when it's not obvious who the answer is for: first exchange with that person,
+    someone else spoke after them, or the bot was last talking to someone else."""
+    idx = next((i for i, l in enumerate(history) if l.msg_id == target_id), None)
+    if idx is None:
+        return True
+    target = history[idx]
+    if any(l.kind != "bot" for l in history[idx + 1:]):
+        return True
+    bot_idx = next((i for i in range(idx - 1, -1, -1) if history[i].kind == "bot"), None)
+    if bot_idx is None:
+        return True
+    if any(l.author != target.author for l in history[bot_idx + 1:idx] if l.kind != "bot"):
+        return True
+    talked_to = next((history[i].author for i in range(bot_idx - 1, -1, -1) if history[i].kind != "bot"), None)
+    return talked_to != target.author
+
+
+def with_captions(text: str, captions: list[str]) -> str:
+    """Attach image descriptions to a chat line so the model (and later turns) know what was posted."""
+    tags = [f"[이미지: {c}]" if c else "[이미지]" for c in captions]
+    return " ".join(p for p in [text.strip(), *tags] if p)
+
+
+def describe_bot_gif(text: str, gifs: dict[str, dict]) -> str:
+    """The bot's own GIF messages are just links; show the model what it actually sent."""
+    url = text.strip()
+    g = gifs.get(url)
+    if g:
+        return f"[네가 보낸 짤: {g['slug']}]"
+    if TENOR_RE.fullmatch(url):
+        return f"[네가 보낸 짤: {gif_slug(url)}]"
+    return text
+
+
 def image_urls(m) -> list[str]:
     """Everything visual in a message the model can look at: photos, stickers, server emojis, GIF previews."""
     urls = [a.url for a in m.attachments if (a.content_type or "").startswith("image/")]
@@ -100,6 +139,8 @@ class YunsooBot(discord.Client):
         self.sessions: dict[int, ChannelSession] = {}  # one conversation mode per channel
         self.data = data
         self.store = store
+        self.facts: FactStore | None = None
+        self._captions: dict[int, list[str]] = {}  # message id -> image captions (kept for later turns)
         self._liked: set[int] = set()  # bot messages already learned from a like
         self._rng = random.Random()
         self.tree = app_commands.CommandTree(self)
@@ -110,24 +151,15 @@ class YunsooBot(discord.Client):
         self.loop.create_task(self._tick())
 
     def _settings_command(self) -> app_commands.Command:
-        @app_commands.command(name="설정", description="윤수봇 GIF·이모지 설정 보기 / 바꾸기 (옵션 없이 쓰면 지금 설정 보기)")
-        @app_commands.describe(gif="GIF 보내기", gif_확률="답장에 GIF가 붙을 확률 (%)", 이모지반응="친구 메시지에 이모지 반응 달기",
-                               반응_확률="이모지 반응 확률 (%)", 이모지="답장에 이모지 쓰기")
-        async def settings_cmd(interaction: discord.Interaction, gif: bool | None = None,
-                               gif_확률: app_commands.Range[int, 0, 100] | None = None,
-                               이모지반응: bool | None = None,
-                               반응_확률: app_commands.Range[int, 0, 100] | None = None,
-                               이모지: bool | None = None) -> None:
-            changed = any(v is not None for v in (gif, gif_확률, 이모지반응, 반응_확률, 이모지))
-            if changed:
-                new = apply_changes(self.data.settings, gif=gif, gif_percent=gif_확률, reaction=이모지반응,
-                                    reaction_percent=반응_확률, emoji=이모지)
+        @app_commands.command(name="설정", description="윤수봇 GIF·이모지 설정 (나만 보이는 설정창)")
+        async def settings_cmd(interaction: discord.Interaction) -> None:
+            async def save(new: dict) -> None:
                 self.data.settings.clear()
                 self.data.settings.update(new)  # same dict the responder reads
                 await asyncio.to_thread(save_settings, self.cfg.persona_dir / "settings.json", new)
                 log.info("settings changed by %s: %s", interaction.user, new)
-            head = "설정 바꿈 ㅇㅇ" if changed else "지금 설정"
-            await interaction.response.send_message(f"{head}\n{format_settings(self.data.settings)}")
+            s = dict(self.data.settings)
+            await interaction.response.send_message(embed=settings_embed(s), view=SettingsView(s, save), ephemeral=True)
         return settings_cmd
 
     async def on_ready(self) -> None:
@@ -227,27 +259,35 @@ class YunsooBot(discord.Client):
         bot_msg_ids = {m.id for m in msgs if m.author.id == self.user.id}
         lines = []
         for m in msgs:
-            line = to_chat_line(m.author.id, self._name(m.author), _message_text(m), self.user.id, self.cfg.target_user_id)
+            text = _message_text(m)
+            if m.author.id == self.user.id and self.data is not None:
+                text = describe_bot_gif(text, self.data.gifs)
+            elif m.id in new_ids and m.id not in self._captions:
+                urls = image_urls(m)[:MAX_CAPTIONS]
+                describe = getattr(self.responder._provider, "describe_image", None)
+                if urls and describe is not None:
+                    self._captions[m.id] = [await asyncio.to_thread(describe, u) for u in urls]
+            if m.id in self._captions:
+                text = with_captions("" if text in ("[사진/파일]", "[임베드]") else text, self._captions[m.id])
+            line = to_chat_line(m.author.id, self._name(m.author), text, self.user.id, self.cfg.target_user_id)
             line.new = m.id in new_ids
             line.session_start = m.id == start_id
             line.msg_id = m.id
             ref = m.reference.message_id if m.reference else None
             line.to_bot = m.author.id != self.user.id and (
                 ref in bot_msg_ids or self.user in m.mentions or "윤수봇" in (m.content or "") or is_invocation(m.content or ""))
-            if line.new:
-                line.images = image_urls(m)
             lines.append(line)
         return lines
 
-    async def _send(self, channel, outcome: Outcome) -> None:
+    async def _send(self, channel, outcome: Outcome, quote: bool = True) -> None:
         usable = self._usable_emoji_ids()
         texts = [t for t in (strip_unusable_emojis(m, usable) for m in outcome.messages) if t]
         target = channel.get_partial_message(outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else None
         for i, (text, delay) in enumerate(zip(texts, split_delays(texts))):
-            if delay:
-                async with channel.typing():
-                    await asyncio.sleep(delay)
-            if i == 0 and target is not None:
+            # '입력 중...' only once it is decided to speak (showing it and then staying silent looks like giving up)
+            async with channel.typing():
+                await asyncio.sleep(delay or TYPING_BEFORE_FIRST_S)
+            if i == 0 and target is not None and quote:
                 # a Discord reply ties the answer to the one person it is for
                 await channel.send(text, reference=target, mention_author=False)
             else:
@@ -306,10 +346,14 @@ class YunsooBot(discord.Client):
             log.info("game search (%s) took %.1fs", question.game, time.monotonic() - started)
         else:
             started = time.monotonic()
-            async with channel.typing():  # "입력 중..." while the LLM thinks
-                outcome = await asyncio.to_thread(self.responder.respond, history)
+            outcome = await asyncio.to_thread(self.responder.respond, history)
             log.info("LLM took %.1fs", time.monotonic() - started)
-        await self._send(channel, outcome)
+        if getattr(outcome, "learn", None) and self.facts is not None:
+            if await asyncio.to_thread(self.facts.add, outcome.learn):
+                self.data.facts = self.facts.facts
+                log.info("learned a fact: %s", outcome.learn)
+        quote = needs_reply_quote(history, outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else False
+        await self._send(channel, outcome, quote)
         if outcome.messages or outcome.gif:
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:
@@ -329,6 +373,7 @@ def main() -> None:
     store = LearnedStore(cfg.persona_dir / "learned.jsonl", index, load_blocklist())
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
     bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
+    bot.facts = FactStore(cfg.persona_dir / "facts.json")
     bot.run(cfg.discord_token, log_handler=None)
 
 

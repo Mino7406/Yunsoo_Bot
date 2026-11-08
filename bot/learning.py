@@ -65,3 +65,22 @@ class LearnedStore:
         with self._lock:
             self.disliked = (self.disliked + [text])[-MAX_DISLIKED:]
             self._disliked_path.write_text(json.dumps(self.disliked, ensure_ascii=False), encoding="utf-8")
+
+
+class FactStore:
+    """Things friends taught or corrected ("시렌은 이터널 리턴 실험체야") — shown in every prompt so it doesn't repeat the mistake."""
+
+    def __init__(self, path: Path, max_facts: int = 100):
+        self._path = path
+        self._max = max_facts
+        self._lock = threading.Lock()
+        self.facts: list[str] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    def add(self, fact: str) -> bool:
+        fact = " ".join(fact.split())[:120]
+        if not fact or fact in self.facts:
+            return False
+        with self._lock:
+            self.facts = (self.facts + [fact])[-self._max:]
+            self._path.write_text(json.dumps(self.facts, ensure_ascii=False), encoding="utf-8")
+        return True

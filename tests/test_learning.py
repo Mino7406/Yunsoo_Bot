@@ -60,3 +60,15 @@ def test_reaction_kind():
     assert reaction_kind("👍") == "like" and reaction_kind("🦆") == "like" and reaction_kind("😂") == "like"
     assert reaction_kind("👎") == "dislike"
     assert reaction_kind("❤️") is None
+
+
+def test_facts_saved_deduped_and_capped(tmp_path: Path):
+    from bot.learning import FactStore
+    fs = FactStore(tmp_path / "facts.json", max_facts=3)
+    fs.add("시렌 = 이터널 리턴 실험체")
+    fs.add("시렌 = 이터널 리턴 실험체")
+    for i in range(4):
+        fs.add(f"사실{i}")
+    assert fs.facts == ["사실1", "사실2", "사실3"]
+    assert json.loads((tmp_path / "facts.json").read_text(encoding="utf-8")) == fs.facts
+    assert FactStore(tmp_path / "facts.json").facts == fs.facts

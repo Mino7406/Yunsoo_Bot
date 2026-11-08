@@ -43,3 +43,19 @@ def test_choose_reaction_respects_switch_probability_and_usability():
     assert {choose_reaction(random.Random(i), on, emojis, set()) for i in range(30)} == {"🦆"}
     picks = {choose_reaction(random.Random(i), on, emojis, {862308255850168340}) for i in range(60)}
     assert picks == {"🦆", "<:stopass:862308255850168340>"}
+
+
+def test_settings_embed_shows_all_values():
+    from bot.settings_ui import settings_embed
+    e = settings_embed({**DEFAULTS, "gif_probability": 0.25, "reaction_enabled": False})
+    fields = {f.name: f.value for f in e.fields}
+    assert fields["GIF"] == "켜짐 · 25%"
+    assert fields["이모지 반응"] == "꺼짐 · 15%"
+    assert fields["답장에 이모지"] == "켜짐"
+
+
+def test_parse_percent():
+    from bot.settings_ui import parse_percent
+    assert parse_percent("30") == 30 and parse_percent(" 7% ") == 7
+    assert parse_percent("150") == 100 and parse_percent("-3") == 0
+    assert parse_percent("") is None and parse_percent("많이") is None

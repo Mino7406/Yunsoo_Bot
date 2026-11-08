@@ -17,6 +17,7 @@ class LLMReply:
     gif: str | None
     reply_to: int | None = None  # number of the ▶ message being answered
     reaction: str | None = None  # emoji to react to that message with
+    learn: str | None = None     # a fact a friend just taught/corrected, to remember
 
 
 @dataclass
@@ -38,6 +39,8 @@ class LLMUnavailable(Exception):
 
 
 SERVER_RETRY_DELAYS = (2.0, 5.0)
+CAPTION_PROMPT = ("디스코드 단톡방에 올라온 이미지(사진·짤·스티커·이모지)다. 뭐가 보이는지, 무슨 밈·분위기인지, "
+                  "글자가 있으면 그 글자까지 한국어 한 줄(40자 이내)로만 설명해라. 설명만 출력.")
 
 
 class Provider(Protocol):
@@ -55,15 +58,16 @@ def parse_reply(raw: str | None) -> LLMReply:
     if not isinstance(data, dict):
         lines = [l.strip() for l in raw.splitlines() if l.strip()]
         return LLMReply(True, lines[:MAX_MESSAGES], None)
-    if not data.get("reply"):
-        return LLMReply(False, [], None)
+    reply_to = data.get("reply_to")
+    reply_to = reply_to if isinstance(reply_to, int) else None
+    reaction = data.get("reaction") or None
+    reaction = reaction if isinstance(reaction, str) else None
+    learn = str(data.get("learn") or "").strip() or None
+    if not data.get("reply"):  # no words, but it may still react to the message or learn a correction
+        return LLMReply(False, [], None, reply_to, reaction, learn)
     msgs = [str(m).strip() for m in data.get("messages") or [] if str(m).strip()]
     gif = data.get("gif") or None
-    reply_to = data.get("reply_to")
-    reaction = data.get("reaction") or None
-    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None,
-                    reply_to if isinstance(reply_to, int) else None,
-                    reaction if isinstance(reaction, str) else None)
+    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn)
 
 
 def _name(value) -> str:
@@ -132,8 +136,9 @@ class ClaudeProvider:
             "messages": {"type": "array", "items": {"type": "string"}},
             "gif": {"type": "string"},
             "reaction": {"type": "string"},
+            "learn": {"type": "string"},
         },
-        "required": ["reply", "reply_to", "messages", "gif", "reaction"],
+        "required": ["reply", "reply_to", "messages", "gif", "reaction", "learn"],
         "additionalProperties": False,
     }
 
@@ -211,6 +216,22 @@ class ClaudeProvider:
         if not lines:
             raise LLMBlocked("empty output")
         return SearchAnswer(lines[:MAX_MESSAGES], source)
+
+
+    def describe_image(self, url: str) -> str:
+        """One short Korean caption for a photo/sticker/emoji/GIF preview, written into the chat history."""
+        import anthropic
+
+        try:
+            resp = self._client.messages.create(
+                model=self._model, max_tokens=512, output_config={"effort": "low"},
+                messages=[{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "url", "url": url}},
+                    {"type": "text", "text": CAPTION_PROMPT}]}],
+            )
+        except anthropic.APIError:
+            return ""
+        return " ".join("".join(b.text for b in resp.content if getattr(b, "type", "") == "text").split())[:80]
 
 
 def make_provider(cfg: Config) -> Provider:

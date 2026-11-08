@@ -226,3 +226,10 @@ def test_prompt_includes_people_roster():
     d.people = People([Person(1, "최욱진", "미친련", "욕 많음")])
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("최욱진", "ㅎㅇ", "human", new=True)])
     assert "[사람들]" in system and "최욱진: 미친련 / 욕 많음" in system
+
+
+def test_prompt_lists_facts_friends_taught():
+    d = data()
+    d.facts = ["시렌 = 이터널 리턴 실험체"]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
+    assert "[친구들이 알려준 사실]" in system and "시렌 = 이터널 리턴 실험체" in system

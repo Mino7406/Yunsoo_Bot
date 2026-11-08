@@ -112,3 +112,15 @@ def test_claude_sends_images_as_url_blocks():
     content = fm.calls[0]["messages"][0]["content"]
     assert content[0] == {"type": "image", "source": {"type": "url", "url": "https://cdn.discordapp.com/a.png"}}
     assert content[-1] == {"type": "text", "text": "prompt"}
+
+
+def test_claude_describe_image_returns_short_caption():
+    p, fm = provider(SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=" 핑크 머리 애니 캐릭터가 춤추는 짤 \n")]))
+    assert p.describe_image("https://cdn.discordapp.com/x.png") == "핑크 머리 애니 캐릭터가 춤추는 짤"
+    content = fm.calls[0]["messages"][0]["content"]
+    assert content[0] == {"type": "image", "source": {"type": "url", "url": "https://cdn.discordapp.com/x.png"}}
+
+
+def test_claude_describe_image_failure_returns_empty():
+    p, _ = provider(api_error(anthropic.BadRequestError, 400, "Could not fetch image"))
+    assert p.describe_image("https://cdn.discordapp.com/x.png") == ""

@@ -225,3 +225,23 @@ def test_pick_gif_no_match_returns_none():
     import random as _r
     gifs = {"u-cat": {"url": "u-cat", "slug": "oiia cat", "contexts": [], "count": 151}}
     assert pick_gif(gifs, "전혀 상관없는 말", _r.Random(0)) is None
+
+
+def test_no_gif_right_after_bot_sent_one():
+    h = [ChatLine("윤수봇", "[네가 보낸 짤: duck]", "bot", msg_id=5),
+         ChatLine("철수", "점심 뭐 먹냐", "human", new=True, msg_id=6)]
+    out = responder(Fake(LLMReply(True, ["ㅇㅇ"], "https://tenor.com/view/duck-1")), gif_probability=1.0).respond(h)
+    assert out.gif is None
+
+
+def test_reaction_only_when_model_skips_reply():
+    r = responder(Fake(LLMReply(False, [], None, reply_to=2, reaction="💀")))
+    r._data.emojis = [{"emoji": "💀", "count": 87}]
+    r._data.settings.update(reaction_enabled=True, reaction_probability=1.0)
+    out = r.respond(_hist())
+    assert out.messages == [] and out.reaction == "💀" and out.reply_to_id == 11
+
+
+def test_learned_fact_passed_through():
+    out = responder(Fake(LLMReply(True, ["아 그거 시렌이구나"], None, learn="시렌 = 이터널 리턴 실험체"))).respond(_hist())
+    assert out.learn == "시렌 = 이터널 리턴 실험체"

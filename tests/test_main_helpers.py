@@ -105,3 +105,39 @@ def test_image_urls_from_attachments_stickers_emojis_and_gif_embeds():
         "https://cdn.discordapp.com/emojis/1561614806392508496.png",
         "https://tenor/thumb.png",
     ]
+
+
+def test_reply_quote_only_when_needed():
+    from bot.main import needs_reply_quote
+    from bot.persona import ChatLine as L
+    # back-and-forth with the same person: bot, then their message -> plain message, no quote
+    h = [L("최욱진", "윤수 하이", "human", msg_id=1), L("윤수봇", "ㅎㅇ", "bot", msg_id=2), L("최욱진", "나 쌀숭이야?", "human", msg_id=3)]
+    assert not needs_reply_quote(h, 3)
+    # first time talking to this person -> quote
+    h = [L("최욱진", "윤수 하이", "human", msg_id=1)]
+    assert needs_reply_quote(h, 1)
+    # someone else spoke after the target -> quote so it's clear who it is for
+    h = [L("윤수봇", "ㅎㅇ", "bot", msg_id=2), L("최욱진", "뭐함", "human", msg_id=3), L("김성준", "ㅋㅋ", "human", msg_id=4)]
+    assert needs_reply_quote(h, 3)
+    # bot was last talking to someone else -> quote
+    h = [L("김성준", "야", "human", msg_id=1), L("윤수봇", "왜", "bot", msg_id=2), L("최욱진", "뭐함", "human", msg_id=3)]
+    assert needs_reply_quote(h, 3)
+
+
+def test_bot_gif_lines_render_as_what_it_sent():
+    from bot.main import describe_bot_gif
+    gifs = {"https://tenor.com/view/monkey-1": {"url": "https://tenor.com/view/monkey-1", "slug": "monkey 아아 그건 맞지", "contexts": [], "count": 3}}
+    assert describe_bot_gif("https://tenor.com/view/monkey-1", gifs) == "[네가 보낸 짤: monkey 아아 그건 맞지]"
+    assert describe_bot_gif("그냥 말", gifs) == "그냥 말"
+
+
+def test_with_captions():
+    from bot.main import with_captions
+    assert with_captions("이거 봐", ["핑크 머리 캐릭터 춤추는 짤"]) == "이거 봐 [이미지: 핑크 머리 캐릭터 춤추는 짤]"
+    assert with_captions("", ["원숭이", ""]) == "[이미지: 원숭이] [이미지]"
+    assert with_captions("ㅋㅋ", []) == "ㅋㅋ"
+
+
+def test_bot_gif_not_in_catalog_still_described_from_link():
+    from bot.main import describe_bot_gif
+    assert describe_bot_gif("https://tenor.com/view/viggle-monkey-%EA%B7%B8%EA%B1%B4-%EB%A7%9E%EC%A7%80-gif-123", {}) == "[네가 보낸 짤: viggle monkey 그건 맞지 gif]"

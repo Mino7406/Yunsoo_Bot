@@ -38,6 +38,7 @@ _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u2
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 2
 MAX_IMAGES = 3  # images per LLM call (cost)
+GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
 DROP_TRAILING_KK = 0.6  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
 
 
@@ -48,6 +49,7 @@ class Outcome:
     end_session: bool
     reply_to_id: int | None = None  # Discord message to reply to (ties the answer to one person)
     reaction: str | None = None     # emoji to react to that message with
+    learn: str | None = None        # fact a friend taught/corrected, to store
 
 
 class Responder:
@@ -83,6 +85,9 @@ class Responder:
         s = self._data.settings
         if not s.get("gif_enabled") or not self._data.gifs:
             return None
+        recent_bot = [l.text for l in history[-GIF_COOLDOWN_LINES:] if l.kind == "bot"]
+        if any(t.startswith("[네가 보낸 짤") or t.strip() in self._data.gifs for t in recent_bot):
+            return None  # just sent one: no GIF spam, never the same GIF twice in a row
         if self._rng.random() >= float(s.get("gif_probability", 0)):
             return None
         if url and url in self._data.gifs:
@@ -135,11 +140,12 @@ class Responder:
             self.stats["fallbacks"] += 1
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
         if not r.reply:
-            return Outcome([], None, False)
+            reaction = self._reaction(r.reaction)
+            return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         messages, url_in_text = self._clean_messages(r.messages)
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
         return Outcome(messages, self._gif(gif_url, history), False,
-                       self._reply_target(r, history), self._reaction(r.reaction))
+                       self._reply_target(r, history), self._reaction(r.reaction), r.learn)
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion) -> Outcome:
         """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat."""
