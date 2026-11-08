@@ -13,3 +13,15 @@ def test_invocations(text):
                                   "<@833362212914987028> 윤수", ""])
 def test_not_invocations(text):
     assert not is_invocation(text)
+
+
+@pytest.mark.parametrize("text", ["이제 꺼져", "꺼져", "꺼지셈", "꺼1져", "ㄲㅈ", "윤수 꺼져라", "이제 가라"])
+def test_dismissals(text):
+    from bot.trigger import is_dismissal
+    assert is_dismissal(text)
+
+
+@pytest.mark.parametrize("text", ["하이 윤수", "불 꺼져있음", "게임 꺼짐", "가자", "이제 가자", "뭐함"])
+def test_not_dismissals(text):
+    from bot.trigger import is_dismissal
+    assert not is_dismissal(text)

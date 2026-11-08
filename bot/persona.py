@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from bot.trigger import is_invocation, strip_invocation
+from bot.trigger import is_dismissal, is_invocation, strip_invocation
 
 N_EXAMPLES = 8
 N_GIFS = 15
@@ -212,6 +212,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     convo = "\n".join(rendered)
     if farewell:
         ask = "대화가 끊겼다. 윤수 말투로 짧게 작별 인사 한 마디 해라 (reply는 true)."
+        if any(l.new and is_dismissal(l.text) for l in history):
+            ask = ("친구가 너한테 꺼지라고 했다. 똑같이 '꺼져'라고만 하지 말고, 윤수답게 투덜대거나 쿨하게 퇴장하는 "
+                   "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
     else:
         ask = "▶ 새 메시지에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
         if any(l.new and is_invocation(l.text) for l in history):

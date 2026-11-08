@@ -155,3 +155,9 @@ def test_prompt_knows_game_slang():
     assert "이리" in system and "이터널 리턴" in system
     assert "워프" in system and "워프레임" in system
     assert "옵치" in system and "오버워치" in system
+
+
+def test_farewell_prompt_when_dismissed():
+    d = data()
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "이제 꺼져", "human", new=True)], farewell=True)
+    assert "꺼지라고" in prompt

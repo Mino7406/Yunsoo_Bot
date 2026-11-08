@@ -14,7 +14,7 @@ from bot.persona import ChatLine, ExampleIndex, PersonaData
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.gameinfo import detect_info_question
-from bot.trigger import is_invocation, strip_invocation
+from bot.trigger import is_dismissal, is_invocation, strip_invocation
 from config import load_config
 from persona.build import load_blocklist
 
@@ -179,6 +179,14 @@ class YunsooBot(discord.Client):
         history = await self._history(channel, frozenset(batch), session.start_id)
         new_texts = [l.text for l in history if l.new]
         question = detect_info_question(" ".join(strip_invocation(t) for t in new_texts))
+        if any(is_dismissal(t) for t in new_texts):
+            # "이제 꺼져": say bye in 윤수's voice and leave the conversation
+            async with channel.typing():
+                outcome = await asyncio.to_thread(self.responder.farewell, history)
+            await self._send(channel, outcome)
+            session.end()
+            log.info("session ended (dismissed) in %s", channel_id)
+            return
         if is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
         elif question is not None:
