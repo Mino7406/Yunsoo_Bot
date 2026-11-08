@@ -1,0 +1,67 @@
+"""Runtime settings (persona_data/settings.json), changed with the /설정 command."""
+import json
+import random
+import re
+from pathlib import Path
+
+DEFAULTS = {
+    "gif_enabled": True,
+    "gif_probability": 0.15,
+    "emoji_enabled": True,
+    "reaction_enabled": True,
+    "reaction_probability": 0.15,
+}
+_CUSTOM_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
+
+
+def load_settings(path: Path) -> dict:
+    stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {**DEFAULTS, **stored}
+
+
+def save_settings(path: Path, settings: dict) -> None:
+    path.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _pct(value: float) -> float:
+    return max(0.0, min(1.0, value / 100))
+
+
+def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | None = None,
+                  reaction: bool | None = None, reaction_percent: float | None = None,
+                  emoji: bool | None = None) -> dict:
+    s = dict(settings)
+    if gif is not None:
+        s["gif_enabled"] = gif
+    if gif_percent is not None:
+        s["gif_probability"] = _pct(gif_percent)
+    if reaction is not None:
+        s["reaction_enabled"] = reaction
+    if reaction_percent is not None:
+        s["reaction_probability"] = _pct(reaction_percent)
+    if emoji is not None:
+        s["emoji_enabled"] = emoji
+    return s
+
+
+def format_settings(s: dict) -> str:
+    def onoff(v: bool) -> str:
+        return "켜짐" if v else "꺼짐"
+    return (f"GIF: {onoff(s['gif_enabled'])} ({round(s['gif_probability'] * 100)}%)\n"
+            f"이모지 반응: {onoff(s['reaction_enabled'])} ({round(s['reaction_probability'] * 100)}%)\n"
+            f"글에 이모지 쓰기: {onoff(s['emoji_enabled'])}")
+
+
+def emoji_usable(emoji: str, usable_ids: set[int]) -> bool:
+    m = _CUSTOM_ID_RE.fullmatch(emoji)
+    return m is None or int(m.group(1)) in usable_ids
+
+
+def choose_reaction(rng: random.Random, settings: dict, emojis: list[dict], usable_ids: set[int]) -> str | None:
+    """Maybe pick one of 윤수's frequent emojis to react with (weighted by how often he used it)."""
+    if not settings.get("reaction_enabled") or rng.random() >= float(settings.get("reaction_probability", 0)):
+        return None
+    pool = [e for e in emojis if emoji_usable(e["emoji"], usable_ids)]
+    if not pool:
+        return None
+    return rng.choices([e["emoji"] for e in pool], weights=[e["count"] for e in pool])[0]

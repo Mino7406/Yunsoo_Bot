@@ -7,12 +7,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from bot.settings import load_settings
 from bot.trigger import is_dismissal, is_invocation, strip_invocation
 
 N_EXAMPLES = 8
 N_GIFS = 15
 N_RANDOM_LINES = 25
 N_LIKED = 8
+MIN_GIF_USES = 2
+MAX_GIFS = 30
 LEARNED_BOOST = 0.15  # liked bot replies and new real-윤수 lines win ties against old chat logs
 _COMMON_CUTOFF = 0.05  # ignore bigrams found in more than 5% of examples (too common to tell anything)
 
@@ -35,6 +38,7 @@ class PersonaData:
     gifs: dict[str, dict] = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
     disliked: list[str] = field(default_factory=list)  # bot replies friends gave 👎
+    emojis: list[dict] = field(default_factory=list)  # 윤수's frequent emojis [{"emoji", "count"}]
 
     @classmethod
     def load(cls, persona_dir: Path) -> "PersonaData":
@@ -53,10 +57,18 @@ class PersonaData:
             examples=jsonl("examples.jsonl") + jsonl("learned.jsonl"),
             short_replies=js("short_replies.json", ["ㅇㅇ"]) or ["ㅇㅇ"],
             farewells=js("farewells.json", ["ㅂㅂ"]) or ["ㅂㅂ"],
-            gifs={g["url"]: g for g in jsonl("gifs.jsonl")},
-            settings=js("settings.json", {"gif_enabled": True, "gif_probability": 0.15, "emoji_enabled": True}),
+            gifs=_favorite_gifs(jsonl("gifs.jsonl")),
+            settings=load_settings(persona_dir / "settings.json"),
             disliked=js("disliked.json", []),
+            emojis=js("emojis.json", []),
         )
+
+
+def _favorite_gifs(gifs: list[dict]) -> dict[str, dict]:
+    """Only GIFs 윤수 actually reused (2+ times), most used first. Old data without counts: keep all."""
+    if gifs and all("count" in g for g in gifs):
+        gifs = sorted((g for g in gifs if g["count"] >= MIN_GIF_USES), key=lambda g: -g["count"])[:MAX_GIFS]
+    return {g["url"]: g for g in gifs}
 
 
 def _bigrams(text: str) -> set[str]:
@@ -197,9 +209,14 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if lines:
         parts.append("[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
                      + "\n".join(f"- {l}" for l in lines))
+    if data.settings.get("emoji_enabled", True) and data.emojis:
+        parts.append("[윤수가 자주 쓰는 이모지] — 이모지는 이 중에서만, 가끔 쓴다\n"
+                     + " ".join(e["emoji"] for e in data.emojis))
+    else:
+        parts.append("[이모지] 이모지는 쓰지 마라.")
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
         gifs = "\n".join(f"- {g['url']} ({g['slug']})" for g in _gif_candidates(data, query))
-        parts.append("[GIF 목록]\n" + gifs)
+        parts.append("[GIF 목록 — 윤수가 실제로 자주 보낸 짤] 상황에 딱 맞으면 gif에 URL을 넣어라\n" + gifs)
     liked = [e for e in data.examples if e.get("source") == "liked"][-N_LIKED:]
     if liked and not farewell:
         parts.append("[친구들이 웃겼다고 한 네 답] — 이런 결로 받아치면 먹힌다 (그대로 베끼진 말고)\n"

@@ -16,6 +16,11 @@ HERE = Path(__file__).parent
 DEFAULT_SETTINGS = {"gif_enabled": True, "gif_probability": 0.15, "emoji_enabled": True}
 FAREWELL_RE = re.compile(r"ㅂㅂ|ㅅㄱ|잘자|자러|꺼져|ㅃㅇ|간다")
 _TENOR_ID_RE = re.compile(r"-?\d+$")
+CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
+UNICODE_EMOJI_RE = re.compile("[🌀-🫿☀-➿⭐⭕]")
+MIN_UNICODE_USES = 15
+MIN_CUSTOM_USES = 40
+MAX_EMOJIS = 20
 
 
 def load_blocklist(path: Path = HERE / "blocklist.txt") -> list[str]:
@@ -83,10 +88,20 @@ def build(kakao: Path | None, discord: list[Path], out: Path) -> dict[str, int]:
     gifs: dict[str, dict] = {}
     for t in turns:
         for url in t.gifs:
-            g = gifs.setdefault(url, {"url": url, "slug": _slug(url), "contexts": []})
+            g = gifs.setdefault(url, {"url": url, "slug": _slug(url), "contexts": [], "count": 0})
+            g["count"] += 1
             if t.context and len(g["contexts"]) < 3:
                 g["contexts"].append(t.context[-1].text)
-    _write_jsonl(out / "gifs.jsonl", list(gifs.values()))
+    _write_jsonl(out / "gifs.jsonl", sorted(gifs.values(), key=lambda g: -g["count"]))
+
+    emoji_uses: Counter[str] = Counter()
+    for t in turns:
+        for m in t.reply:
+            emoji_uses.update(CUSTOM_EMOJI_RE.findall(m))
+            emoji_uses.update(UNICODE_EMOJI_RE.findall(CUSTOM_EMOJI_RE.sub("", m)))
+    emojis = [{"emoji": e, "count": c} for e, c in emoji_uses.most_common()
+              if c >= (MIN_CUSTOM_USES if e.startswith("<") else MIN_UNICODE_USES)][:MAX_EMOJIS]
+    (out / "emojis.json").write_text(json.dumps(emojis, ensure_ascii=False), encoding="utf-8")
 
     if not (out / "settings.json").exists():
         (out / "settings.json").write_text(json.dumps(DEFAULT_SETTINGS, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -94,7 +109,7 @@ def build(kakao: Path | None, discord: list[Path], out: Path) -> dict[str, int]:
         shutil.copy(HERE / "style_guide.template.md", out / "style_guide.md")
 
     return {"examples": len(examples), "holdout": len(holdout), "short_replies": len(short),
-            "farewells": len(bye), "gifs": len(gifs)}
+            "farewells": len(bye), "gifs": len(gifs), "emojis": len(emojis)}
 
 
 def main() -> None:

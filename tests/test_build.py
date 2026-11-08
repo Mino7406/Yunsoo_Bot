@@ -66,7 +66,7 @@ def test_gifs_slug(tmp_path):
                              "text": "https://tenor.com/view/angry-duck-quack-12345"}, ensure_ascii=False) + "\n", encoding="utf-8")
     build(None, [d], tmp_path / "out")
     gifs = read_jsonl(tmp_path / "out" / "gifs.jsonl")
-    assert gifs == [{"url": "https://tenor.com/view/angry-duck-quack-12345", "slug": "angry duck quack", "contexts": ["화났냐"]}]
+    assert gifs == [{"url": "https://tenor.com/view/angry-duck-quack-12345", "slug": "angry duck quack", "contexts": ["화났냐"], "count": 1}]
 
 
 def test_short_replies_and_farewells(tmp_path):
@@ -81,3 +81,26 @@ def test_short_replies_and_farewells(tmp_path):
 def test_gifs_slug_url_decoded():
     from persona.build import _slug
     assert _slug("https://tenor.com/view/%EC%97%84%EC%A4%80%EC%8B%9D-umjunsik-gif-2575") == "엄준식 umjunsik gif"
+
+
+def _discord(path, texts):
+    rows = [{"time": f"2021-01-{1 + i // 24:02d}T{i % 24:02d}:00:00+00:00", "context": [{"author": "a", "is_target": False, "text": "q"}], "text": t}
+            for i, t in enumerate(texts)]
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_gifs_have_use_counts(tmp_path):
+    d = _discord(tmp_path / "d.jsonl", ["https://tenor.com/view/oiia-cat-1"] * 3 + ["https://tenor.com/view/once-2"])
+    build(None, [d], tmp_path / "out")
+    gifs = {g["url"]: g["count"] for g in read_jsonl(tmp_path / "out" / "gifs.jsonl")}
+    assert gifs == {"https://tenor.com/view/oiia-cat-1": 3, "https://tenor.com/view/once-2": 1}
+
+
+def test_emojis_json_lists_his_frequent_emojis(tmp_path):
+    texts = ["🦆"] * 20 + ["ㅋㅋ 💀"] * 16 + ["😊"] * 2 + ["<:stopass:862308255850168340>"] * 45 + ["<:rare:1>"] * 3
+    build(None, [_discord(tmp_path / "d.jsonl", texts)], tmp_path / "out")
+    emojis = json.loads((tmp_path / "out" / "emojis.json").read_text(encoding="utf-8"))
+    names = [e["emoji"] for e in emojis]
+    assert names[:3] == ["<:stopass:862308255850168340>", "🦆", "💀"]
+    assert "😊" not in names and "<:rare:1>" not in names

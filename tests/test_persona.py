@@ -188,3 +188,26 @@ def test_prompt_shows_recent_liked_replies():
         {"context": [{"author": "민호", "text": "느금마", "is_target": False}], "reply": ["반응좋았던답"], "gifs": [], "source": "liked"}]
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
     assert "[친구들이 웃겼다고 한 네 답]" in system and "반응좋았던답" in system
+
+
+def test_load_keeps_only_his_frequent_gifs(tmp_path):
+    import json as _j
+    (tmp_path / "style_guide.md").write_text("SG", encoding="utf-8")
+    (tmp_path / "examples.jsonl").write_text("", encoding="utf-8")
+    gifs = [{"url": f"u{i}", "slug": "s", "contexts": [], "count": c} for i, c in enumerate([151, 15, 2, 1, 1])]
+    (tmp_path / "gifs.jsonl").write_text("\n".join(_j.dumps(g) for g in gifs), encoding="utf-8")
+    (tmp_path / "emojis.json").write_text('[{"emoji": "🦆", "count": 742}]', encoding="utf-8")
+    d = PersonaData.load(tmp_path)
+    assert set(d.gifs) == {"u0", "u1", "u2"}
+    assert d.emojis == [{"emoji": "🦆", "count": 742}]
+    assert d.settings["reaction_enabled"] is True   # defaults merged
+
+
+def test_prompt_lists_only_his_emojis_or_forbids_them():
+    d = data()
+    d.emojis = [{"emoji": "🦆", "count": 742}, {"emoji": "💀", "count": 87}]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
+    assert "[윤수가 자주 쓰는 이모지]" in system and "💀" in system
+    d.settings["emoji_enabled"] = False
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
+    assert "이모지는 쓰지 마라" in system

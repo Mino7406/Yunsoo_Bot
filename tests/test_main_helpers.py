@@ -81,3 +81,9 @@ def test_bare_invocation_is_greeted_right_away_with_typing():
     assert events[0] == "typing"
     assert events[1][0] == "send" and events[1][1] in GREETINGS
     assert bot.sessions[5].active and bot.sessions[5].take_batch() is None  # tick won't answer it twice
+
+
+def test_strip_unusable_custom_emojis():
+    from bot.main import strip_unusable_emojis
+    assert strip_unusable_emojis("ㅋㅋ <:stopass:862308255850168340> 🦆", set()) == "ㅋㅋ 🦆"
+    assert strip_unusable_emojis("<:stopass:862308255850168340>", {862308255850168340}) == "<:stopass:862308255850168340>"

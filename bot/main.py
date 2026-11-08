@@ -2,17 +2,21 @@
 import asyncio
 import logging
 import os
+import random
+import re
 import sys
 import time
 from collections.abc import Callable
 
 import discord
+from discord import app_commands
 
 from bot.learning import LearnedStore, reaction_kind
 from bot.llm import make_provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
+from bot.settings import apply_changes, choose_reaction, format_settings, save_settings
 from bot.gameinfo import detect_info_question
 from bot.trigger import is_dismissal, is_invocation, strip_invocation
 from config import load_config
@@ -51,6 +55,15 @@ def parse_timeout_range(value: str) -> tuple[float, float]:
     return (lo, hi)
 
 
+_CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:(\d+)>")
+
+
+def strip_unusable_emojis(text: str, usable_ids: set[int]) -> str:
+    """Server emojis from a server the bot isn't in would show as raw text; drop them."""
+    cleaned = _CUSTOM_EMOJI_RE.sub(lambda m: m.group(0) if int(m.group(1)) in usable_ids else "", text)
+    return " ".join(cleaned.split())
+
+
 def _message_text(m: discord.Message) -> str:
     parts = [m.content] if m.content else []
     parts += ["[사진/파일]" for _ in m.attachments]
@@ -72,13 +85,60 @@ class YunsooBot(discord.Client):
         self.data = data
         self.store = store
         self._liked: set[int] = set()  # bot messages already learned from a like
+        self._rng = random.Random()
+        self.tree = app_commands.CommandTree(self)
+        self._synced = False
 
     async def setup_hook(self) -> None:
+        self.tree.add_command(self._settings_command())
         self.loop.create_task(self._tick())
+
+    def _settings_command(self) -> app_commands.Command:
+        @app_commands.command(name="설정", description="윤수봇 GIF·이모지 설정 보기 / 바꾸기 (옵션 없이 쓰면 지금 설정 보기)")
+        @app_commands.describe(gif="GIF 보내기", gif_확률="GIF 보낼 확률 (%)", 이모지반응="친구 메시지에 이모지 반응 달기",
+                               반응_확률="이모지 반응 확률 (%)", 이모지="답장에 이모지 쓰기")
+        async def settings_cmd(interaction: discord.Interaction, gif: bool | None = None,
+                               gif_확률: app_commands.Range[int, 0, 100] | None = None,
+                               이모지반응: bool | None = None,
+                               반응_확률: app_commands.Range[int, 0, 100] | None = None,
+                               이모지: bool | None = None) -> None:
+            changed = any(v is not None for v in (gif, gif_확률, 이모지반응, 반응_확률, 이모지))
+            if changed:
+                new = apply_changes(self.data.settings, gif=gif, gif_percent=gif_확률, reaction=이모지반응,
+                                    reaction_percent=반응_확률, emoji=이모지)
+                self.data.settings.clear()
+                self.data.settings.update(new)  # same dict the responder reads
+                await asyncio.to_thread(save_settings, self.cfg.persona_dir / "settings.json", new)
+                log.info("settings changed by %s: %s", interaction.user, new)
+            head = "설정 바꿈 ㅇㅇ" if changed else "지금 설정"
+            await interaction.response.send_message(f"{head}\n{format_settings(self.data.settings)}")
+        return settings_cmd
 
     async def on_ready(self) -> None:
         log.info("logged in as %s; places %s; model %s/%s", self.user, sorted(self.cfg.bot_channel_ids),
                  self.cfg.llm_provider, self.cfg.llm_model)
+        if not self._synced:
+            self._synced = True
+            for guild in self.guilds:  # per-server sync shows the command right away
+                if guild.id in self.cfg.bot_channel_ids or any(c.id in self.cfg.bot_channel_ids for c in guild.channels):
+                    try:
+                        self.tree.copy_global_to(guild=guild)
+                        await self.tree.sync(guild=guild)
+                        log.info("slash commands synced to %s", guild.name)
+                    except Exception:
+                        log.exception("command sync failed for %s", guild.name)
+
+    def _usable_emoji_ids(self) -> set[int]:
+        return {e.id for e in self.emojis}
+
+    async def _maybe_react(self, message: discord.Message) -> None:
+        emoji = choose_reaction(self._rng, self.data.settings, self.data.emojis, self._usable_emoji_ids())
+        if emoji is None:
+            return
+        try:
+            await message.add_reaction(emoji)
+        except Exception:
+            log.warning("could not react with %s", emoji)
 
     async def _context_before(self, channel, message, limit: int = 6) -> list[dict]:
         msgs = [m async for m in channel.history(limit=limit, before=message)]
@@ -134,6 +194,8 @@ class YunsooBot(discord.Client):
         if not was_active and invoked and is_bare_invocation([message.content]):
             session.take_batch()  # answered right here, not by the tick loop
             asyncio.create_task(self._greet(message.channel))
+        elif session.active and self.data is not None:
+            asyncio.create_task(self._maybe_react(message))
 
     async def _greet(self, channel) -> None:
         """Bare '하이 윤수': show '입력 중...' for a moment, then a canned 윤수 reaction. No history fetch, no LLM."""
@@ -157,7 +219,9 @@ class YunsooBot(discord.Client):
         return lines
 
     async def _send(self, channel, outcome: Outcome) -> None:
-        for text, delay in zip(outcome.messages, split_delays(outcome.messages)):
+        usable = self._usable_emoji_ids()
+        texts = [t for t in (strip_unusable_emojis(m, usable) for m in outcome.messages) if t]
+        for text, delay in zip(texts, split_delays(texts)):
             if delay:
                 async with channel.typing():
                     await asyncio.sleep(delay)
