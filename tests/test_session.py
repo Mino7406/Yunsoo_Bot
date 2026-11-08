@@ -1,0 +1,79 @@
+import random
+
+from bot.session import ChannelSession
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def make():
+    c = Clock()
+    return c, ChannelSession(clock=c, rng=random.Random(0))
+
+
+def test_inactive_ignores_plain_messages():
+    c, s = make()
+    s.on_human_message(1, invoked=False)
+    c.t = 10
+    assert not s.active
+    assert s.take_batch() is None
+
+
+def test_invocation_then_debounce():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    c.t = 2
+    s.on_human_message(2, invoked=False)
+    c.t = 5
+    assert s.take_batch() is None
+    c.t = 6.1
+    assert s.take_batch() == [1, 2]
+    assert s.take_batch() is None
+
+
+def test_burst_one_batch():
+    c, s = make()
+    s.on_human_message(0, invoked=True)
+    batches = []
+    for i in range(1, 30):
+        c.t = float(i)
+        s.on_human_message(i, invoked=False)
+        if (b := s.take_batch()) is not None:
+            batches.append(b)
+    assert batches == []
+    c.t = 29 + 4
+    assert s.take_batch() == list(range(30))
+
+
+def test_timeout_range():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    c.t = 299
+    assert not s.is_expired()
+    c.t = 600
+    assert s.is_expired()
+
+
+def test_message_extends_timeout():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    c.t = 290
+    s.on_human_message(2, invoked=False)
+    c.t = 590
+    assert not s.is_expired()
+
+
+def test_end_resets():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    s.end()
+    assert not s.active
+    s.on_human_message(2, invoked=False)
+    c.t = 10
+    assert s.take_batch() is None
+    assert not s.is_expired()
