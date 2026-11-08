@@ -109,7 +109,54 @@ class GeminiProvider:
         return parse_reply(getattr(resp, "text", None))
 
 
+class ClaudeProvider:
+    """Anthropic Messages API. Structured JSON output, low effort (short chat replies)."""
+
+    SCHEMA = {
+        "type": "object",
+        "properties": {
+            "reply": {"type": "boolean"},
+            "messages": {"type": "array", "items": {"type": "string"}},
+            "gif": {"type": "string"},
+        },
+        "required": ["reply", "messages", "gif"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self, api_key: str, model: str, client=None):
+        import anthropic
+
+        self._model = model
+        self._client = client or anthropic.Anthropic(api_key=api_key)
+
+    def generate(self, system: str, prompt: str) -> LLMReply:
+        import anthropic
+
+        try:
+            resp = self._client.messages.create(
+                model=self._model,
+                max_tokens=2048,
+                system=system,
+                messages=[{"role": "user", "content": prompt}],
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": self.SCHEMA}},
+            )
+        except anthropic.RateLimitError as e:
+            raise LLMRateLimited(str(e)) from e
+        except anthropic.BadRequestError as e:
+            if "credit balance" in str(e).lower():
+                raise LLMRateLimited(str(e)) from e
+            raise
+        except (anthropic.InternalServerError, anthropic.APIConnectionError) as e:
+            raise LLMUnavailable(str(e)) from e
+        if resp.stop_reason == "refusal":
+            raise LLMBlocked("refusal")
+        text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+        return parse_reply(text)
+
+
 def make_provider(cfg: Config) -> Provider:
     if cfg.llm_provider == "gemini":
         return GeminiProvider(cfg.gemini_api_key, cfg.llm_model)
+    if cfg.llm_provider == "claude":
+        return ClaudeProvider(cfg.anthropic_api_key, cfg.llm_model)
     raise ValueError(f"unknown LLM_PROVIDER: {cfg.llm_provider}")

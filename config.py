@@ -7,10 +7,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
+DEFAULT_MODELS = {"gemini": "gemini-3.5-flash", "claude": "claude-haiku-5-5"}
+
+
 @dataclass(frozen=True)
 class Config:
     discord_token: str
     gemini_api_key: str
+    anthropic_api_key: str
     llm_provider: str
     llm_model: str
     bot_channel_id: int
@@ -22,11 +26,13 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     if env is None:
         load_dotenv(".env")
         env = os.environ
+    provider = env.get("LLM_PROVIDER", "").strip() or "gemini"
     return Config(
         discord_token=env.get("DISCORD_TOKEN", "").strip(),
         gemini_api_key=env.get("GEMINI_API_KEY", "").strip(),
-        llm_provider=env.get("LLM_PROVIDER", "").strip() or "gemini",
-        llm_model=env.get("LLM_MODEL", "").strip() or "gemini-3.5-flash",
+        anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip(),
+        llm_provider=provider,
+        llm_model=env.get("LLM_MODEL", "").strip() or DEFAULT_MODELS.get(provider, ""),
         bot_channel_id=int(env.get("BOT_CHANNEL_ID", "").strip() or 512513778663817253),
         target_user_id=int(env.get("TARGET_USER_ID", "").strip() or 339993938679169024),
         persona_dir=Path(env.get("PERSONA_DIR", "").strip() or "persona_data"),
