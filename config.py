@@ -17,7 +17,7 @@ class Config:
     anthropic_api_key: str
     llm_provider: str
     llm_model: str
-    bot_channel_id: int
+    bot_channel_ids: frozenset[int]  # channel IDs and/or whole-server (guild) IDs
     target_user_id: int
     persona_dir: Path
 
@@ -33,7 +33,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip(),
         llm_provider=provider,
         llm_model=env.get("LLM_MODEL", "").strip() or DEFAULT_MODELS.get(provider, ""),
-        bot_channel_id=int(env.get("BOT_CHANNEL_ID", "").strip() or 512513778663817253),
+        bot_channel_ids=frozenset(int(x) for x in (env.get("BOT_CHANNEL_ID", "").strip() or "512513778663817253")
+                                  .replace(" ", "").split(",") if x),
         target_user_id=int(env.get("TARGET_USER_ID", "").strip() or 339993938679169024),
         persona_dir=Path(env.get("PERSONA_DIR", "").strip() or "persona_data"),
     )

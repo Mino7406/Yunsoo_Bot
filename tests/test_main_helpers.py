@@ -1,4 +1,4 @@
-from bot.main import parse_timeout_range, split_delays, to_chat_line
+from bot.main import is_allowed, parse_timeout_range, split_delays, to_chat_line
 
 
 def test_to_chat_line_kinds():
@@ -17,3 +17,11 @@ def test_split_delays_caps_at_4():
 def test_parse_timeout_range():
     assert parse_timeout_range("") == (300.0, 600.0)
     assert parse_timeout_range("20,30") == (20.0, 30.0)
+
+
+def test_is_allowed_by_channel_or_guild():
+    allowed = frozenset({10, 99})
+    assert is_allowed(10, 1, allowed)        # channel id listed
+    assert is_allowed(5, 99, allowed)        # whole server listed
+    assert not is_allowed(5, 1, allowed)
+    assert not is_allowed(5, None, allowed)  # DM
