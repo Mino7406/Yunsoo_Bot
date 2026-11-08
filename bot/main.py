@@ -1,0 +1,120 @@
+"""Discord entry point: python -m bot.main"""
+import asyncio
+import logging
+import os
+import sys
+
+import discord
+
+from bot.llm import make_provider
+from bot.persona import ChatLine, ExampleIndex, PersonaData
+from bot.responder import Outcome, Responder
+from bot.session import ChannelSession
+from bot.trigger import is_invocation
+from config import load_config
+
+HISTORY_LIMIT = 20
+log = logging.getLogger("yunsoo")
+
+
+def to_chat_line(author_id: int, author_name: str, text: str, bot_id: int, target_id: int) -> ChatLine:
+    kind = "bot" if author_id == bot_id else "real_target" if author_id == target_id else "human"
+    return ChatLine(author_name, text, kind)
+
+
+def split_delays(messages: list[str]) -> list[float]:
+    return [min(4.0, 0.6 + 0.08 * len(m)) for m in messages]
+
+
+def parse_timeout_range(value: str) -> tuple[float, float]:
+    if not value.strip():
+        return (300.0, 600.0)
+    lo, hi = (float(x) for x in value.split(","))
+    return (lo, hi)
+
+
+def _message_text(m: discord.Message) -> str:
+    parts = [m.content] if m.content else []
+    parts += ["[사진/파일]" for _ in m.attachments]
+    parts += [f"[스티커:{s.name}]" for s in m.stickers]
+    return " ".join(parts) or "[임베드]"
+
+
+class YunsooBot(discord.Client):
+    def __init__(self, cfg, responder: Responder, session: ChannelSession):
+        intents = discord.Intents.default()
+        intents.message_content = True
+        super().__init__(intents=intents)
+        self.cfg = cfg
+        self.responder = responder
+        self.session = session
+
+    async def setup_hook(self) -> None:
+        self.loop.create_task(self._tick())
+
+    async def on_ready(self) -> None:
+        log.info("logged in as %s; channel %s; model %s/%s", self.user, self.cfg.bot_channel_id,
+                 self.cfg.llm_provider, self.cfg.llm_model)
+
+    async def on_message(self, message: discord.Message) -> None:
+        if message.author.bot or message.channel.id != self.cfg.bot_channel_id:
+            return
+        self.session.on_human_message(message.id, is_invocation(message.content))
+
+    async def _history(self, channel) -> list[ChatLine]:
+        msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
+        msgs.reverse()
+        return [to_chat_line(m.author.id, m.author.display_name, _message_text(m),
+                             self.user.id, self.cfg.target_user_id) for m in msgs]
+
+    async def _send(self, channel, outcome: Outcome) -> None:
+        for text, delay in zip(outcome.messages, split_delays(outcome.messages)):
+            async with channel.typing():
+                await asyncio.sleep(delay)
+            await channel.send(text)
+        if outcome.gif:
+            await channel.send(outcome.gif)
+
+    async def _tick(self) -> None:
+        await self.wait_until_ready()
+        while not self.is_closed():
+            try:
+                await self._step()
+            except Exception:
+                log.exception("tick failed")
+                self.session.end()
+            await asyncio.sleep(1)
+
+    async def _step(self) -> None:
+        channel = self.get_channel(self.cfg.bot_channel_id)
+        if channel is None:
+            return
+        if self.session.is_expired():
+            outcome = await asyncio.to_thread(self.responder.farewell, await self._history(channel))
+            await self._send(channel, outcome)
+            self.session.end()
+            log.info("session ended (idle); stats %s", self.responder.stats)
+            return
+        if self.session.take_batch() is None:
+            return
+        outcome = await asyncio.to_thread(self.responder.respond, await self._history(channel))
+        await self._send(channel, outcome)
+        if outcome.end_session:
+            self.session.end()
+        log.info("replied %d msg(s), gif=%s; stats %s", len(outcome.messages), bool(outcome.gif), self.responder.stats)
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = load_config()
+    if not cfg.discord_token:
+        sys.exit(".env 에 DISCORD_TOKEN 을 넣어 주세요.")
+    data = PersonaData.load(cfg.persona_dir)
+    responder = Responder(data, ExampleIndex(data.examples), make_provider(cfg))
+    session = ChannelSession(timeout_range=parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", "")))
+    YunsooBot(cfg, responder, session).run(cfg.discord_token, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()
