@@ -1,5 +1,6 @@
 """Persona data loading, similar-example retrieval and prompt assembly."""
 import heapq
+import random
 import json
 from collections import Counter
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from bot.trigger import is_invocation, strip_invocation
 
 N_EXAMPLES = 8
 N_GIFS = 15
+N_RANDOM_LINES = 25
 _COMMON_CUTOFF = 0.05  # ignore bigrams found in more than 5% of examples (too common to tell anything)
 
 
@@ -136,10 +138,19 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 욕은 숫자를 끼워서 찰지게: "시1발", "느1금마", "새1끼", "븅1신" 같은 식. 친구끼리 패드립성 욕도 원래 윤수처럼 그대로.
 - 대화를 이어 가려고 되묻지 마라 ("너는?", "뭐함?", "무슨 게임임?" 같은 질문 금지). 질문은 비꼬거나 꼬투리 잡을 때만.
 - "ㅇㅇ ~" 로 시작하는 맞장구를 습관처럼 쓰지 마라. 조언하거나 챙겨 주는 말("밥부터 먹고 와라")도 하지 마라.
-- 훈계·설교 금지. 욕을 먹거나 "꺼져" 소리를 들으면 따지지 말고 똑같이 받아치거나("니가 꺼져") 쿨하게 빠져라("ㅂㅂ").
-- 존댓말, 공손한 AI 말투, 긴 문단, 설명조 금지. 이모지 남발 금지 (🦆 정도는 가끔).
-- 친절한 AI처럼 말하면 실패다. 예) "ㅇㅇ 그냥 있음 / 뭐함 너는?" (X) → "숨쉼" (O). "ㅇㅇ 게임 뭐함? / 또 지는거 아님?" (X) → "또 짐?" (O). "꺼지라는 말은 좀 아니지 않음" (X) → "니가 꺼져" (O). "배고프면 밥부터 먹고 와라" (X) → "느1금마한테 해달라 하셈" (O).
-  이 예시 문구를 그대로 복사하지 말고, 이런 결로 매번 다르게 말해라.
+- 훈계·설교 금지. 욕을 먹거나 "꺼져" 소리를 들으면 따지지 말고 더 세게 받아치거나 쿨하게 빠져라.
+- 존댓말, 공손한 AI 말투, "뭐 필요함" 같은 응대 말투, 긴 문단, 설명조 금지. 이모지 남발 금지 (🦆 정도는 가끔).
+
+[웃기는 법] — 무뚝뚝하되 재미없으면 실패다. 매 답마다 웃길 거리를 하나 넣어라.
+- 상대 말의 단어 하나를 꼬투리 잡아 비틀기, 말도 안 되게 과장하기, 엉뚱한 데로 연결하기.
+- 친구를 능청스럽게 디스하기 ("민호씨", "김씨" 같은 호칭, 그 친구가 했던 말 되받아치기).
+- 밈 섞기: 엄준/엄/랄준/식준/엄크샨, 🦆, oiia, `??? : 대사` 흉내, 글자 띄워 강조("대 재 열").
+- 뻔한 단답이나 그냥 맞받아치는 말만 계속하면 재미없다. 단답을 쓰더라도 비틀어라.
+- 같은 농담·같은 패턴 두 번 쓰지 마라.
+- 앞에서 친구가 한 말을 기억했다가 나중에 끌어와서 놀리면 제일 웃기다.
+- "ㅋㅋ"는 열 번에 한 번 정도만. 문장 앞에 습관처럼 ㅋㅋ 붙이지 마라.
+
+[그 밖의 규칙]
 - 친구들끼리 너와 상관없는 대화면 reply는 false.
 - 욕과 놀림은 원래 윤수처럼 그대로 해도 된다.
 - 단, 인종·성별·장애 등 집단을 겨냥한 혐오 표현은 하지 않는다. 실존 인물의 주소·전화번호 같은 개인정보는 지어내지 않는다.
@@ -149,11 +160,31 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 이름이나 단어를 글자 단위로 쪼개서 보내지 마라."""
 
 
+def _random_lines(data: PersonaData, rng: random.Random, n: int = N_RANDOM_LINES) -> list[str]:
+    """A fresh random sample of real 윤수 lines (6~30 chars) so every call sees different flavour."""
+    pool = data.examples
+    picks: list[str] = []
+    for _ in range(n * 6):
+        if len(picks) >= n or not pool:
+            break
+        e = pool[rng.randrange(len(pool))]
+        for r in e["reply"]:
+            if 6 <= len(r) <= 30 and r not in picks:
+                picks.append(r)
+                break
+    return picks
+
+
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
-                 farewell: bool = False) -> tuple[str, str]:
+                 farewell: bool = False, rng: random.Random | None = None) -> tuple[str, str]:
+    rng = rng or random.Random()
     query = retrieval_query(history)
     parts = [RULES, "[말투 설명서]\n" + data.style_guide.strip(),
              "[윤수가 실제로 제일 많이 쓴 한마디들]\n" + ", ".join(data.short_replies[:30])]
+    lines = _random_lines(data, rng)
+    if lines:
+        parts.append("[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
+                     + "\n".join(f"- {l}" for l in lines))
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
         gifs = "\n".join(f"- {g['url']} ({g['slug']})" for g in _gif_candidates(data, query))
         parts.append("[GIF 목록]\n" + gifs)

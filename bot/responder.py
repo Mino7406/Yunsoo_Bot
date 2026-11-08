@@ -36,7 +36,7 @@ class Responder:
 
     def _call(self, history: list[ChatLine], farewell: bool) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
-        system, prompt = build_prompt(self._data, self._index, history, farewell=farewell)
+        system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng)
         for attempt in range(2):
             self.stats["calls"] += 1
             try:

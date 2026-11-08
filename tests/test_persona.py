@@ -129,3 +129,21 @@ def test_prompt_lists_disliked_replies():
     d.disliked = ["ㅇㅇ 뭐함 너는?"]
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐함", "human", new=True)])
     assert "ㅇㅇ 뭐함 너는?" in system and "하지 마" in system
+
+
+def test_prompt_has_humor_rules_and_no_copyable_stock_lines():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
+    assert "[웃기는 법]" in system
+    for stock in ("숨쉼", "또 짐?", "니가 꺼져"):
+        assert stock not in system   # the bot copied these verbatim every time
+
+
+def test_prompt_samples_varied_real_lines():
+    import random as _r
+    d = data()
+    d.examples = [{"context": [], "reply": [f"진짜윤수대사{i}번"], "gifs": [], "source": "kakao"} for i in range(200)]
+    s1, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)], rng=_r.Random(1))
+    s2, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)], rng=_r.Random(2))
+    assert "[윤수가 실제로 한 말 아무거나]" in s1
+    assert s1 != s2   # different random sample each call -> variety
