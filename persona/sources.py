@@ -1,6 +1,7 @@
 """Read raw chat sources (KakaoTalk export, Discord jsonl) into reply turns."""
 import json
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -60,18 +61,22 @@ def parse_kakao(path: Path, target_name: str = "우윤수") -> list[Line]:
 
 def kakao_turns(lines: list[Line]) -> list[Turn]:
     turns: list[Turn] = []
+    recent: deque[Line] = deque(maxlen=CONTEXT_SIZE)  # last non-media lines before the current point
     i = 0
     while i < len(lines):
         if not lines[i].is_target:
+            if not is_media(lines[i].text):
+                recent.append(lines[i])
             i += 1
             continue
         j = i
         while j < len(lines) and lines[j].is_target:
             j += 1
-        reply = [l.text for l in lines[i:j] if not is_media(l.text)][:MAX_REPLY]
+        burst = [l for l in lines[i:j] if not is_media(l.text)]
+        reply = [l.text for l in burst][:MAX_REPLY]
         if reply:
-            ctx = [l for l in lines[:i] if not is_media(l.text)][-CONTEXT_SIZE:]
-            turns.append(Turn(ctx, reply, [], lines[i].time, "kakao"))
+            turns.append(Turn(list(recent), reply, [], lines[i].time, "kakao"))
+        recent.extend(burst)
         i = j
     return turns
 

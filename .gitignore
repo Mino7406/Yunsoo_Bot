@@ -17,3 +17,4 @@ __pycache__/
 # generated persona data and eval output — private
 persona_data/
 eval/out/
+!persona/blocklist.txt

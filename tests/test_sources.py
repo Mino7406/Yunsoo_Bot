@@ -42,3 +42,17 @@ def test_discord_turns_merge_burst():
     assert len(turns) == 2
     assert turns[1].reply == ["게임", "ㄱ?"]
     assert [l.text for l in turns[1].context] == ["뭐함"]
+
+
+def test_kakao_turns_linear_time():
+    import time as _t
+    from persona.sources import Line
+    t0 = datetime(2021, 1, 1)
+    lines = []
+    for i in range(40000):
+        lines.append(Line("철수", f"q{i}", False, t0))
+        lines.append(Line("우윤수", f"r{i}", True, t0))
+    start = _t.perf_counter()
+    turns = kakao_turns(lines)
+    assert len(turns) == 40000
+    assert _t.perf_counter() - start < 2.0

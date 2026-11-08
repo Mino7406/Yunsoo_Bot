@@ -17,7 +17,8 @@ from dotenv import load_dotenv
 
 CONTEXT_SIZE = 6  # 대상 메시지 앞에 같이 저장할 메시지 수
 
-load_dotenv()
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # channel names contain emoji
+load_dotenv(".env")
 TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 TARGET_ID = int(os.getenv("TARGET_USER_ID", "339993938679169024"))
 GUILD_ID = os.getenv("GUILD_ID", "").strip()
