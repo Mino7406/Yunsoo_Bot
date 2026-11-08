@@ -54,6 +54,17 @@ class ChannelSession:
         batch, self._pending = self._pending, []
         return batch
 
+    def take_pending(self) -> list[int]:
+        """Messages that came in while a reply was being written, so the reply can take them into account."""
+        pending, self._pending = self._pending, []
+        return pending
+
+    def requeue(self, ids: list[int]) -> None:
+        """Put taken messages back to be answered on a later tick."""
+        if ids:
+            self._first_pending = self._first_pending if self._pending else self._clock()
+            self._pending = list(ids) + self._pending
+
     def is_expired(self) -> bool:
         return self.active and self._clock() >= self._deadline
 

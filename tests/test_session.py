@@ -168,3 +168,15 @@ def test_resume_without_pending_just_listens():
     c, s = make()
     s.resume(start_id=100, pending=[])
     assert s.active and s.take_batch() is None
+
+
+def test_take_pending_and_requeue():
+    clock, s = make()
+    s.on_human_message(1, invoked=True)
+    assert s.take_batch() == [1]
+    s.on_human_message(2, invoked=False)
+    s.on_human_message(3, invoked=False)
+    assert s.take_pending() == [2, 3] and s.take_pending() == []
+    s.requeue([2, 3])
+    clock.t += 30
+    assert s.take_batch() == [2, 3]

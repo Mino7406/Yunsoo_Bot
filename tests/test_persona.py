@@ -104,7 +104,7 @@ def test_retrieval_ignores_invocation_prefix():
 def test_system_anchors_terse_style():
     d = data()
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐함", "human", new=True)])
-    assert "되묻지" in system            # no friendly follow-up questions
+    assert "[대화 잇기]" in system and "영혼 없는 질문" in system  # carry the thread, no hollow questions
     assert "한 줄" in system             # mostly a single message
     assert "흠." in system and "ㅇㅇ" in system  # real short replies listed as an anchor
 

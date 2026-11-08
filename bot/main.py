@@ -387,7 +387,17 @@ class YunsooBot(discord.Client):
         else:
             started = time.monotonic()
             outcome = await asyncio.to_thread(self.responder.respond, history)
-            log.info("LLM took %.1fs", time.monotonic() - started)
+            late = session.take_pending()
+            if late:
+                # someone kept talking while the reply was being written: answer the latest state once,
+                # instead of sending a stale reply and then a second one right after
+                fresh = await self._history(channel, frozenset(batch + late), session.start_id)
+                if any(is_dismissal(l.text) for l in fresh if l.msg_id in late):
+                    session.requeue(late)  # the next tick says bye
+                else:
+                    history = fresh
+                    outcome = await asyncio.to_thread(self.responder.respond, history)
+            log.info("LLM took %.1fs (late msgs: %d)", time.monotonic() - started, len(late))
         if getattr(outcome, "learn", None) and self.facts is not None:
             if await asyncio.to_thread(self.facts.add, outcome.learn):
                 self.data.facts = self.facts.facts

@@ -40,6 +40,7 @@ MAX_REPLY_MESSAGES = 3
 MAX_IMAGES = 3  # images per LLM call (cost)
 GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
 DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
+DUCK_REACTION_SHARE = 0.5  # 🦆 is by far 윤수's most used emoji, so most reactions are the duck
 
 
 @dataclass
@@ -95,11 +96,15 @@ class Responder:
         return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
 
     def _reaction(self, emoji: str | None) -> str | None:
+        """Probability-gated reaction; mostly 🦆 (his top emoji), otherwise the model's pick if it is one of his."""
         s = self._data.settings
         his = {e["emoji"] for e in self._data.emojis}
-        if not emoji or emoji not in his or not s.get("reaction_enabled"):
+        if not s.get("reaction_enabled") or self._rng.random() >= float(s.get("reaction_probability", 0)):
             return None
-        return emoji if self._rng.random() < float(s.get("reaction_probability", 0)) else None
+        valid = emoji if emoji in his else None
+        if _DUCK in his and (valid is None or self._rng.random() < DUCK_REACTION_SHARE):
+            return _DUCK
+        return valid
 
     def _clean_messages(self, raw: list[str]) -> tuple[list[str], str | None]:
         """Drop links (returned for the GIF check), keep 🦆 only as its own message, honour the emoji switch,
@@ -140,6 +145,10 @@ class Responder:
             self.stats["fallbacks"] += 1
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
         if not r.reply:
+            aimed = any(l.new and l.to_bot for l in history)
+            if aimed and self._data.settings.get("emoji_enabled", True):
+                # said to the bot but nothing worth saying back: 윤수's lone 🦆 instead of silence
+                return Outcome([_DUCK], None, False, self._reply_target(r, history), None, r.learn)
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         messages, url_in_text = self._clean_messages(r.messages)

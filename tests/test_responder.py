@@ -235,11 +235,33 @@ def test_no_gif_right_after_bot_sent_one():
 
 
 def test_reaction_only_when_model_skips_reply():
+    h = [ChatLine("최욱진", "옛날말", "human", msg_id=10),
+         ChatLine("최욱진", "ㅋㅋ 그거 웃기네", "human", new=True, msg_id=11)]
     r = responder(Fake(LLMReply(False, [], None, reply_to=2, reaction="💀")))
     r._data.emojis = [{"emoji": "💀", "count": 87}]
     r._data.settings.update(reaction_enabled=True, reaction_probability=1.0)
-    out = r.respond(_hist())
+    out = r.respond(h)
     assert out.messages == [] and out.reaction == "💀" and out.reply_to_id == 11
+
+
+def test_skipped_message_aimed_at_bot_gets_lone_duck():
+    out = responder(Fake(LLMReply(False, [], None, reply_to=2))).respond(_hist())
+    assert out.messages == ["🦆"] and out.reply_to_id == 11
+
+
+def test_reactions_are_mostly_duck():
+    def picks(model_pick):
+        got = []
+        for seed in range(200):
+            r = responder(Fake(LLMReply(True, ["ㅇㅇ"], None, reaction=model_pick)))
+            r._rng = random.Random(seed)
+            r._data.emojis = [{"emoji": "🦆", "count": 740}, {"emoji": "💀", "count": 87}]
+            r._data.settings.update(reaction_enabled=True, reaction_probability=1.0)
+            got.append(r.respond(_hist()).reaction)
+        return got
+    skull = picks("💀")
+    assert 0.3 < skull.count("🦆") / len(skull) < 0.7 and set(skull) == {"🦆", "💀"}
+    assert set(picks(None)) == {"🦆"}   # no (valid) pick from the model: the duck
 
 
 def test_learned_fact_passed_through():
