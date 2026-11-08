@@ -147,3 +147,11 @@ def test_prompt_samples_varied_real_lines():
     s2, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)], rng=_r.Random(2))
     assert "[윤수가 실제로 한 말 아무거나]" in s1
     assert s1 != s2   # different random sample each call -> variety
+
+
+def test_prompt_knows_game_slang():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "이리 ㄱ?", "human", new=True)])
+    assert "이리" in system and "이터널 리턴" in system
+    assert "워프" in system and "워프레임" in system
+    assert "옵치" in system and "오버워치" in system
