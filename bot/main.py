@@ -16,6 +16,7 @@ from bot.trigger import is_invocation
 from config import load_config
 
 HISTORY_LIMIT = 20
+TICK_S = 0.25  # how often sessions are checked
 log = logging.getLogger("yunsoo")
 
 
@@ -104,7 +105,7 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("tick failed in channel %s", channel_id)
                     session.end()
-            await asyncio.sleep(1)
+            await asyncio.sleep(TICK_S)
 
     async def _step(self, channel_id: int, session: ChannelSession) -> None:
         channel = self.get_channel(channel_id)

@@ -83,7 +83,35 @@ def test_default_debounce_is_2s():
     c = Clock()
     s = ChannelSession(clock=c, rng=random.Random(0))
     s.on_human_message(1, invoked=True)
-    c.t = 1.9
+    assert s.take_batch() == [1]  # opening call: immediate
+    c.t = 10
+    s.on_human_message(2, invoked=False)
+    c.t = 11.9
     assert s.take_batch() is None
-    c.t = 2.0
-    assert s.take_batch() == [1]
+    c.t = 12.0
+    assert s.take_batch() == [2]
+
+
+def test_first_invocation_is_answered_immediately():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    assert s.take_batch() == [1]          # no debounce for the call that opens the session
+
+
+def test_message_after_invocation_restores_debounce():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    c.t = 0.5
+    s.on_human_message(2, invoked=False)
+    assert s.take_batch() is None
+    c.t = 4.5
+    assert s.take_batch() == [1, 2]
+
+
+def test_invocation_while_active_still_debounced():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    s.take_batch()
+    c.t = 10
+    s.on_human_message(2, invoked=True)
+    assert s.take_batch() is None
