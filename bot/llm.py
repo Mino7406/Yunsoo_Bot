@@ -17,6 +17,12 @@ class LLMReply:
     gif: str | None
 
 
+@dataclass
+class SearchAnswer:
+    messages: list[str]
+    source: str | None  # first cited/visited URL, shown so friends can check
+
+
 class LLMBlocked(Exception):
     """Safety block or empty output."""
 
@@ -153,6 +159,46 @@ class ClaudeProvider:
             raise LLMBlocked("refusal")
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         return parse_reply(text)
+
+
+    def search_answer(self, system: str, prompt: str, domains: tuple[str, ...]) -> SearchAnswer:
+        """Answer a factual question with Claude's web search (trusted domains first when given)."""
+        import anthropic
+
+        # basic tool: the 20260209 variant spent its first search on an invalid_tool_input error every time (tested)
+        tool = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+        if domains:
+            tool["allowed_domains"] = list(domains)
+        try:
+            resp = self._client.messages.create(
+                model=self._model, max_tokens=2048, system=system,
+                messages=[{"role": "user", "content": prompt}],
+                tools=[tool], output_config={"effort": "low"},
+            )
+        except anthropic.RateLimitError as e:
+            raise LLMRateLimited(str(e)) from e
+        except anthropic.BadRequestError as e:
+            if "credit balance" in str(e).lower():
+                raise LLMRateLimited(str(e)) from e
+            raise
+        except (anthropic.InternalServerError, anthropic.APIConnectionError) as e:
+            raise LLMUnavailable(str(e)) from e
+        if resp.stop_reason == "refusal":
+            raise LLMBlocked("refusal")
+        texts, source = [], None
+        for b in resp.content:
+            btype = getattr(b, "type", "")
+            if btype == "text":
+                texts.append(b.text)
+                for c in getattr(b, "citations", None) or []:
+                    source = source or getattr(c, "url", None)
+            elif btype == "web_search_tool_result" and source is None:
+                results = b.content if isinstance(getattr(b, "content", None), list) else []
+                source = next((getattr(r, "url", None) for r in results if getattr(r, "url", None)), None)
+        lines = [l.strip() for l in "".join(texts).splitlines() if l.strip()]
+        if not lines:
+            raise LLMBlocked("empty output")
+        return SearchAnswer(lines[:MAX_MESSAGES], source)
 
 
 def make_provider(cfg: Config) -> Provider:

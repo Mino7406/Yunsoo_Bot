@@ -13,7 +13,8 @@ from bot.llm import make_provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
-from bot.trigger import is_invocation
+from bot.gameinfo import detect_info_question
+from bot.trigger import is_invocation, strip_invocation
 from config import load_config
 from persona.build import load_blocklist
 
@@ -176,8 +177,15 @@ class YunsooBot(discord.Client):
         if batch is None:
             return
         history = await self._history(channel, frozenset(batch), session.start_id)
-        if is_bare_invocation([l.text for l in history if l.new]):
+        new_texts = [l.text for l in history if l.new]
+        question = detect_info_question(" ".join(strip_invocation(t) for t in new_texts))
+        if is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
+        elif question is not None:
+            started = time.monotonic()
+            async with channel.typing():  # web search takes a few seconds
+                outcome = await asyncio.to_thread(self.responder.answer_game, history, question)
+            log.info("game search (%s) took %.1fs", question.game, time.monotonic() - started)
         else:
             started = time.monotonic()
             async with channel.typing():  # "입력 중..." while the LLM thinks

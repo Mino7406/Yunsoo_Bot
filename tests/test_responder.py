@@ -121,3 +121,41 @@ def test_urls_inside_messages_are_checked_against_catalog():
 def test_catalog_url_inside_messages_becomes_the_gif():
     out = responder(Fake(LLMReply(True, ["https://tenor.com/view/duck-1"], None)), gif_probability=1.0).respond(HIST)
     assert out.messages == [] and out.gif == "https://tenor.com/view/duck-1"
+
+
+class FakeSearch(Fake):
+    def __init__(self, *results, search=None):
+        super().__init__(*results)
+        self.search = search
+        self.search_calls = []
+
+    def search_answer(self, system, prompt, domains):
+        self.search_calls.append((prompt, domains))
+        if isinstance(self.search, Exception):
+            raise self.search
+        return self.search
+
+
+def test_game_answer_includes_source_link():
+    from bot.gameinfo import detect_info_question
+    from bot.llm import SearchAnswer
+    p = FakeSearch(search=SearchAnswer(["이번 건 Icebind임"], "https://wiki.warframe.com/w/U41"))
+    out = responder(p).answer_game([ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True)],
+                                   detect_info_question("워프 이번 업뎃 뭐임"))
+    assert out.messages == ["이번 건 Icebind임", "출처: <https://wiki.warframe.com/w/U41>"]
+    assert p.search_calls[0][1] == ("wiki.warframe.com", "www.warframe.com", "forums.warframe.com")
+
+
+def test_game_answer_falls_back_to_chat_when_provider_cannot_search():
+    from bot.gameinfo import detect_info_question
+    p = Fake(LLMReply(True, ["몰라 시1발"], None))  # no search_answer method (e.g. Gemini)
+    out = responder(p).answer_game([ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True)],
+                                   detect_info_question("워프 이번 업뎃 뭐임"))
+    assert out.messages == ["몰라 시1발"]
+
+
+def test_game_answer_quota():
+    from bot.gameinfo import detect_info_question
+    out = responder(FakeSearch(search=LLMRateLimited("q"))).answer_game(
+        [ChatLine("민호", "옵치 메타 알려줘", "human", new=True)], detect_info_question("옵치 메타 알려줘"))
+    assert out.messages == ["아. 씨12발 한도 끝남;; ㅂㅂ."] and out.end_session

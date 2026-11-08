@@ -157,3 +157,12 @@ deploy/          systemd 서비스 파일, 서버 설치 스크립트
   👎 가 달리면 `persona_data/disliked.json`에 넣고 프롬프트에 "이런 말 하지 마" 목록으로 보여준다 (최근 20개).
 - 봇이 한 말을 반응 없이 그대로 학습하지는 않는다 — 자기 말투를 베껴 굳어지는 걸 막기 위해.
 - 혐오 표현 필터(blocklist)는 학습에도 그대로 적용.
+
+## 11. 게임 정보 검색 (2026-11-08 추가, 사용자 결정)
+
+- 대화 중 워프레임(1순위)·이터널 리턴(1.5순위)·오버워치 이름(줄임말 포함)과 정보 질문 표현(뭐임, 언제, 티어, 패치, 메타 등)이
+  함께 나오면 Claude 웹 검색으로 답한다. 그 밖의 게임은 "검색해/찾아봐"라고 할 때만.
+- 게임별 신뢰 사이트 우선: 워프레임 wiki.warframe.com·www.warframe.com·forums.warframe.com, 이터널 리턴 playeternalreturn.com·dak.gg·namu.wiki,
+  오버워치 overwatch.blizzard.com·namu.wiki.
+- 답은 윤수 말투로 짧게, 확인 못 한 건 모른다고 하고, 끝에 `출처: <링크>` 한 줄.
+- 검색 도구는 `web_search_20250305` (20260209 버전은 매번 첫 검색이 invalid_tool_input 으로 실패해서). 검색어는 영어로.

@@ -80,3 +80,27 @@ def test_make_provider_claude():
 def test_claude_client_has_short_timeout():
     p = ClaudeProvider("k", "claude-haiku-5-5")
     assert p._client.timeout == 30 and p._client.max_retries == 1
+
+
+def search_msg(text, url):
+    cite = SimpleNamespace(url=url, title="t")
+    return SimpleNamespace(stop_reason="end_turn", content=[
+        SimpleNamespace(type="server_tool_use"),
+        SimpleNamespace(type="web_search_tool_result", content=[SimpleNamespace(type="web_search_result", url=url)]),
+        SimpleNamespace(type="text", text=text, citations=[cite])])
+
+
+def test_claude_search_answer_uses_web_search_with_domains():
+    p, fm = provider(search_msg("이번 건 Icebind임\n패치노트 봐라", "https://wiki.warframe.com/w/Update_41"))
+    ans = p.search_answer("sys", "q", domains=("wiki.warframe.com", "warframe.com"))
+    assert ans.messages == ["이번 건 Icebind임", "패치노트 봐라"]
+    assert ans.source == "https://wiki.warframe.com/w/Update_41"
+    tool = fm.calls[0]["tools"][0]
+    assert tool["name"] == "web_search" and tool["allowed_domains"] == ["wiki.warframe.com", "warframe.com"]
+    assert tool["max_uses"] <= 3 and "output_config" not in fm.calls[0] or "format" not in fm.calls[0].get("output_config", {})
+
+
+def test_claude_search_without_domains_has_no_domain_filter():
+    p, fm = provider(search_msg("모름", "https://example.com"))
+    p.search_answer("sys", "q", domains=())
+    assert "allowed_domains" not in fm.calls[0]["tools"][0]
