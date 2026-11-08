@@ -3,7 +3,7 @@ import logging
 import random
 from dataclasses import dataclass
 
-from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, Provider
+from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData, build_prompt
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
@@ -27,7 +27,7 @@ class Responder:
         self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0}
 
     def _call(self, history: list[ChatLine], farewell: bool) -> LLMReply | None:
-        """LLMReply, or None when blocked twice. Raises LLMRateLimited."""
+        """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell)
         for attempt in range(2):
             self.stats["calls"] += 1
@@ -36,6 +36,9 @@ class Responder:
             except LLMBlocked as e:
                 self.stats["blocked"] += 1
                 log.warning("LLM blocked (attempt %d): %s", attempt + 1, e)
+            except LLMUnavailable as e:
+                log.warning("LLM unavailable: %s", e)
+                return None
         return None
 
     def _gif(self, url: str | None) -> str | None:

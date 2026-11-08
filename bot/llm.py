@@ -1,5 +1,6 @@
 """LLM provider behind one small interface, so Gemini can be swapped for Claude later."""
 import json
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -22,6 +23,13 @@ class LLMBlocked(Exception):
 
 class LLMRateLimited(Exception):
     """429 / quota exhausted."""
+
+
+class LLMUnavailable(Exception):
+    """Server-side error (5xx, e.g. 503 high demand) that persisted after retries."""
+
+
+SERVER_RETRY_DELAYS = (2.0, 5.0)
 
 
 class Provider(Protocol):
@@ -80,12 +88,18 @@ class GeminiProvider:
             response_schema=self._schema,
             safety_settings=self._safety,
         )
-        try:
-            resp = self._client.models.generate_content(model=self._model, contents=prompt, config=config)
-        except errors.ClientError as e:
-            if e.code == 429:
-                raise LLMRateLimited(str(e)) from e
-            raise
+        for attempt in range(len(SERVER_RETRY_DELAYS) + 1):
+            try:
+                resp = self._client.models.generate_content(model=self._model, contents=prompt, config=config)
+                break
+            except errors.ClientError as e:
+                if e.code == 429:
+                    raise LLMRateLimited(str(e)) from e
+                raise
+            except errors.ServerError as e:
+                if attempt == len(SERVER_RETRY_DELAYS):
+                    raise LLMUnavailable(str(e)) from e
+                time.sleep(SERVER_RETRY_DELAYS[attempt])
         feedback = getattr(resp, "prompt_feedback", None)
         if feedback is not None and getattr(feedback, "block_reason", None):
             raise LLMBlocked(_name(feedback.block_reason))

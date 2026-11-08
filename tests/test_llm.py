@@ -93,3 +93,31 @@ def test_make_provider_unknown():
     cfg = load_config({"LLM_PROVIDER": "nope"})
     with pytest.raises(ValueError, match="nope"):
         make_provider(cfg)
+
+
+class FlakyModels:
+    def __init__(self, failures, final):
+        self.failures = failures
+        self.final = final
+        self.calls = 0
+
+    def generate_content(self, **kw):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise errors.ServerError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+        return self.final
+
+
+def test_gemini_retries_server_error(monkeypatch):
+    monkeypatch.setattr("bot.llm.time.sleep", lambda s: None)
+    m = FlakyModels(2, response('{"reply": true, "messages": ["ㅇㅇ"], "gif": null}'))
+    p = GeminiProvider("k", "m", client=SimpleNamespace(models=m))
+    assert p.generate("s", "p").messages == ["ㅇㅇ"] and m.calls == 3
+
+
+def test_gemini_server_error_exhausted_raises_unavailable(monkeypatch):
+    from bot.llm import LLMUnavailable
+    monkeypatch.setattr("bot.llm.time.sleep", lambda s: None)
+    p = GeminiProvider("k", "m", client=SimpleNamespace(models=FlakyModels(99, None)))
+    with pytest.raises(LLMUnavailable):
+        p.generate("s", "p")

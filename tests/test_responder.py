@@ -82,3 +82,15 @@ def test_farewell_blocked_falls_back_to_farewells():
 def test_farewell_reply_false_still_says_bye():
     out = responder(Fake(LLMReply(False, [], None))).farewell(HIST)
     assert out.messages == ["자러감 ㅂㅂ"] and out.end_session
+
+
+def test_unavailable_uses_short_reply():
+    from bot.llm import LLMUnavailable
+    out = responder(Fake(LLMUnavailable("503"))).respond(HIST)
+    assert len(out.messages) == 1 and out.messages[0] in ["ㅇㅇ", "흠."] and not out.end_session
+
+
+def test_farewell_unavailable_uses_farewells():
+    from bot.llm import LLMUnavailable
+    out = responder(Fake(LLMUnavailable("503"))).farewell(HIST)
+    assert out.messages == ["자러감 ㅂㅂ"] and out.end_session
