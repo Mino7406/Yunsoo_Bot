@@ -35,3 +35,12 @@ def test_context_rows_marks_target_and_bot():
     assert rows == [{"author": "민호", "text": "뭐함", "is_target": False},
                     {"author": "윤수", "text": "숨쉼", "is_target": True},
                     {"author": "윤수", "text": "ㅇㅇ", "is_target": True}]
+
+
+def test_bot_never_pings_everyone_or_roles():
+    import random
+    from bot.main import YunsooBot
+    from config import load_config
+    bot = YunsooBot(load_config({}), responder=None, make_session=lambda: None, data=None, store=None)
+    am = bot.allowed_mentions
+    assert am is not None and am.everyone is False and am.roles is False

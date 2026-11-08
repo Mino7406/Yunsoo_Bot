@@ -65,7 +65,7 @@ class GeminiProvider:
 
         self._types = types
         self._model = model
-        self._client = client or genai.Client(api_key=api_key)
+        self._client = client or genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30_000))
         cats = [types.HarmCategory.HARM_CATEGORY_HARASSMENT, types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
                 types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT]
         self._safety = [types.SafetySetting(category=c, threshold=types.HarmBlockThreshold.OFF) for c in cats]
@@ -127,7 +127,8 @@ class ClaudeProvider:
         import anthropic
 
         self._model = model
-        self._client = client or anthropic.Anthropic(api_key=api_key)
+        # short timeout: one hung call must not stall every channel for minutes
+        self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30, max_retries=1)
 
     def generate(self, system: str, prompt: str) -> LLMReply:
         import anthropic

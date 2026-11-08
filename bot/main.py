@@ -61,7 +61,8 @@ class YunsooBot(discord.Client):
                  data: PersonaData, store: LearnedStore):
         intents = discord.Intents.default()
         intents.message_content = True
-        super().__init__(intents=intents)
+        super().__init__(intents=intents,
+                         allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True))
         self.cfg = cfg
         self.responder = responder
         self.make_session = make_session

@@ -75,3 +75,8 @@ def test_make_provider_claude():
     cfg = load_config({"LLM_PROVIDER": "claude", "ANTHROPIC_API_KEY": "k"})
     assert isinstance(make_provider(cfg), ClaudeProvider)
     assert cfg.llm_model == "claude-haiku-5-5"
+
+
+def test_claude_client_has_short_timeout():
+    p = ClaudeProvider("k", "claude-haiku-5-5")
+    assert p._client.timeout == 30 and p._client.max_retries == 1

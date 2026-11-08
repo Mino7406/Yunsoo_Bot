@@ -1,6 +1,7 @@
 """Turn an LLM call into what the bot actually sends, with fallbacks so it never goes silent on errors."""
 import logging
 import random
+import re
 from dataclasses import dataclass
 
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
@@ -11,6 +12,7 @@ QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
 # instant reactions to a bare "하이 윤수" (user-specified feel), no LLM call
 GREETINGS = ("왜", "왜 이년아.", "왜 이씨1발아", "왜 날 부름", "뭐", "왜 불러 시1발", "ㅇ")
 log = logging.getLogger("yunsoo.responder")
+_URL_RE = re.compile(r"https?://\S+")
 
 
 def is_bare_invocation(texts: list[str]) -> bool:
@@ -66,7 +68,17 @@ class Responder:
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
         if not r.reply:
             return Outcome([], None, False)
-        return Outcome(r.messages, self._gif(r.gif), False)
+        # links the model writes inside messages get the same catalog check as the gif field
+        gif_url = r.gif
+        messages = []
+        for m in r.messages:
+            for url in _URL_RE.findall(m):
+                if gif_url is None and url in self._data.gifs:
+                    gif_url = url
+            text = _URL_RE.sub("", m).strip()
+            if text:
+                messages.append(text)
+        return Outcome(messages, self._gif(gif_url), False)
 
     def greet(self) -> Outcome:
         return Outcome([self._rng.choice(GREETINGS)], None, False)

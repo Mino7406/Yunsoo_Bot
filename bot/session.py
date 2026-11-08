@@ -8,10 +8,13 @@ class ChannelSession:
     def __init__(self, clock: Callable[[], float] = time.monotonic,
                  rng: random.Random | None = None,
                  debounce_s: float = 2.0,
+                 max_wait_s: float = 8.0,
                  timeout_range: tuple[float, float] = (300.0, 600.0)):
         self._clock = clock
         self._rng = rng or random.Random()
         self._debounce = debounce_s
+        self._max_wait = max_wait_s  # answer a non-stop stream anyway after this long
+        self._first_pending = 0.0
         self._timeout_range = timeout_range
         self.active = False
         self._pending: list[int] = []
@@ -28,6 +31,8 @@ class ChannelSession:
         if self._immediate:
             self.start_id = msg_id
         self.active = True
+        if not self._pending:
+            self._first_pending = now
         self._pending.append(msg_id)
         self._last_msg = now
         self._deadline = now + self._rng.uniform(*self._timeout_range)
@@ -35,7 +40,10 @@ class ChannelSession:
     def take_batch(self) -> list[int] | None:
         if not self.active or not self._pending:
             return None
-        if not self._immediate and self._clock() - self._last_msg < self._debounce:
+        now = self._clock()
+        quiet = now - self._last_msg >= self._debounce
+        waited_long = now - self._first_pending >= self._max_wait
+        if not (self._immediate or quiet or waited_long):
             return None
         self._immediate = False
         batch, self._pending = self._pending, []

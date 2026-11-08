@@ -110,3 +110,14 @@ def test_is_bare_invocation():
     assert is_bare_invocation(["하이윤수!"])
     assert not is_bare_invocation(["하이 윤수 점심 뭐먹냐"])
     assert not is_bare_invocation(["하이 윤수", "점심 뭐먹냐"])
+
+
+def test_urls_inside_messages_are_checked_against_catalog():
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ", "https://tenor.com/view/fake-1", "봐라 https://evil.example/x"], None)),
+                    gif_probability=1.0).respond(HIST)
+    assert out.messages == ["ㅋㅋ", "봐라"] and out.gif is None
+
+
+def test_catalog_url_inside_messages_becomes_the_gif():
+    out = responder(Fake(LLMReply(True, ["https://tenor.com/view/duck-1"], None)), gif_probability=1.0).respond(HIST)
+    assert out.messages == [] and out.gif == "https://tenor.com/view/duck-1"

@@ -37,7 +37,8 @@ def test_invocation_then_debounce():
 
 
 def test_burst_one_batch():
-    c, s = make()
+    c = Clock()
+    s = ChannelSession(clock=c, rng=random.Random(0), debounce_s=4.0, max_wait_s=1000.0)  # debounce alone
     s.on_human_message(0, invoked=True)
     batches = []
     for i in range(1, 30):
@@ -125,3 +126,17 @@ def test_session_remembers_start_message():
     s.end()
     s.on_human_message(9, invoked=True)
     assert s.start_id == 9
+
+
+def test_nonstop_stream_still_answered_after_max_wait():
+    c, s = make()
+    s.on_human_message(0, invoked=True)
+    s.take_batch()
+    got = None
+    for i in range(1, 40):
+        c.t = 10 + i * 1.0          # a message every second, never a 4s gap
+        s.on_human_message(i, invoked=False)
+        if (b := s.take_batch()) is not None:
+            got = (c.t, b)
+            break
+    assert got is not None and got[0] <= 10 + 1 + 8   # answered within ~8s of the first pending message
