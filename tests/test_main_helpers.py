@@ -141,3 +141,18 @@ def test_with_captions():
 def test_bot_gif_not_in_catalog_still_described_from_link():
     from bot.main import describe_bot_gif
     assert describe_bot_gif("https://tenor.com/view/viggle-monkey-%EA%B7%B8%EA%B1%B4-%EB%A7%9E%EC%A7%80-gif-123", {}) == "[네가 보낸 짤: viggle monkey 그건 맞지 gif]"
+
+
+def test_resume_plan_after_restart():
+    from bot.main import resume_plan
+    B = 9
+    msgs = [(1, 2, "하이 윤수", 0.0), (2, B, "왜", 10.0), (3, 2, "뭐함", 20.0), (4, B, "숨쉼", 30.0),
+            (5, 2, "야 어디감", 200.0), (6, 3, "봇 죽었냐", 210.0)]
+    assert resume_plan(msgs, B, now=300.0, window_s=600) == (1, [5, 6])
+    # bot spoke too long ago -> no resume
+    assert resume_plan(msgs, B, now=2000.0, window_s=600) is None
+    # bot had said goodbye -> no resume
+    bye = msgs[:4] + [(7, B, "자러감 ㅂㅂ", 40.0)]
+    assert resume_plan(bye, B, now=100.0, window_s=600) is None
+    # nobody talked after the bot -> resume and just listen
+    assert resume_plan(msgs[:4], B, now=100.0, window_s=600) == (1, [])

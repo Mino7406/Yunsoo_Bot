@@ -153,3 +153,18 @@ def test_waits_a_few_seconds_after_its_own_reply():
     assert s.take_batch() is None
     c.t = 6.1
     assert s.take_batch() == [2]
+
+
+def test_resume_after_restart_answers_what_came_in():
+    c, s = make()
+    s.resume(start_id=100, pending=[105, 106])
+    assert s.active and s.start_id == 100
+    c.t = 4.0
+    assert s.take_batch() == [105, 106]
+    assert not s.is_expired()
+
+
+def test_resume_without_pending_just_listens():
+    c, s = make()
+    s.resume(start_id=100, pending=[])
+    assert s.active and s.take_batch() is None

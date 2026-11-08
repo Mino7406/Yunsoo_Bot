@@ -36,10 +36,10 @@ _DUCK = "🦆"
 _CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
 _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
-MAX_REPLY_MESSAGES = 2
+MAX_REPLY_MESSAGES = 3
 MAX_IMAGES = 3  # images per LLM call (cost)
 GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
-DROP_TRAILING_KK = 0.6  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
+DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
 
 
 @dataclass

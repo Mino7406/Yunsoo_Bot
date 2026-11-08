@@ -233,3 +233,20 @@ def test_prompt_lists_facts_friends_taught():
     d.facts = ["시렌 = 이터널 리턴 실험체"]
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
     assert "[친구들이 알려준 사실]" in system and "시렌 = 이터널 리턴 실험체" in system
+
+
+def test_overused_words_from_recent_bot_lines():
+    from bot.persona import overused_words
+    hist = [ChatLine("윤수봇", t, "bot") for t in [
+        "숫자 세는 것도 못하냐", "병신 열 번 치고 숫자 못 세는 놈", "숫자부터 다시 세셈", "니 손가락 펴셈",
+    ]] + [ChatLine("최욱진", "숫자 숫자 숫자", "human", new=True)]
+    words = overused_words(hist)
+    assert "숫자" in words          # 3 of the bot's recent lines
+    assert "손가락" not in words    # only once
+
+
+def test_prompt_warns_about_overused_words():
+    d = data()
+    hist = [ChatLine("윤수봇", t, "bot") for t in ["숫자 세봐", "숫자 못 셈", "숫자 또"]] + [ChatLine("최욱진", "ㅗ", "human", new=True)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "이미 우려먹은 말" in prompt and "숫자" in prompt

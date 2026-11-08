@@ -90,6 +90,25 @@ def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
     return talked_to != target.author
 
 
+_BYE_RE = re.compile(r"ㅂㅂ|ㅃㅃ|ㅃㅇ|자러|간다|ㅅㄱ|꺼진다")
+RESUME_WINDOW_S = 600
+
+
+def resume_plan(msgs: list[tuple[int, int, str, float]], bot_id: int, now: float,
+                window_s: float = RESUME_WINDOW_S) -> tuple[int | None, list[int]] | None:
+    """After a restart: was the bot mid-conversation here? msgs = (id, author_id, text, unix_time), oldest first.
+    Returns (start_id, ids that came in after the bot's last line) or None."""
+    bot_lines = [m for m in msgs if m[1] == bot_id]
+    if not bot_lines:
+        return None
+    last_bot = bot_lines[-1]
+    if now - last_bot[3] > window_s or _BYE_RE.search(last_bot[2]):
+        return None
+    pending = [m[0] for m in msgs if m[3] > last_bot[3] and m[1] != bot_id]
+    start = next((m[0] for m in reversed(msgs) if m[1] != bot_id and m[3] <= last_bot[3] and is_invocation(m[2])), None)
+    return start, pending
+
+
 def with_captions(text: str, captions: list[str]) -> str:
     """Attach image descriptions to a chat line so the model (and later turns) know what was posted."""
     tags = [f"[이미지: {c}]" if c else "[이미지]" for c in captions]
@@ -170,6 +189,8 @@ class YunsooBot(discord.Client):
         except Exception:
             log.exception("could not set status")
         if not self._synced:
+            await self._resume_conversations()
+        if not self._synced:
             self._synced = True
             for guild in self.guilds:  # per-server sync shows the command right away
                 if guild.id in self.cfg.bot_channel_ids or any(c.id in self.cfg.bot_channel_ids for c in guild.channels):
@@ -179,6 +200,25 @@ class YunsooBot(discord.Client):
                         log.info("slash commands synced to %s", guild.name)
                     except Exception:
                         log.exception("command sync failed for %s", guild.name)
+
+    async def _resume_conversations(self) -> None:
+        """After a restart, pick up conversations that were going on, so it doesn't feel cut off."""
+        for ch_id in self.cfg.bot_channel_ids:
+            channel = self.get_channel(ch_id)
+            if channel is None or not hasattr(channel, "history"):
+                continue  # a whole-server ID, or not visible
+            try:
+                msgs = [m async for m in channel.history(limit=30)]
+                msgs.reverse()
+                plan = resume_plan([(m.id, m.author.id, m.content or "", m.created_at.timestamp()) for m in msgs],
+                                   self.user.id, time.time())
+                if plan is not None:
+                    session = self.make_session()
+                    session.resume(*plan)
+                    self.sessions[ch_id] = session
+                    log.info("resumed conversation in %s (%d waiting)", ch_id, len(plan[1]))
+            except Exception:
+                log.exception("resume failed in %s", ch_id)
 
     def _usable_emoji_ids(self) -> set[int]:
         return {e.id for e in self.emojis}

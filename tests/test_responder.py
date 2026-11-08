@@ -188,8 +188,8 @@ def _hist():
 
 
 def test_reply_to_number_maps_to_message_id_and_caps_two_messages():
-    out = responder(Fake(LLMReply(True, ["a", "b", "c"], None, reply_to=2))).respond(_hist())
-    assert out.reply_to_id == 11 and out.messages == ["a", "b"]
+    out = responder(Fake(LLMReply(True, ["a", "b", "c", "d"], None, reply_to=2))).respond(_hist())
+    assert out.reply_to_id == 11 and out.messages == ["a", "b", "c"]
 
 
 def test_duck_only_alone():

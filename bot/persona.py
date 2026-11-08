@@ -1,6 +1,7 @@
 """Persona data loading, similar-example retrieval and prompt assembly."""
 import heapq
 import random
+import re
 import json
 from collections import Counter
 from dataclasses import dataclass, field
@@ -133,6 +134,24 @@ def _render_line(line: ChatLine, number: int) -> str:
     return f"{'▶ ' if line.new else ''}{name}{to_bot}: {line.text}{images} (#{number})"
 
 
+_WORD_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}")
+_PARTICLE_RE = re.compile(r"(으로|부터|에서|한테|이랑|까지|은|는|이|가|을|를|도|만|로|에|랑)$")
+_COMMON = frozenset({"니가", "그건", "근데", "그냥", "진짜", "하셈", "뭐임", "놈이", "니는", "너는", "그거", "이거", "먼저",
+                     "그럼", "그래", "ㅋㅋ", "ㅇㅇ"})
+OVERUSE_LOOKBACK = 6
+OVERUSE_MIN_LINES = 3
+
+
+def overused_words(history: list[ChatLine]) -> list[str]:
+    """Words the bot has already leaned on in several recent lines — named in the prompt so it stops harping on them."""
+    recent = [l.text for l in history if l.kind == "bot"][-OVERUSE_LOOKBACK:]
+    counts: Counter[str] = Counter()
+    for text in recent:
+        stems = {_PARTICLE_RE.sub("", w) for w in _WORD_RE.findall(text)}
+        counts.update(s for s in stems if len(s) >= 2 and s not in _COMMON)
+    return [w for w, c in counts.most_common() if c >= OVERUSE_MIN_LINES]
+
+
 def retrieval_query(history: list[ChatLine]) -> str:
     lines = [l for l in history if l.new] or history[-3:]
     return " ".join(t for t in (strip_invocation(l.text).strip() for l in lines[-3:]) if t)
@@ -174,7 +193,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 
 [출력 규칙]
 - JSON 하나만: {"reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
-- messages 는 거의 항상 한 줄(1개). 2개는 가끔. 각 메시지는 짧게.
+- messages 는 보통 한 줄(1개). 다섯 번에 한두 번 정도, 할 말이 이어질 때만 진짜 사람처럼 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게.
 - reaction: 답하는 그 메시지 내용·분위기에 딱 맞는 이모지를 [윤수가 자주 쓰는 이모지] 에서 하나 골라라 (웃기면 💀, 어이없으면 ❓, 역겨우면 🤮, 피곤하면 💤 같은 식). 안 맞으면 "".
 - gif: 상황과 짤 내용이 진짜 맞을 때만 GIF 목록에서. 아니면 "".
 - 🦆 는 절대 문장 끝에 붙이지 마라. 쓸 거면 messages 에 "🦆" 하나만 단독 메시지로.
@@ -187,6 +206,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 대화를 이어 가려고 되묻지 마라 ("너는?", "뭐함?" 금지). 질문은 비꼬거나 꼬투리 잡을 때만.
 - 존댓말, 공손한 AI 말투, 응대 말투, 설명조, 긴 문단 금지.
 - "ㅋㅋ" 는 드물게. 문장 끝마다 ㅋㅋ 붙이면 가벼워 보인다.
+- 사람을 부를 땐 가끔 성 빼고 이름에 "씨"를 붙여 능청스럽게 불러라 (김민호 → "민호씨", 최욱진 → "욱진씨"). 매번은 말고 가끔.
 
 [웃기는 법] — 앞뒤가 맞아야 웃기다
 - 상대가 방금 한 말에 직접 반응해라. 맥락 없는 아무말·뜬금없는 자랑은 실패다.
@@ -277,4 +297,7 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
             ask = ("누가 '하이 윤수'처럼 너를 불렀다. 한 줄로 귀찮은 듯 툭 받아쳐라 (바로 작별하지 말 것). 이런 느낌: "
                    "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
                    "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)
+    worn = overused_words(history)
+    if worn and not farewell:
+        ask += f"\n[이미 우려먹은 말] {', '.join(worn)} — 이 단어·소재는 다시 꺼내지 말고 다른 걸로 받아쳐라."
     return system, f"[최근 대화]\n{convo}\n\n{ask}"

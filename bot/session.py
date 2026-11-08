@@ -64,3 +64,14 @@ class ChannelSession:
 
     def mark_replied(self) -> None:
         self._last_reply = self._clock()
+
+    def resume(self, start_id: int | None, pending: list[int]) -> None:
+        """Pick a conversation back up after a restart: messages that came in while the bot was down get answered."""
+        now = self._clock()
+        self.active = True
+        self.start_id = start_id
+        self._pending = list(pending)
+        self._first_pending = now
+        self._last_msg = now
+        self._immediate = False
+        self._deadline = now + self._rng.uniform(*self._timeout_range)
