@@ -20,6 +20,7 @@ from persona.build import load_blocklist
 
 HISTORY_LIMIT = 20
 TICK_S = 0.25  # how often sessions are checked
+GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
 log = logging.getLogger("yunsoo")
 
 
@@ -128,7 +129,20 @@ class YunsooBot(discord.Client):
             if not invoked:
                 return
             session = self.sessions[message.channel.id] = self.make_session()
+        was_active = session.active
         session.on_human_message(message.id, invoked)
+        if not was_active and invoked and is_bare_invocation([message.content]):
+            session.take_batch()  # answered right here, not by the tick loop
+            asyncio.create_task(self._greet(message.channel))
+
+    async def _greet(self, channel) -> None:
+        """Bare '하이 윤수': show '입력 중...' for a moment, then a canned 윤수 reaction. No history fetch, no LLM."""
+        try:
+            async with channel.typing():
+                await asyncio.sleep(GREET_TYPING_S)
+            await channel.send(self.responder.greet().messages[0])
+        except Exception:
+            log.exception("greeting failed")
 
     async def _history(self, channel, new_ids: frozenset[int] = frozenset(),
                        start_id: int | None = None) -> list[ChatLine]:

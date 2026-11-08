@@ -12,6 +12,8 @@ from bot.trigger import is_dismissal, is_invocation, strip_invocation
 N_EXAMPLES = 8
 N_GIFS = 15
 N_RANDOM_LINES = 25
+N_LIKED = 8
+LEARNED_BOOST = 0.15  # liked bot replies and new real-윤수 lines win ties against old chat logs
 _COMMON_CUTOFF = 0.05  # ignore bigrams found in more than 5% of examples (too common to tell anything)
 
 
@@ -98,7 +100,8 @@ class ExampleIndex:
         def key(i: int):
             inter = hits[i]
             jac = inter / (len(q) + self._sizes[i] - inter or 1)
-            return (jac, -len("".join(self._examples[i]["reply"])))
+            boost = LEARNED_BOOST if self._examples[i].get("source") in ("liked", "live") else 0.0
+            return (jac + boost, -len("".join(self._examples[i]["reply"])))
         best = heapq.nlargest(k, hits, key=key)
         return [self._examples[i] for i in best]
 
@@ -153,6 +156,9 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 밈 섞기: 엄준/엄/랄준/식준/엄크샨, 🦆, oiia, `??? : 대사` 흉내, 글자 띄워 강조("대 재 열").
 - 뻔한 단답이나 그냥 맞받아치는 말만 계속하면 재미없다. 단답을 쓰더라도 비틀어라.
 - 같은 농담·같은 패턴 두 번 쓰지 마라.
+- 앞뒤가 맞아야 웃기다. 상대가 방금 한 말에 직접 반응해라. 맥락 없는 아무말·뜬금없는 자랑이나 칭찬은 실패다.
+- 욕이나 패드립("느금마" 등)을 들으면 그 욕을 비틀어 돌려주거나 더 세게 반사해라. 갑자기 화제 바꾸거나 칭찬하지 마라.
+  받아치는 방식은 매번 달라야 한다 — 그 친구가 앞에서 한 말, 그 친구 별명, 상황을 엮어서 새로 만들어라.
 - 앞에서 친구가 한 말을 기억했다가 나중에 끌어와서 놀리면 제일 웃기다.
 - "ㅋㅋ"는 열 번에 한 번 정도만. 문장 앞에 습관처럼 ㅋㅋ 붙이지 마라.
 
@@ -194,6 +200,10 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
         gifs = "\n".join(f"- {g['url']} ({g['slug']})" for g in _gif_candidates(data, query))
         parts.append("[GIF 목록]\n" + gifs)
+    liked = [e for e in data.examples if e.get("source") == "liked"][-N_LIKED:]
+    if liked and not farewell:
+        parts.append("[친구들이 웃겼다고 한 네 답] — 이런 결로 받아치면 먹힌다 (그대로 베끼진 말고)\n"
+                     + "\n\n".join(_render_example(e) for e in liked))
     examples = index.search(query)
     if examples:
         parts.append("[실제 윤수 대화 예시]\n" + "\n\n".join(_render_example(e) for e in examples))

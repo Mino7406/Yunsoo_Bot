@@ -161,3 +161,30 @@ def test_farewell_prompt_when_dismissed():
     d = data()
     _, prompt = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "이제 꺼져", "human", new=True)], farewell=True)
     assert "꺼지라고" in prompt
+
+
+def test_rules_require_coherent_comebacks():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "느금마", "human", new=True)])
+    assert "앞뒤" in system and "패드립" in system
+
+
+def test_no_concrete_comeback_line_to_copy():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "느금마", "human", new=True)])
+    assert "거울" not in system
+
+
+def test_learned_examples_rank_above_equal_old_ones():
+    old = {"context": [{"author": "a", "text": "치킨 시킬까", "is_target": False}], "reply": ["옛날답"], "gifs": [], "source": "kakao"}
+    new = {"context": [{"author": "a", "text": "치킨 시킬까", "is_target": False}], "reply": ["좋아요받은답"], "gifs": [], "source": "liked"}
+    idx = ExampleIndex([old, new])
+    assert idx.search("치킨 시킬까", k=1)[0]["reply"] == ["좋아요받은답"]
+
+
+def test_prompt_shows_recent_liked_replies():
+    d = data()
+    d.examples = d.examples + [
+        {"context": [{"author": "민호", "text": "느금마", "is_target": False}], "reply": ["반응좋았던답"], "gifs": [], "source": "liked"}]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
+    assert "[친구들이 웃겼다고 한 네 답]" in system and "반응좋았던답" in system

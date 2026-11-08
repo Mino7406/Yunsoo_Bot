@@ -44,3 +44,40 @@ def test_bot_never_pings_everyone_or_roles():
     bot = YunsooBot(load_config({}), responder=None, make_session=lambda: None, data=None, store=None)
     am = bot.allowed_mentions
     assert am is not None and am.everyone is False and am.roles is False
+
+
+def test_bare_invocation_is_greeted_right_away_with_typing():
+    import asyncio
+    import random
+    from types import SimpleNamespace
+    from bot.main import YunsooBot
+    from bot.responder import GREETINGS, Responder
+    from bot.session import ChannelSession
+    from config import load_config
+
+    events = []
+
+    class Typing:
+        async def __aenter__(self):
+            events.append("typing")
+        async def __aexit__(self, *a):
+            return False
+
+    async def send(text):
+        events.append(("send", text))
+
+    channel = SimpleNamespace(id=5, typing=lambda: Typing(), send=send)
+    responder = Responder.__new__(Responder)
+    responder._rng = random.Random(0)
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), responder, lambda: ChannelSession(), data=None, store=None)
+    msg = SimpleNamespace(id=1, content="하이 엄윤수", channel=channel, guild=SimpleNamespace(id=9),
+                          author=SimpleNamespace(id=2, bot=False))
+
+    async def run():
+        await bot.on_message(msg)
+        await asyncio.sleep(1.5)
+
+    asyncio.run(run())
+    assert events[0] == "typing"
+    assert events[1][0] == "send" and events[1][1] in GREETINGS
+    assert bot.sessions[5].active and bot.sessions[5].take_batch() is None  # tick won't answer it twice
