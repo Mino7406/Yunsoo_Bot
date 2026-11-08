@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+
+from bot.persona import ChatLine, ExampleIndex, PersonaData, build_prompt
+
+
+def ex(ctx: str, reply: str, gifs=None) -> dict:
+    return {"context": [{"author": "철수", "text": ctx, "is_target": False}], "reply": [reply], "gifs": gifs or [], "source": "kakao"}
+
+
+def data(gif_enabled=True) -> PersonaData:
+    return PersonaData(
+        style_guide="STYLE_GUIDE_TEXT",
+        examples=[ex("게임 ㄱ?", "ㄴ"), ex("점심 뭐먹냐", "라면")],
+        short_replies=["ㅇㅇ", "흠."],
+        farewells=["자러감 ㅂㅂ"],
+        gifs={"https://tenor.com/view/duck-1": {"url": "https://tenor.com/view/duck-1", "slug": "duck", "contexts": ["점심"]}},
+        settings={"gif_enabled": gif_enabled, "gif_probability": 0.15, "emoji_enabled": True},
+    )
+
+
+def test_search_prefers_overlap():
+    idx = ExampleIndex(data().examples)
+    assert idx.search("점심 뭐 먹지", k=1)[0]["reply"] == ["라면"]
+
+
+def test_search_empty_query_returns_list():
+    assert isinstance(ExampleIndex(data().examples).search("", k=3), list)
+
+
+def test_prompt_marks_bot_and_real_target():
+    d = data()
+    hist = [ChatLine("철수", "하이 윤수", "human"), ChatLine("윤수봇", "왜 날 부름", "bot"), ChatLine("우윤수", "가짜 꺼져", "real_target")]
+    system, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "STYLE_GUIDE_TEXT" in system
+    assert "윤수봇(너): 왜 날 부름" in prompt
+    assert "진짜윤수: 가짜 꺼져" in prompt
+    assert "철수: 하이 윤수" in prompt
+
+
+def test_prompt_includes_examples():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "점심 뭐먹냐", "human")])
+    assert "윤수: 라면" in system
+
+
+def test_prompt_omits_gifs_when_disabled():
+    d = data(gif_enabled=False)
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "점심", "human")])
+    assert "tenor.com" not in system
+
+
+def test_prompt_lists_gifs_when_enabled():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "점심", "human")])
+    assert "https://tenor.com/view/duck-1" in system
+
+
+def test_farewell_prompt_uses_farewells():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "ㅋㅋ", "human")], farewell=True)
+    assert "자러감 ㅂㅂ" in system
+
+
+def test_load_reads_files(tmp_path: Path):
+    (tmp_path / "style_guide.md").write_text("SG", encoding="utf-8")
+    (tmp_path / "examples.jsonl").write_text(json.dumps(ex("a", "b"), ensure_ascii=False) + "\n", encoding="utf-8")
+    (tmp_path / "short_replies.json").write_text('["ㅇㅇ"]', encoding="utf-8")
+    (tmp_path / "farewells.json").write_text('["ㅂㅂ"]', encoding="utf-8")
+    (tmp_path / "gifs.jsonl").write_text('{"url": "u", "slug": "s", "contexts": []}\n', encoding="utf-8")
+    (tmp_path / "settings.json").write_text('{"gif_enabled": false, "gif_probability": 0.1, "emoji_enabled": true}', encoding="utf-8")
+    d = PersonaData.load(tmp_path)
+    assert d.style_guide == "SG" and len(d.examples) == 1 and d.gifs["u"]["slug"] == "s" and d.settings["gif_enabled"] is False
