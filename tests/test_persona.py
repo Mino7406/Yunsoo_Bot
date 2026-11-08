@@ -99,3 +99,11 @@ def test_retrieval_ignores_invocation_prefix():
     from bot.persona import retrieval_query
     hist = [ChatLine("민호", "하이 엄윤수 점심 뭐먹냐", "human", new=True)]
     assert retrieval_query(hist) == "점심 뭐먹냐"
+
+
+def test_system_anchors_terse_style():
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐함", "human", new=True)])
+    assert "되묻지" in system            # no friendly follow-up questions
+    assert "한 줄" in system             # mostly a single message
+    assert "흠." in system and "ㅇㅇ" in system  # real short replies listed as an anchor
