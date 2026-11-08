@@ -2,10 +2,10 @@
 # Run on the VPS as root. Safe to run again (updates code, keeps .env and persona_data/).
 set -euo pipefail
 APP=/opt/yunsoo-bot
-REPO=https://github.com/Mino7406/Yunsoo_Bot.git
+REPO=git@github.com:Mino7406/Yunsoo_Bot.git  # private repo: VPS reads it with a deploy key
 BRANCH=${BRANCH:-main}
 
-command -v git >/dev/null && python3 -m venv --help >/dev/null 2>&1 || {
+command -v git >/dev/null && python3 -c "import ensurepip" >/dev/null 2>&1 || {
   apt-get update -qq
   apt-get install -y -qq git python3-venv
 }
