@@ -71,3 +71,31 @@ def test_load_reads_files(tmp_path: Path):
     (tmp_path / "settings.json").write_text('{"gif_enabled": false, "gif_probability": 0.1, "emoji_enabled": true}', encoding="utf-8")
     d = PersonaData.load(tmp_path)
     assert d.style_guide == "SG" and len(d.examples) == 1 and d.gifs["u"]["slug"] == "s" and d.settings["gif_enabled"] is False
+
+
+def test_prompt_marks_new_messages():
+    d = data()
+    hist = [ChatLine("철수", "옛날 말", "human"), ChatLine("민호", "뭐함", "human", new=True)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "▶ 민호: 뭐함" in prompt
+    assert "▶ 철수" not in prompt
+
+
+def test_prompt_explains_invocation():
+    d = data()
+    hist = [ChatLine("민호", "하이 엄윤수", "human", new=True)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "너를 불렀다" in prompt
+
+
+def test_prompt_forbids_repeating_itself():
+    d = data()
+    hist = [ChatLine("윤수봇", "ㅇㅇ 뭐함?", "bot"), ChatLine("민호", "뭐함", "human", new=True)]
+    system, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "반복" in system
+
+
+def test_retrieval_ignores_invocation_prefix():
+    from bot.persona import retrieval_query
+    hist = [ChatLine("민호", "하이 엄윤수 점심 뭐먹냐", "human", new=True)]
+    assert retrieval_query(hist) == "점심 뭐먹냐"

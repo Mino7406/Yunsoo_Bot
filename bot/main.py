@@ -76,11 +76,15 @@ class YunsooBot(discord.Client):
             session = self.sessions[message.channel.id] = self.make_session()
         session.on_human_message(message.id, invoked)
 
-    async def _history(self, channel) -> list[ChatLine]:
+    async def _history(self, channel, new_ids: frozenset[int] = frozenset()) -> list[ChatLine]:
         msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
         msgs.reverse()
-        return [to_chat_line(m.author.id, m.author.display_name, _message_text(m),
-                             self.user.id, self.cfg.target_user_id) for m in msgs]
+        lines = []
+        for m in msgs:
+            line = to_chat_line(m.author.id, m.author.display_name, _message_text(m), self.user.id, self.cfg.target_user_id)
+            line.new = m.id in new_ids
+            lines.append(line)
+        return lines
 
     async def _send(self, channel, outcome: Outcome) -> None:
         for text, delay in zip(outcome.messages, split_delays(outcome.messages)):
@@ -112,11 +116,12 @@ class YunsooBot(discord.Client):
             session.end()
             log.info("session ended (idle) in %s; stats %s", channel_id, self.responder.stats)
             return
-        if session.take_batch() is None:
+        batch = session.take_batch()
+        if batch is None:
             return
         started = time.monotonic()
         async with channel.typing():  # "입력 중..." while the LLM thinks
-            outcome = await asyncio.to_thread(self.responder.respond, await self._history(channel))
+            outcome = await asyncio.to_thread(self.responder.respond, await self._history(channel, frozenset(batch)))
         log.info("LLM took %.1fs", time.monotonic() - started)
         await self._send(channel, outcome)
         if outcome.end_session:

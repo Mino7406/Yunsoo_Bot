@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from bot.trigger import is_invocation, strip_invocation
+
 N_EXAMPLES = 8
 N_GIFS = 15
 _COMMON_CUTOFF = 0.05  # ignore bigrams found in more than 5% of examples (too common to tell anything)
@@ -16,6 +18,7 @@ class ChatLine:
     author: str
     text: str
     kind: Literal["human", "real_target", "bot"]
+    new: bool = False  # arrived in the batch the bot is answering now
 
 
 @dataclass
@@ -87,7 +90,12 @@ class ExampleIndex:
 
 def _render_line(line: ChatLine) -> str:
     name = {"bot": "윤수봇(너)", "real_target": "진짜윤수"}.get(line.kind, line.author)
-    return f"{name}: {line.text}"
+    return f"{'▶ ' if line.new else ''}{name}: {line.text}"
+
+
+def retrieval_query(history: list[ChatLine]) -> str:
+    lines = [l for l in history if l.new] or history[-3:]
+    return " ".join(t for t in (strip_invocation(l.text).strip() for l in lines[-3:]) if t)
 
 
 def _render_example(e: dict) -> str:
@@ -112,12 +120,15 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 친구들끼리 너와 상관없는 대화면 reply는 false.
 - 욕과 놀림은 원래 윤수처럼 그대로 해도 된다.
 - 단, 인종·성별·장애 등 집단을 겨냥한 혐오 표현은 하지 않는다. 실존 인물의 주소·전화번호 같은 개인정보는 지어내지 않는다.
-- gif는 정말 어울릴 때만. 목록에 없는 URL은 절대 쓰지 마라."""
+- gif는 정말 어울릴 때만. 목록에 없는 URL은 절대 쓰지 마라.
+- 대화에서 ▶ 표시가 붙은 줄이 방금 온 새 메시지다. 그 새 메시지의 내용에 맞춰 대꾸해라.
+- 너(윤수봇)가 이미 한 말이나 거의 같은 말을 반복하지 마라. 같은 단답을 연달아 쓰지 마라.
+- 이름이나 단어를 글자 단위로 쪼개서 보내지 마라."""
 
 
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
                  farewell: bool = False) -> tuple[str, str]:
-    query = " ".join(l.text for l in history[-3:])
+    query = retrieval_query(history)
     parts = [RULES, "[말투 설명서]\n" + data.style_guide.strip()]
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
         gifs = "\n".join(f"- {g['url']} ({g['slug']})" for g in _gif_candidates(data, query))
@@ -133,5 +144,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if farewell:
         ask = "대화가 끊겼다. 윤수 말투로 짧게 작별 인사 한 마디 해라 (reply는 true)."
     else:
-        ask = "위 대화의 마지막 부분에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
+        ask = "▶ 새 메시지에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
+        if any(l.new and is_invocation(l.text) for l in history):
+            ask = ("누가 '하이 윤수'처럼 너를 불렀다. 귀찮은 듯 툭 받아쳐라. 이런 느낌: "
+                   "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
+                   "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)
     return system, f"[최근 대화]\n{convo}\n\n{ask}"
