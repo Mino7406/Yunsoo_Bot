@@ -7,7 +7,7 @@ from collections.abc import Callable
 class ChannelSession:
     def __init__(self, clock: Callable[[], float] = time.monotonic,
                  rng: random.Random | None = None,
-                 debounce_s: float = 4.0,
+                 debounce_s: float = 2.0,
                  timeout_range: tuple[float, float] = (300.0, 600.0)):
         self._clock = clock
         self._rng = rng or random.Random()

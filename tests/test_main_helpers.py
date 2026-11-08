@@ -8,10 +8,12 @@ def test_to_chat_line_kinds():
     assert h.kind == "human" and h.author == "민호" and h.text == "c"
 
 
-def test_split_delays_caps_at_4():
-    d = split_delays(["ㅇㅇ", "가" * 200])
-    assert d[0] == 0.6 + 0.08 * 2
-    assert d[1] == 4.0
+def test_split_delays_first_immediate_rest_capped():
+    # typing is already shown while the LLM thinks, so the first message goes out at once
+    d = split_delays(["ㅇㅇ", "가나다", "가" * 200])
+    assert d[0] == 0.0
+    assert abs(d[1] - (0.3 + 0.04 * 3)) < 1e-9
+    assert d[2] == 1.5
 
 
 def test_parse_timeout_range():

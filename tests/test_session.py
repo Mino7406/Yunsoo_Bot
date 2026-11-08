@@ -13,7 +13,7 @@ class Clock:
 
 def make():
     c = Clock()
-    return c, ChannelSession(clock=c, rng=random.Random(0))
+    return c, ChannelSession(clock=c, rng=random.Random(0), debounce_s=4.0)
 
 
 def test_inactive_ignores_plain_messages():
@@ -77,3 +77,13 @@ def test_end_resets():
     c.t = 10
     assert s.take_batch() is None
     assert not s.is_expired()
+
+
+def test_default_debounce_is_2s():
+    c = Clock()
+    s = ChannelSession(clock=c, rng=random.Random(0))
+    s.on_human_message(1, invoked=True)
+    c.t = 1.9
+    assert s.take_batch() is None
+    c.t = 2.0
+    assert s.take_batch() == [1]

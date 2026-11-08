@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import sys
+import time
 from collections.abc import Callable
 
 import discord
@@ -28,7 +29,8 @@ def is_allowed(channel_id: int, guild_id: int | None, allowed: frozenset[int]) -
 
 
 def split_delays(messages: list[str]) -> list[float]:
-    return [min(4.0, 0.6 + 0.08 * len(m)) for m in messages]
+    """Typing pause before each message. The first goes out at once (typing was shown while the LLM thought)."""
+    return [0.0 if i == 0 else min(1.5, 0.3 + 0.04 * len(m)) for i, m in enumerate(messages)]
 
 
 def parse_timeout_range(value: str) -> tuple[float, float]:
@@ -82,8 +84,9 @@ class YunsooBot(discord.Client):
 
     async def _send(self, channel, outcome: Outcome) -> None:
         for text, delay in zip(outcome.messages, split_delays(outcome.messages)):
-            async with channel.typing():
-                await asyncio.sleep(delay)
+            if delay:
+                async with channel.typing():
+                    await asyncio.sleep(delay)
             await channel.send(text)
         if outcome.gif:
             await channel.send(outcome.gif)
@@ -111,7 +114,10 @@ class YunsooBot(discord.Client):
             return
         if session.take_batch() is None:
             return
-        outcome = await asyncio.to_thread(self.responder.respond, await self._history(channel))
+        started = time.monotonic()
+        async with channel.typing():  # "입력 중..." while the LLM thinks
+            outcome = await asyncio.to_thread(self.responder.respond, await self._history(channel))
+        log.info("LLM took %.1fs", time.monotonic() - started)
         await self._send(channel, outcome)
         if outcome.end_session:
             session.end()
