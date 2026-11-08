@@ -13,3 +13,7 @@ __pycache__/
 
 # logs
 *.log
+
+# generated persona data and eval output — private
+persona_data/
+eval/out/
