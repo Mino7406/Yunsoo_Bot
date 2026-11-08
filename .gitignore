@@ -1,0 +1,15 @@
+# secrets
+.env
+
+# personal chat data — never commit
+data/
+*.txt
+!requirements.txt
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# logs
+*.log
