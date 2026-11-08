@@ -1,0 +1,3 @@
+{"guild": "g", "channel": "c", "time": "2021-01-01T10:00:00+00:00", "reply_to": null, "context": [{"author": "철수", "is_target": false, "text": "오리 짤 줘"}], "text": "https://tenor.com/view/duck-123"}
+{"guild": "g", "channel": "c", "time": "2021-01-01T11:00:00+00:00", "reply_to": null, "context": [{"author": "영희", "is_target": false, "text": "뭐함"}], "text": "게임"}
+{"guild": "g", "channel": "c", "time": "2021-01-01T11:00:20+00:00", "reply_to": null, "context": [{"author": "영희", "is_target": false, "text": "뭐함"}, {"author": "윤수", "is_target": true, "text": "게임"}], "text": "ㄱ?"}
