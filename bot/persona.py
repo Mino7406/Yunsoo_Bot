@@ -30,6 +30,7 @@ class PersonaData:
     farewells: list[str]
     gifs: dict[str, dict] = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
+    disliked: list[str] = field(default_factory=list)  # bot replies friends gave 👎
 
     @classmethod
     def load(cls, persona_dir: Path) -> "PersonaData":
@@ -45,11 +46,12 @@ class PersonaData:
 
         return cls(
             style_guide=(persona_dir / "style_guide.md").read_text(encoding="utf-8"),
-            examples=jsonl("examples.jsonl"),
+            examples=jsonl("examples.jsonl") + jsonl("learned.jsonl"),
             short_replies=js("short_replies.json", ["ㅇㅇ"]) or ["ㅇㅇ"],
             farewells=js("farewells.json", ["ㅂㅂ"]) or ["ㅂㅂ"],
             gifs={g["url"]: g for g in jsonl("gifs.jsonl")},
             settings=js("settings.json", {"gif_enabled": True, "gif_probability": 0.15, "emoji_enabled": True}),
+            disliked=js("disliked.json", []),
         )
 
 
@@ -74,6 +76,16 @@ class ExampleIndex:
                 postings.setdefault(g, []).append(i)
         limit = max(50, int(len(examples) * _COMMON_CUTOFF))
         self._postings = {g: ids for g, ids in postings.items() if len(ids) <= limit}
+        self._pruned = set(postings) - set(self._postings)
+
+    def add(self, example: dict) -> None:
+        """Make a newly learned example searchable right away."""
+        i = len(self._examples)
+        self._examples.append(example)
+        grams = _bigrams(_example_query_text(example))
+        self._sizes.append(len(grams))
+        for g in grams - self._pruned:
+            self._postings.setdefault(g, []).append(i)
 
     def search(self, query: str, k: int = N_EXAMPLES) -> list[dict]:
         q = _bigrams(query)
@@ -148,6 +160,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     examples = index.search(query)
     if examples:
         parts.append("[실제 윤수 대화 예시]\n" + "\n\n".join(_render_example(e) for e in examples))
+    if data.disliked:
+        parts.append("[친구들이 별로라고 한 네 답 — 이런 말이나 비슷한 말은 하지 마]\n"
+                     + "\n".join(f"- {t}" for t in data.disliked[-20:]))
     if farewell:
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))
     system = "\n\n".join(parts)

@@ -27,3 +27,11 @@ def test_is_allowed_by_channel_or_guild():
     assert is_allowed(5, 99, allowed)        # whole server listed
     assert not is_allowed(5, 1, allowed)
     assert not is_allowed(5, None, allowed)  # DM
+
+
+def test_context_rows_marks_target_and_bot():
+    from bot.main import context_rows
+    rows = context_rows([(1, "민호", "뭐함"), (2, "윤수", "숨쉼"), (9, "봇", "ㅇㅇ")], target_id=2, bot_id=9)
+    assert rows == [{"author": "민호", "text": "뭐함", "is_target": False},
+                    {"author": "윤수", "text": "숨쉼", "is_target": True},
+                    {"author": "윤수", "text": "ㅇㅇ", "is_target": True}]

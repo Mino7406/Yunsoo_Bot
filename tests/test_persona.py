@@ -122,3 +122,10 @@ def test_prompt_separates_current_conversation():
     _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
     before, after = prompt.split("--- 여기서부터 지금 대화 ---")
     assert "자러감 ㅃㅃ" in before and "하이 엄윤수" in after
+
+
+def test_prompt_lists_disliked_replies():
+    d = data()
+    d.disliked = ["ㅇㅇ 뭐함 너는?"]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐함", "human", new=True)])
+    assert "ㅇㅇ 뭐함 너는?" in system and "하지 마" in system

@@ -8,12 +8,14 @@ from collections.abc import Callable
 
 import discord
 
+from bot.learning import LearnedStore, reaction_kind
 from bot.llm import make_provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.trigger import is_invocation
 from config import load_config
+from persona.build import load_blocklist
 
 HISTORY_LIMIT = 20
 TICK_S = 0.25  # how often sessions are checked
@@ -27,6 +29,12 @@ def to_chat_line(author_id: int, author_name: str, text: str, bot_id: int, targe
 
 def is_allowed(channel_id: int, guild_id: int | None, allowed: frozenset[int]) -> bool:
     return channel_id in allowed or (guild_id is not None and guild_id in allowed)
+
+
+def context_rows(msgs: list[tuple[int, str, str]], target_id: int, bot_id: int) -> list[dict]:
+    """(author_id, name, text) oldest-first -> example context rows. The bot plays 윤수, so its lines count as his."""
+    return [{"author": "윤수" if a in (target_id, bot_id) else name, "text": text, "is_target": a in (target_id, bot_id)}
+            for a, name, text in msgs]
 
 
 def split_delays(messages: list[str]) -> list[float]:
@@ -49,7 +57,8 @@ def _message_text(m: discord.Message) -> str:
 
 
 class YunsooBot(discord.Client):
-    def __init__(self, cfg, responder: Responder, make_session: Callable[[], ChannelSession]):
+    def __init__(self, cfg, responder: Responder, make_session: Callable[[], ChannelSession],
+                 data: PersonaData, store: LearnedStore):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents)
@@ -57,6 +66,9 @@ class YunsooBot(discord.Client):
         self.responder = responder
         self.make_session = make_session
         self.sessions: dict[int, ChannelSession] = {}  # one conversation mode per channel
+        self.data = data
+        self.store = store
+        self._liked: set[int] = set()  # bot messages already learned from a like
 
     async def setup_hook(self) -> None:
         self.loop.create_task(self._tick())
@@ -65,7 +77,46 @@ class YunsooBot(discord.Client):
         log.info("logged in as %s; places %s; model %s/%s", self.user, sorted(self.cfg.bot_channel_ids),
                  self.cfg.llm_provider, self.cfg.llm_model)
 
+    async def _context_before(self, channel, message, limit: int = 6) -> list[dict]:
+        msgs = [m async for m in channel.history(limit=limit, before=message)]
+        msgs.reverse()
+        return context_rows([(m.author.id, m.author.display_name, _message_text(m)) for m in msgs],
+                            self.cfg.target_user_id, self.user.id)
+
+    async def _learn_from_target(self, message: discord.Message) -> None:
+        try:
+            ctx = await self._context_before(message.channel, message)
+            if await asyncio.to_thread(self.store.add, ctx, _message_text(message), "live"):
+                log.info("learned a real 윤수 message")
+        except Exception:
+            log.exception("learning from target failed")
+
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+        kind = reaction_kind(str(payload.emoji))
+        if kind is None or payload.user_id == self.user.id:
+            return
+        if not is_allowed(payload.channel_id, payload.guild_id, self.cfg.bot_channel_ids):
+            return
+        try:
+            channel = self.get_channel(payload.channel_id) or await self.fetch_channel(payload.channel_id)
+            message = await channel.fetch_message(payload.message_id)
+            if message.author.id != self.user.id or not message.content:
+                return
+            if kind == "dislike":
+                await asyncio.to_thread(self.store.dislike, message.content)
+                self.data.disliked = self.store.disliked
+                log.info("disliked: %s", message.content)
+            elif message.id not in self._liked:
+                self._liked.add(message.id)
+                ctx = await self._context_before(channel, message)
+                if await asyncio.to_thread(self.store.add, ctx, message.content, "liked"):
+                    log.info("learned a liked reply: %s", message.content)
+        except Exception:
+            log.exception("reaction handling failed")
+
     async def on_message(self, message: discord.Message) -> None:
+        if message.author.id == self.cfg.target_user_id and message.guild is not None:
+            asyncio.create_task(self._learn_from_target(message))
         guild_id = message.guild.id if message.guild else None
         if message.author.bot or not is_allowed(message.channel.id, guild_id, self.cfg.bot_channel_ids):
             return
@@ -144,9 +195,12 @@ def main() -> None:
     if not cfg.discord_token:
         sys.exit(".env 에 DISCORD_TOKEN 을 넣어 주세요.")
     data = PersonaData.load(cfg.persona_dir)
-    responder = Responder(data, ExampleIndex(data.examples), make_provider(cfg))
+    index = ExampleIndex(data.examples)
+    responder = Responder(data, index, make_provider(cfg))
+    store = LearnedStore(cfg.persona_dir / "learned.jsonl", index, load_blocklist())
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
-    YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout)).run(cfg.discord_token, log_handler=None)
+    bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
+    bot.run(cfg.discord_token, log_handler=None)
 
 
 if __name__ == "__main__":
