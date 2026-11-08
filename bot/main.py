@@ -16,7 +16,7 @@ from bot.llm import make_provider
 from bot.persona import ChatLine, ExampleIndex, PersonaData
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
-from bot.settings import apply_changes, choose_reaction, format_settings, save_settings
+from bot.settings import apply_changes, format_settings, save_settings
 from bot.gameinfo import detect_info_question
 from bot.trigger import is_dismissal, is_invocation, strip_invocation
 from config import load_config
@@ -25,6 +25,7 @@ from persona.build import load_blocklist
 HISTORY_LIMIT = 20
 TICK_S = 0.25  # how often sessions are checked
 GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
+STATUS_TEXT = "✏️ 우윤수 보고 배우는 중..."
 log = logging.getLogger("yunsoo")
 
 
@@ -62,6 +63,21 @@ def strip_unusable_emojis(text: str, usable_ids: set[int]) -> str:
     """Server emojis from a server the bot isn't in would show as raw text; drop them."""
     cleaned = _CUSTOM_EMOJI_RE.sub(lambda m: m.group(0) if int(m.group(1)) in usable_ids else "", text)
     return " ".join(cleaned.split())
+
+
+_EMOJI_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
+
+
+def image_urls(m) -> list[str]:
+    """Everything visual in a message the model can look at: photos, stickers, server emojis, GIF previews."""
+    urls = [a.url for a in m.attachments if (a.content_type or "").startswith("image/")]
+    urls += [s.url for s in m.stickers if getattr(getattr(s, "format", None), "name", "") in ("png", "apng", "gif")]
+    urls += [f"https://cdn.discordapp.com/emojis/{i}.png" for i in _EMOJI_ID_RE.findall(m.content or "")]
+    for e in m.embeds:
+        pic = getattr(e, "thumbnail", None) or getattr(e, "image", None)
+        if e.type in ("gifv", "image", "rich", "article") and pic is not None and getattr(pic, "url", None):
+            urls.append(pic.url)
+    return urls
 
 
 def _message_text(m: discord.Message) -> str:
@@ -117,6 +133,10 @@ class YunsooBot(discord.Client):
     async def on_ready(self) -> None:
         log.info("logged in as %s; places %s; model %s/%s", self.user, sorted(self.cfg.bot_channel_ids),
                  self.cfg.llm_provider, self.cfg.llm_model)
+        try:
+            await self.change_presence(activity=discord.CustomActivity(name=STATUS_TEXT))
+        except Exception:
+            log.exception("could not set status")
         if not self._synced:
             self._synced = True
             for guild in self.guilds:  # per-server sync shows the command right away
@@ -131,19 +151,15 @@ class YunsooBot(discord.Client):
     def _usable_emoji_ids(self) -> set[int]:
         return {e.id for e in self.emojis}
 
-    async def _maybe_react(self, message: discord.Message) -> None:
-        emoji = choose_reaction(self._rng, self.data.settings, self.data.emojis, self._usable_emoji_ids())
-        if emoji is None:
-            return
-        try:
-            await message.add_reaction(emoji)
-        except Exception:
-            log.warning("could not react with %s", emoji)
+    def _name(self, author) -> str:
+        """Real name from the people roster, else the Discord display name."""
+        people = getattr(self.data, "people", None)
+        return people.name_for(author.id, author.display_name) if people else author.display_name
 
     async def _context_before(self, channel, message, limit: int = 6) -> list[dict]:
         msgs = [m async for m in channel.history(limit=limit, before=message)]
         msgs.reverse()
-        return context_rows([(m.author.id, m.author.display_name, _message_text(m)) for m in msgs],
+        return context_rows([(m.author.id, self._name(m.author), _message_text(m)) for m in msgs],
                             self.cfg.target_user_id, self.user.id)
 
     async def _learn_from_target(self, message: discord.Message) -> None:
@@ -194,8 +210,6 @@ class YunsooBot(discord.Client):
         if not was_active and invoked and is_bare_invocation([message.content]):
             session.take_batch()  # answered right here, not by the tick loop
             asyncio.create_task(self._greet(message.channel))
-        elif session.active and self.data is not None:
-            asyncio.create_task(self._maybe_react(message))
 
     async def _greet(self, channel) -> None:
         """Bare '하이 윤수': show '입력 중...' for a moment, then a canned 윤수 reaction. No history fetch, no LLM."""
@@ -210,24 +224,42 @@ class YunsooBot(discord.Client):
                        start_id: int | None = None) -> list[ChatLine]:
         msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
         msgs.reverse()
+        bot_msg_ids = {m.id for m in msgs if m.author.id == self.user.id}
         lines = []
         for m in msgs:
-            line = to_chat_line(m.author.id, m.author.display_name, _message_text(m), self.user.id, self.cfg.target_user_id)
+            line = to_chat_line(m.author.id, self._name(m.author), _message_text(m), self.user.id, self.cfg.target_user_id)
             line.new = m.id in new_ids
             line.session_start = m.id == start_id
+            line.msg_id = m.id
+            ref = m.reference.message_id if m.reference else None
+            line.to_bot = m.author.id != self.user.id and (
+                ref in bot_msg_ids or self.user in m.mentions or "윤수봇" in (m.content or "") or is_invocation(m.content or ""))
+            if line.new:
+                line.images = image_urls(m)
             lines.append(line)
         return lines
 
     async def _send(self, channel, outcome: Outcome) -> None:
         usable = self._usable_emoji_ids()
         texts = [t for t in (strip_unusable_emojis(m, usable) for m in outcome.messages) if t]
-        for text, delay in zip(texts, split_delays(texts)):
+        target = channel.get_partial_message(outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else None
+        for i, (text, delay) in enumerate(zip(texts, split_delays(texts))):
             if delay:
                 async with channel.typing():
                     await asyncio.sleep(delay)
-            await channel.send(text)
+            if i == 0 and target is not None:
+                # a Discord reply ties the answer to the one person it is for
+                await channel.send(text, reference=target, mention_author=False)
+            else:
+                await channel.send(text)
         if outcome.gif:
             await channel.send(outcome.gif)
+        reaction = getattr(outcome, "reaction", None)
+        if reaction and target is not None and strip_unusable_emojis(reaction, usable):
+            try:
+                await target.add_reaction(reaction)
+            except Exception:
+                log.warning("could not react with %s", reaction)
 
     async def _tick(self) -> None:
         await self.wait_until_ready()
@@ -278,6 +310,8 @@ class YunsooBot(discord.Client):
                 outcome = await asyncio.to_thread(self.responder.respond, history)
             log.info("LLM took %.1fs", time.monotonic() - started)
         await self._send(channel, outcome)
+        if outcome.messages or outcome.gif:
+            session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:
             session.end()
         log.info("replied %d msg(s), gif=%s; stats %s", len(outcome.messages), bool(outcome.gif), self.responder.stats)

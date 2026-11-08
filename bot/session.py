@@ -9,11 +9,14 @@ class ChannelSession:
                  rng: random.Random | None = None,
                  debounce_s: float = 2.0,
                  max_wait_s: float = 8.0,
+                 reply_gap_s: float = 6.0,
                  timeout_range: tuple[float, float] = (300.0, 600.0)):
         self._clock = clock
         self._rng = rng or random.Random()
         self._debounce = debounce_s
         self._max_wait = max_wait_s  # answer a non-stop stream anyway after this long
+        self._reply_gap = reply_gap_s  # breathing room after the bot speaks, so it doesn't answer every line
+        self._last_reply = float("-inf")
         self._first_pending = 0.0
         self._timeout_range = timeout_range
         self.active = False
@@ -41,6 +44,8 @@ class ChannelSession:
         if not self.active or not self._pending:
             return None
         now = self._clock()
+        if not self._immediate and now - self._last_reply < self._reply_gap:
+            return None
         quiet = now - self._last_msg >= self._debounce
         waited_long = now - self._first_pending >= self._max_wait
         if not (self._immediate or quiet or waited_long):
@@ -56,3 +61,6 @@ class ChannelSession:
         self.active = False
         self._pending = []
         self._immediate = False
+
+    def mark_replied(self) -> None:
+        self._last_reply = self._clock()

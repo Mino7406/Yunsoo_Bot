@@ -22,15 +22,23 @@ def is_bare_invocation(texts: list[str]) -> bool:
     return len(texts) == 1 and is_invocation(texts[0]) and not strip_invocation(texts[0]).strip(" ~!.,?")
 
 
-def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str:
-    """Best context match among 윤수's GIFs (slug + what was said when he sent it); no match -> weighted by his use."""
+def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str | None:
+    """Best context match among 윤수's GIFs (slug + what was said when he sent it). No match -> None (no random GIFs)."""
     q = _bigrams(query)
     scored = [(len(q & _bigrams(g["slug"] + " " + " ".join(g.get("contexts", [])))), url) for url, g in gifs.items()]
     best = max(scored)[0] if scored else 0
-    if best > 0:
-        return rng.choice([url for score, url in scored if score == best])
-    urls = list(gifs)
-    return rng.choices(urls, weights=[gifs[u].get("count", 1) for u in urls])[0]
+    if best == 0:
+        return None
+    return rng.choice([url for score, url in scored if score == best])
+
+
+_DUCK = "🦆"
+_CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
+_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
+_TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
+MAX_REPLY_MESSAGES = 2
+MAX_IMAGES = 3  # images per LLM call (cost)
+DROP_TRAILING_KK = 0.6  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
 
 
 @dataclass
@@ -38,6 +46,8 @@ class Outcome:
     messages: list[str]
     gif: str | None
     end_session: bool
+    reply_to_id: int | None = None  # Discord message to reply to (ties the answer to one person)
+    reaction: str | None = None     # emoji to react to that message with
 
 
 class Responder:
@@ -52,10 +62,14 @@ class Responder:
     def _call(self, history: list[ChatLine], farewell: bool) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng)
+        images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         for attempt in range(2):
             self.stats["calls"] += 1
+            p = prompt if attempt == 0 else prompt + "\n(짧게)"
             try:
-                return self._provider.generate(system, prompt if attempt == 0 else prompt + "\n(짧게)")
+                if images:
+                    return self._provider.generate(system, p, images=images)
+                return self._provider.generate(system, p)
             except LLMBlocked as e:
                 self.stats["blocked"] += 1
                 log.warning("LLM blocked (attempt %d): %s", attempt + 1, e)
@@ -65,15 +79,51 @@ class Responder:
         return None
 
     def _gif(self, url: str | None, history: list[ChatLine]) -> str | None:
-        """A catalog GIF the model picked is always sent; otherwise one of 윤수's GIFs is added at gif_probability."""
+        """gif_probability is the chance a reply carries a GIF: the model's pick if valid, else a context match."""
         s = self._data.settings
         if not s.get("gif_enabled") or not self._data.gifs:
             return None
+        if self._rng.random() >= float(s.get("gif_probability", 0)):
+            return None
         if url and url in self._data.gifs:
             return url
-        if self._rng.random() < float(s.get("gif_probability", 0)):
-            return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
-        return None
+        return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
+
+    def _reaction(self, emoji: str | None) -> str | None:
+        s = self._data.settings
+        his = {e["emoji"] for e in self._data.emojis}
+        if not emoji or emoji not in his or not s.get("reaction_enabled"):
+            return None
+        return emoji if self._rng.random() < float(s.get("reaction_probability", 0)) else None
+
+    def _clean_messages(self, raw: list[str]) -> tuple[list[str], str | None]:
+        """Drop links (returned for the GIF check), keep 🦆 only as its own message, honour the emoji switch,
+        cut some trailing ㅋㅋ, at most two messages."""
+        emoji_on = self._data.settings.get("emoji_enabled", True)
+        found_url = None
+        out: list[str] = []
+        for m in raw:
+            for url in _URL_RE.findall(m):
+                found_url = found_url or url
+            m = _URL_RE.sub("", m).strip()
+            if m != _DUCK:
+                m = " ".join(m.replace(_DUCK, " ").split())
+            if not emoji_on:
+                m = " ".join(_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_RE.sub(" ", m)).split())
+            if _TRAILING_KK_RE.search(m) and _TRAILING_KK_RE.sub("", m) and self._rng.random() < DROP_TRAILING_KK:
+                m = _TRAILING_KK_RE.sub("", m)
+            if m:
+                out.append(m)
+        return out[:MAX_REPLY_MESSAGES], found_url
+
+    @staticmethod
+    def _reply_target(r: LLMReply, history: list[ChatLine]) -> int | None:
+        if r.reply_to and 1 <= r.reply_to <= len(history) and history[r.reply_to - 1].msg_id:
+            return history[r.reply_to - 1].msg_id
+        new = [l for l in history if l.new and l.kind != "bot" and l.msg_id]
+        aimed = [l for l in new if l.to_bot]
+        pick = (aimed or new)[-1:] if new else []
+        return pick[0].msg_id if pick else None
 
     def respond(self, history: list[ChatLine]) -> Outcome:
         try:
@@ -86,17 +136,10 @@ class Responder:
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
         if not r.reply:
             return Outcome([], None, False)
-        # links the model writes inside messages get the same catalog check as the gif field
-        gif_url = r.gif
-        messages = []
-        for m in r.messages:
-            for url in _URL_RE.findall(m):
-                if gif_url is None and url in self._data.gifs:
-                    gif_url = url
-            text = _URL_RE.sub("", m).strip()
-            if text:
-                messages.append(text)
-        return Outcome(messages, self._gif(gif_url, history), False)
+        messages, url_in_text = self._clean_messages(r.messages)
+        gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
+        return Outcome(messages, self._gif(gif_url, history), False,
+                       self._reply_target(r, history), self._reaction(r.reaction))
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion) -> Outcome:
         """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat."""
@@ -108,7 +151,10 @@ class Responder:
         system = (
             "너는 친구 우윤수처럼 말하는 디스코드 봇이다. 친구가 게임 정보를 물었다. 웹 검색으로 사실을 확인하고 답해라.\n"
             f"오늘 날짜: {today}. 최신 정보를 찾아라.\n" + game +
-            "- 검색어는 영어 키워드로 짧게 (예: Warframe latest update). site: 같은 연산자는 쓰지 마라.\n"
+            "- 나무위키와 디시인사이드 해당 게임 갤러리 같은 한국 커뮤니티를 먼저 보고, 필요하면 공식 사이트로 확인해라.\n"
+            "- 검색어는 한국어로 짧게 (예: 워프레임 토리드 빌드, 이터널리턴 1티어 실험체). site: 같은 연산자는 쓰지 마라.\n"
+            "- 글 날짜를 꼭 봐라. 오늘 기준 1년 넘은 패치노트·빌드는 최신인 척 쓰지 마라. 최신 걸 못 찾으면 모른다고 해라.\n"
+            "- 1~2줄로만. 영어 원문 인용, 장황한 설명, 출처 외 링크 금지.\n"
             "- 정보는 정확하게. 검색으로 확인 못 한 건 지어내지 말고 모른다고 해라.\n"
             "- 말투는 윤수처럼 반말·음슴체로 무심하게, 1~3줄로 짧게. 존댓말·친절한 설명조·목록·마크다운 금지.\n"
             "- 출처 링크는 쓰지 마라 (따로 붙인다)."

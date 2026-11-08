@@ -104,3 +104,11 @@ def test_claude_search_without_domains_has_no_domain_filter():
     p, fm = provider(search_msg("모름", "https://example.com"))
     p.search_answer("sys", "q", domains=())
     assert "allowed_domains" not in fm.calls[0]["tools"][0]
+
+
+def test_claude_sends_images_as_url_blocks():
+    p, fm = provider(msg('{"reply": true, "reply_to": 1, "messages": ["ㅇㅇ"], "gif": "", "reaction": ""}'))
+    p.generate("sys", "prompt", images=["https://cdn.discordapp.com/a.png"])
+    content = fm.calls[0]["messages"][0]["content"]
+    assert content[0] == {"type": "image", "source": {"type": "url", "url": "https://cdn.discordapp.com/a.png"}}
+    assert content[-1] == {"type": "text", "text": "prompt"}

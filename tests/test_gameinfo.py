@@ -26,3 +26,8 @@ def test_other_games_only_when_asked_to_search():
     q = detect_info_question("엘든링 dlc 출시일 검색해봐")
     assert q is not None and q.game == "other" and q.domains == ()
     assert detect_info_question("엘든링 재밌냐") is None
+
+
+def test_korean_community_sources_first():
+    for g in GAMES.values():
+        assert g.domains[:2] == ("namu.wiki", "gall.dcinside.com")

@@ -54,15 +54,16 @@ def test_unknown_gif_dropped():
     assert out.gif is None
 
 
-def test_model_picked_catalog_gif_always_sent():
-    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], "https://tenor.com/view/duck-1")), gif_probability=0.0).respond(HIST)
+def test_model_picked_gif_sent_when_probability_hits():
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], "https://tenor.com/view/duck-1")), gif_probability=1.0).respond(HIST)
     assert out.gif == "https://tenor.com/view/duck-1"
 
 
 def test_auto_gif_added_at_probability_when_model_picked_none():
-    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=1.0).respond(HIST)
-    assert out.gif == "https://tenor.com/view/duck-1"   # only catalog GIF
-    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=0.0).respond(HIST)
+    lunch = [ChatLine("철수", "점심 뭐 먹냐", "human", new=True)]
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=1.0).respond(lunch)
+    assert out.gif == "https://tenor.com/view/duck-1"   # context match ("점심")
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=0.0).respond(lunch)
     assert out.gif is None
 
 
@@ -72,8 +73,6 @@ def test_auto_gif_prefers_context_match():
     gifs = {"u-cat": {"url": "u-cat", "slug": "oiia cat", "contexts": [], "count": 151},
             "u-cinema": {"url": "u-cinema", "slug": "absolute cinema", "contexts": ["명작이네"], "count": 15}}
     assert pick_gif(gifs, "이 영화 명작이네", _r.Random(0)) == "u-cinema"
-    picks = [pick_gif(gifs, "", _r.Random(i)) for i in range(50)]
-    assert picks.count("u-cat") > picks.count("u-cinema")   # no match -> weighted by his use count
 
 
 def test_known_gif_kept_when_probability_1():
@@ -165,7 +164,7 @@ def test_game_answer_includes_source_link():
     out = responder(p).answer_game([ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True)],
                                    detect_info_question("워프 이번 업뎃 뭐임"))
     assert out.messages == ["이번 건 Icebind임", "출처: <https://wiki.warframe.com/w/U41>"]
-    assert p.search_calls[0][1] == ("wiki.warframe.com", "www.warframe.com", "forums.warframe.com")
+    assert p.search_calls[0][1][:2] == ("namu.wiki", "gall.dcinside.com")
 
 
 def test_game_answer_falls_back_to_chat_when_provider_cannot_search():
@@ -181,3 +180,48 @@ def test_game_answer_quota():
     out = responder(FakeSearch(search=LLMRateLimited("q"))).answer_game(
         [ChatLine("민호", "옵치 메타 알려줘", "human", new=True)], detect_info_question("옵치 메타 알려줘"))
     assert out.messages == ["아. 씨12발 한도 끝남;; ㅂㅂ."] and out.end_session
+
+
+def _hist():
+    return [ChatLine("최욱진", "옛날말", "human", msg_id=10),
+            ChatLine("최욱진", "이터리 ㄱㄱ", "human", new=True, msg_id=11, to_bot=True)]
+
+
+def test_reply_to_number_maps_to_message_id_and_caps_two_messages():
+    out = responder(Fake(LLMReply(True, ["a", "b", "c"], None, reply_to=2))).respond(_hist())
+    assert out.reply_to_id == 11 and out.messages == ["a", "b"]
+
+
+def test_duck_only_alone():
+    out = responder(Fake(LLMReply(True, ["사과는 받아줌 🦆", "🦆"], None))).respond(_hist())
+    assert out.messages == ["사과는 받아줌", "🦆"]
+
+
+def test_emoji_off_strips_all_emojis():
+    r = responder(Fake(LLMReply(True, ["오리 🦆 💀 <:cat:1>", "🦆"], None)))
+    r._data.settings["emoji_enabled"] = False
+    out = r.respond(_hist())
+    assert out.messages == ["오리"]
+
+
+def test_gif_probability_zero_blocks_even_model_pick():
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], "https://tenor.com/view/duck-1")), gif_probability=0.0).respond(_hist())
+    assert out.gif is None
+
+
+def test_reaction_must_be_his_emoji_and_respects_probability():
+    def run(reaction, prob):
+        r = responder(Fake(LLMReply(True, ["ㅇㅇ"], None, reaction=reaction)))
+        r._data.emojis = [{"emoji": "💀", "count": 87}]
+        r._data.settings.update(reaction_enabled=True, reaction_probability=prob)
+        return r.respond(_hist()).reaction
+    assert run("💀", 1.0) == "💀"
+    assert run("😊", 1.0) is None      # not one of his emojis
+    assert run("💀", 0.0) is None      # probability gate
+
+
+def test_pick_gif_no_match_returns_none():
+    from bot.responder import pick_gif
+    import random as _r
+    gifs = {"u-cat": {"url": "u-cat", "slug": "oiia cat", "contexts": [], "count": 151}}
+    assert pick_gif(gifs, "전혀 상관없는 말", _r.Random(0)) is None

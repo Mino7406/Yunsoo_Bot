@@ -140,3 +140,16 @@ def test_nonstop_stream_still_answered_after_max_wait():
             got = (c.t, b)
             break
     assert got is not None and got[0] <= 10 + 1 + 8   # answered within ~8s of the first pending message
+
+
+def test_waits_a_few_seconds_after_its_own_reply():
+    c, s = make()
+    s.on_human_message(1, invoked=True)
+    s.take_batch()
+    s.mark_replied()
+    c.t = 1
+    s.on_human_message(2, invoked=False)
+    c.t = 5.5                      # debounce (4s) passed but reply gap (6s) not
+    assert s.take_batch() is None
+    c.t = 6.1
+    assert s.take_batch() == [2]

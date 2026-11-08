@@ -12,11 +12,11 @@ class Game:
 
 GAMES: dict[str, Game] = {
     "warframe": Game("워프레임 (Warframe)", ("워프레임", "와프레임", "와프", "워프", "warframe"),
-                     ("wiki.warframe.com", "www.warframe.com", "forums.warframe.com")),
+                     ("namu.wiki", "gall.dcinside.com", "wiki.warframe.com", "www.warframe.com")),
     "eternal_return": Game("이터널 리턴 (Eternal Return)", ("이터널리턴", "이터널 리턴", "이리", "이터", "eternal return"),
-                           ("playeternalreturn.com", "dak.gg", "namu.wiki")),
+                           ("namu.wiki", "gall.dcinside.com", "dak.gg", "playeternalreturn.com")),
     "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch"),
-                      ("overwatch.blizzard.com", "namu.wiki")),
+                      ("namu.wiki", "gall.dcinside.com", "overwatch.blizzard.com")),
 }
 
 # words that make it a request for information rather than chat ("옵치 하자" is not, "옵치 메타 알려줘" is)

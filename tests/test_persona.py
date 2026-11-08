@@ -211,3 +211,18 @@ def test_prompt_lists_only_his_emojis_or_forbids_them():
     d.settings["emoji_enabled"] = False
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
     assert "이모지는 쓰지 마라" in system
+
+
+def test_render_numbers_addressing_and_images():
+    d = data()
+    hist = [ChatLine("최욱진", "이터리 ㄱㄱ", "human", new=True, msg_id=11, to_bot=True, images=["https://x/a.png"])]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "▶ 최욱진 →너: 이터리 ㄱㄱ [이미지 1장] (#1)" in prompt
+
+
+def test_prompt_includes_people_roster():
+    from bot.people import People, Person
+    d = data()
+    d.people = People([Person(1, "최욱진", "미친련", "욕 많음")])
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("최욱진", "ㅎㅇ", "human", new=True)])
+    assert "[사람들]" in system and "최욱진: 미친련 / 욕 많음" in system

@@ -15,6 +15,8 @@ class LLMReply:
     reply: bool
     messages: list[str]
     gif: str | None
+    reply_to: int | None = None  # number of the ▶ message being answered
+    reaction: str | None = None  # emoji to react to that message with
 
 
 @dataclass
@@ -39,7 +41,7 @@ SERVER_RETRY_DELAYS = (2.0, 5.0)
 
 
 class Provider(Protocol):
-    def generate(self, system: str, prompt: str) -> LLMReply: ...
+    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply: ...
 
 
 def parse_reply(raw: str | None) -> LLMReply:
@@ -57,7 +59,11 @@ def parse_reply(raw: str | None) -> LLMReply:
         return LLMReply(False, [], None)
     msgs = [str(m).strip() for m in data.get("messages") or [] if str(m).strip()]
     gif = data.get("gif") or None
-    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None)
+    reply_to = data.get("reply_to")
+    reaction = data.get("reaction") or None
+    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None,
+                    reply_to if isinstance(reply_to, int) else None,
+                    reaction if isinstance(reaction, str) else None)
 
 
 def _name(value) -> str:
@@ -85,8 +91,8 @@ class GeminiProvider:
             required=["reply", "messages"],
         )
 
-    def generate(self, system: str, prompt: str) -> LLMReply:
-        from google.genai import errors
+    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
+        from google.genai import errors  # images are not sent to Gemini
 
         config = self._types.GenerateContentConfig(
             system_instruction=system,
@@ -122,10 +128,12 @@ class ClaudeProvider:
         "type": "object",
         "properties": {
             "reply": {"type": "boolean"},
+            "reply_to": {"type": "integer"},
             "messages": {"type": "array", "items": {"type": "string"}},
             "gif": {"type": "string"},
+            "reaction": {"type": "string"},
         },
-        "required": ["reply", "messages", "gif"],
+        "required": ["reply", "reply_to", "messages", "gif", "reaction"],
         "additionalProperties": False,
     }
 
@@ -136,15 +144,19 @@ class ClaudeProvider:
         # short timeout: one hung call must not stall every channel for minutes
         self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30, max_retries=1)
 
-    def generate(self, system: str, prompt: str) -> LLMReply:
+    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
         import anthropic
 
+        content: str | list[dict] = prompt
+        if images:  # photos, stickers, server emojis, GIF previews in the new messages
+            content = [{"type": "image", "source": {"type": "url", "url": u}} for u in images]
+            content.append({"type": "text", "text": prompt})
         try:
             resp = self._client.messages.create(
                 model=self._model,
                 max_tokens=2048,
                 system=system,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": content}],
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": self.SCHEMA}},
             )
         except anthropic.RateLimitError as e:

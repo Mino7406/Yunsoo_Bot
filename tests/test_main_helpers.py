@@ -87,3 +87,21 @@ def test_strip_unusable_custom_emojis():
     from bot.main import strip_unusable_emojis
     assert strip_unusable_emojis("ㅋㅋ <:stopass:862308255850168340> 🦆", set()) == "ㅋㅋ 🦆"
     assert strip_unusable_emojis("<:stopass:862308255850168340>", {862308255850168340}) == "<:stopass:862308255850168340>"
+
+
+def test_image_urls_from_attachments_stickers_emojis_and_gif_embeds():
+    from types import SimpleNamespace as NS
+    from bot.main import image_urls
+    m = NS(
+        content="ㅋㅋ <:cat:837222607224963073> <a:Irem_GIF:1561614806392508496>",
+        attachments=[NS(content_type="image/png", url="https://cdn/a.png"), NS(content_type="video/mp4", url="https://cdn/v.mp4")],
+        stickers=[NS(url="https://media/s.png", format=NS(name="png")), NS(url="https://media/l.json", format=NS(name="lottie"))],
+        embeds=[NS(type="gifv", thumbnail=NS(url="https://tenor/thumb.png"), image=None)],
+    )
+    assert image_urls(m) == [
+        "https://cdn/a.png",
+        "https://media/s.png",
+        "https://cdn.discordapp.com/emojis/837222607224963073.png",
+        "https://cdn.discordapp.com/emojis/1561614806392508496.png",
+        "https://tenor/thumb.png",
+    ]

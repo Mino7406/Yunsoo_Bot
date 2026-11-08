@@ -121,3 +121,8 @@ def test_gemini_server_error_exhausted_raises_unavailable(monkeypatch):
     p = GeminiProvider("k", "m", client=SimpleNamespace(models=FlakyModels(99, None)))
     with pytest.raises(LLMUnavailable):
         p.generate("s", "p")
+
+
+def test_parse_reply_reads_reply_to_and_reaction():
+    r = parse_reply('{"reply": true, "reply_to": 3, "messages": ["ㅇㅇ"], "gif": "", "reaction": "💀"}')
+    assert r.reply_to == 3 and r.reaction == "💀" and r.gif is None
