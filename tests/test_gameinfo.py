@@ -11,6 +11,13 @@ from bot.gameinfo import GAMES, detect_info_question
     ("이터널리턴 이번 패치 뭐 바뀜", "eternal_return"),
     ("옵치 이번 시즌 메타 알려줘", "overwatch"),
     ("오버워치 신규 영웅 이름 뭐임", "overwatch"),
+    ("야 됫고 워프레임 바불 토리드 국룰모딩 아케인포 다시 얘기해봐", "warframe"),
+    ("워프 토리드 세팅 말해줘", "warframe"),
+    ("이리 레니 설명 좀", "eternal_return"),
+    ("바불 토리드 국룰모딩 아케인포 얘기해줘", "warframe"),
+    ("리븐 시세 알려줘", "warframe"),
+    ("코발트 실험체 1티어 누구", "eternal_return"),
+    ("메르시 경쟁전 메타 알려줘", "overwatch"),
 ])
 def test_detects_game_info_questions(text, game):
     q = detect_info_question(text)

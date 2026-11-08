@@ -11,18 +11,25 @@ class Game:
 
 
 GAMES: dict[str, Game] = {
-    "warframe": Game("워프레임 (Warframe)", ("워프레임", "와프레임", "와프", "워프", "warframe"),
+    "warframe": Game("워프레임 (Warframe)", ("워프레임", "와프레임", "와프", "워프", "warframe",
+                                         # in-game terms, so "바불 토리드 세팅 알려줘" counts as Warframe
+                                         "바불", "토리드", "아케인", "리븐", "인카논", "헬민스", "레일잭", "듀비리",
+                                         "스틸패스", "프라임 파츠", "에이도론", "아르콘", "엑실러스", "갈바나이즈"),
                      ("namu.wiki", "gall.dcinside.com", "wiki.warframe.com", "www.warframe.com")),
-    "eternal_return": Game("이터널 리턴 (Eternal Return)", ("이터널리턴", "이터널 리턴", "이리", "이터", "eternal return"),
+    "eternal_return": Game("이터널 리턴 (Eternal Return)", ("이터널리턴", "이터널 리턴", "이리", "이터", "eternal return",
+                                                         "실험체", "루미아", "코발트", "레니", "샬럿", "마커스",
+                                                         "블레어", "카티아", "츠바메", "시렌"),
                            ("namu.wiki", "gall.dcinside.com", "dak.gg", "playeternalreturn.com")),
-    "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch"),
+    "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch", "메르시", "경쟁전", "겐지",
+                                                 "트레이서", "라인하르트", "키리코"),
                       ("namu.wiki", "gall.dcinside.com", "overwatch.blizzard.com")),
 }
 
 # words that make it a request for information rather than chat ("옵치 하자" is not, "옵치 메타 알려줘" is)
 _INFO_RE = re.compile(
     r"뭐임|뭐냐|뭐야|뭐 바뀜|뭐바뀜|뭐 나옴|언제|누구|어떻게|몇|어디|얼마|알려|정보|공략|티어|메타|패치|업뎃|업데이트|"
-    r"신규|출시|시즌|빌드|추천|확률|드랍|드롭|파밍|위치|조합|스펙|이름")
+    r"신규|출시|시즌|빌드|추천|확률|드랍|드롭|파밍|위치|조합|스펙|이름|"
+    r"얘기해|애기해|말해|설명|알아봐|모딩|모드|아케인|국룰|세팅|셋팅|정리")
 _SEARCH_RE = re.compile(r"검색|찾아봐|찾아 봐|찾아줘")
 
 
