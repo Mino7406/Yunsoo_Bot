@@ -25,3 +25,12 @@ def test_dismissals(text):
 def test_not_dismissals(text):
     from bot.trigger import is_dismissal
     assert not is_dismissal(text)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("윤수 안뇽", True), ("엄윤수 뭐함", True), ("야 우윤수", True), ("윤수봇 꺼져", True),
+    ("업뎃중", False), ("ㄱㄷ", False), ("", False),
+])
+def test_mentions_bot(text, expected):
+    from bot.trigger import mentions_bot
+    assert mentions_bot(text) is expected

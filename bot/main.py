@@ -19,7 +19,7 @@ from bot.session import ChannelSession
 from bot.settings import save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
-from bot.trigger import is_dismissal, is_invocation, strip_invocation
+from bot.trigger import is_dismissal, is_invocation, mentions_bot, strip_invocation
 from config import load_config
 from persona.build import _slug as gif_slug, load_blocklist
 from persona.sources import TENOR_RE
@@ -275,7 +275,7 @@ class YunsooBot(discord.Client):
             line.msg_id = m.id
             ref = m.reference.message_id if m.reference else None
             line.to_bot = m.author.id != self.user.id and (
-                ref in bot_msg_ids or self.user in m.mentions or "윤수봇" in (m.content or "") or is_invocation(m.content or ""))
+                ref in bot_msg_ids or self.user in m.mentions or mentions_bot(m.content or ""))
             lines.append(line)
         return lines
 

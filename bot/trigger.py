@@ -21,3 +21,11 @@ _DISMISS_RE = re.compile(r"꺼1?져(?!\s*있)|꺼지셈|ㄲㅈ|이제\s*가라|�
 
 def is_dismissal(text: str) -> bool:
     return bool(_DISMISS_RE.search(text))
+
+
+_NAME_RE = re.compile("|".join(NICKNAMES))
+
+
+def mentions_bot(text: str) -> bool:
+    """Any of the bot's names in the message ("윤수 안뇽") — during a conversation that means it's talking to the bot."""
+    return bool(_NAME_RE.search(text or ""))
