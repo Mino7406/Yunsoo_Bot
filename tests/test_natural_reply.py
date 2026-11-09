@@ -349,9 +349,8 @@ def test_the_second_line_of_a_reply_can_be_trimmed_by_a_setting():
 
 def test_the_rules_describe_how_he_really_answers_being_sworn_at():
     assert "[욕을 먹으면]" in RULES
-    block = RULES.split("[욕을 먹으면]")[1].split("[")[0]
-    assert "해명" in block and "ㅂㅅ" in block and "입 곱게" in block
-    assert "5%" in block or "20번에 1번" in RULES
+    block = RULES.split("[욕을 먹으면]")[1].split("[꼬리물기 금지]")[0]
+    assert "해명" in block and "ㅂㅅ" in block
 
 
 def test_defending_oneself_when_sworn_at_is_picking_a_fight_too():
@@ -469,31 +468,48 @@ def test_the_default_for_the_real_bot_is_sometimes():
     assert 0 < DEFAULTS["gif_reply_probability"] < 1
 
 
-def test_the_rules_say_who_an_insult_is_aimed_at_and_to_join_in_with_agreement():
-    assert "지는" in RULES and "제3자" in RULES and "네게 한 게 아니다" in RULES
+def test_the_rules_say_who_an_insult_is_aimed_at_by_the_flow_not_by_a_pronoun():
+    assert "흐름으로" in RULES and "'지는'도 너를 가리킬 수 있다" in RULES
     assert "같이 놀리면" in RULES and "ㄹㅇ ㅋㅋ" in RULES
     assert "욕·놀림의 대상" in RULES                                                   # the situation line must name the target
+    assert "제3자 얘기이지 네게 한 게 아니다" not in RULES                              # the pronoun shortcut that was wrong
 
 
-def test_a_third_person_insult_is_not_taken_as_an_insult_to_the_bot():
-    from bot.persona import insult_is_third_person
-    for t in ("병1신련 ㅋㅋ 지는 뭐 잘하는줄아네 리오원딜 원툴이 ㅋㅋ", "쟤는 진짜 병신인듯", "걔는 왜 저럼 븅신", "저 새끼 또 접속했네", "그놈은 맨날 늦음"):
-        assert insult_is_third_person(t), t
-    for t in ("병신아 ㅋㅋ", "너 진짜 병신이냐", "윤수봇 븅신", "닥쳐 이 어@매터진련아"):
-        assert not insult_is_third_person(t), t
+def test_a_pronoun_alone_does_not_make_an_insult_about_someone_else():
+    from bot.persona import insult_is_third_person, FRIEND_NAMES
+    FRIEND_NAMES.update({"희건", "이희건", "성준"})
+    try:
+        for t in ("희건이 병신이네 ㅋㅋ", "성준이 진짜 븅신임", "이희건 또 접속했네 새끼"):
+            assert insult_is_third_person(t), t                                       # a friend is named
+        for t in ("병1신련 ㅋㅋ 지는 뭐 잘하는줄아네 리오원딜 원툴이 ㅋㅋ", "쟤는 진짜 병신인듯", "저 새끼 또 접속했네", "병신아 ㅋㅋ", "지는 뭐 잘하는 줄 아네"):
+            assert not insult_is_third_person(t), t                                   # nobody named: decided by the flow
+    finally:
+        FRIEND_NAMES.difference_update({"희건", "이희건", "성준"})
 
 
-def test_the_prompt_hints_the_model_when_a_swear_word_is_about_someone_else():
+def test_the_screenshot_scene_is_an_insult_at_the_bot():
     from bot.persona import build_prompt
     from tests.test_persona import data
     d = data()
-    h = [ChatLine("윤수봇", "희건이 승률 20%", "bot", msg_id=1),
-         ChatLine("민호", "병1신련 ㅋㅋ 지는 뭐 잘하는줄아네 리오원딜 원툴이 ㅋㅋ", "human", new=True, msg_id=2)]
+    h = [ChatLine("윤수봇", "희건이 승률 20%", "bot", msg_id=1), ChatLine("윤수봇", "4승 하고 뭘 자랑함", "bot", msg_id=2),
+         ChatLine("민호", "병1신련 ㅋㅋ 지는 뭐 잘하는줄아네 리오원딜 원툴이 ㅋㅋ", "human", new=True, msg_id=3)]
+    assert demeans_bot(h)
     _, prompt = build_prompt(d, ExampleIndex(d.examples), h)
-    assert "너한테 한 욕이 아니다" in prompt and "맞장구" in prompt
-    h2 = [ChatLine("윤수봇", "왜", "bot", msg_id=1), ChatLine("민호", "병신아 ㅋㅋ", "human", new=True, msg_id=2, to_bot=True)]
-    _, prompt2 = build_prompt(d, ExampleIndex(d.examples), h2)
-    assert "너한테 한 욕이 아니다" not in prompt2
+    assert "공격적으로 반박" in prompt and "너한테 한 욕이 아니다" not in prompt
+
+
+def test_an_insult_that_names_another_friend_gets_agreement_not_a_fight():
+    from bot.persona import build_prompt, FRIEND_NAMES
+    from tests.test_persona import data
+    FRIEND_NAMES.update({"희건", "이희건"})
+    try:
+        d = data()
+        h = [ChatLine("윤수봇", "희건이 승률 20%", "bot", msg_id=1), ChatLine("민호", "희건이 병신이네 ㅋㅋ", "human", new=True, msg_id=2)]
+        assert not demeans_bot(h)
+        _, prompt = build_prompt(d, ExampleIndex(d.examples), h)
+        assert "너한테 한 욕이 아니다" in prompt and "맞장구" in prompt
+    finally:
+        FRIEND_NAMES.difference_update({"희건", "이희건"})
 
 
 def test_more_ways_of_blaming_who_started_it_are_caught():
@@ -501,3 +517,61 @@ def test_more_ways_of_blaming_who_started_it_are_caught():
         assert is_deflecting([text]), text
     for text in ("ㅋㅋ 그 욕 입 곱게 써야 하는데", "ㅋㅋ 인정", "먼저 갈게", "먼저 먹어라", "누가 먼저 왔음"):
         assert not is_deflecting([text]), text
+
+
+# --- being insulted: hit back --------------------------------------------------------------------------------------------
+from bot.persona import demeans_bot
+
+
+def talk(text, to_bot=False, bot_last=None):
+    h = [ChatLine("철수", "점심 뭐먹냐", "human", msg_id=1)]
+    if bot_last:
+        h.append(ChatLine("윤수봇", bot_last, "bot", msg_id=2))
+    return h + [ChatLine("민호", text, "human", new=True, msg_id=9, to_bot=to_bot)]
+
+
+def test_what_counts_as_running_the_bot_down():
+    for text in ("병신 같은 봇", "윤수야 너 진짜 한심함", "ㅅㅂ 이 봇 개못함", "윤수봇 쓰레기네", "병신아 ㅋㅋ", "봇 주제에 말이 많네", "느금마"):
+        assert demeans_bot(talk(text, to_bot=True)), text
+    assert demeans_bot(talk("병신 ㅋㅋ", bot_last="ㅇㅇ"))                         # right after the bot spoke: it is for the bot
+    for text in ("점심 뭐먹냐", "ㅋㅋ 인정", "오 잘한다", "미친 ㅋㅋ 개웃기네"):
+        assert not demeans_bot(talk(text, to_bot=True)), text
+    assert not demeans_bot(talk("병신 ㅋㅋ"))                                      # nobody spoke to the bot: not about it
+    assert demeans_bot(talk("병1신련 ㅋㅋ 지는 뭐 잘하는줄아네", to_bot=True))          # "지는" can be the bot: judged by the flow
+    assert demeans_bot(talk("쟤는 진짜 한심함", bot_last="ㅇㅇ"))                    # right after the bot spoke
+    assert not demeans_bot(talk("쟤는 진짜 한심함"))                                  # nobody spoke to the bot, it did not just speak
+
+
+def test_the_prompt_tells_it_to_hit_back_hard_but_keeps_the_limits():
+    from bot.persona import build_prompt
+    from tests.test_persona import data
+    d = data()
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), talk("병신 같은 봇 ㅋㅋ 말이나 해봐", to_bot=True))
+    assert "공격적으로 반박" in prompt and "인신공격" in prompt and "욕" in prompt
+    assert "사과" in prompt and "집단" in prompt and "신상" in prompt                  # no apology; no group hate, no personal data
+    _, plain = build_prompt(d, ExampleIndex(d.examples), talk("오늘 날씨 좋다", to_bot=True))
+    assert "공격적으로 반박" not in plain
+
+
+def test_a_bare_insult_at_the_bot_is_not_shrunk_to_a_short_reaction():
+    h = talk("병신", to_bot=True, bot_last="왜")
+    r, _ = responder(LLMReply(True, ["ㅋㅋ 병1신은 거울 보고 말해라 니 실력이나 늘려라 새1끼야"], None))
+    out = r.respond(h)
+    assert out.messages and "병1신" in out.messages[0]                             # the retort goes out as written
+    h2 = talk("엄", to_bot=True, bot_last="왜")
+    r, _ = responder(LLMReply(True, ["엄이 뭔 소리임 설명해봐"], None))
+    assert r.respond(h2).messages[0] in ("ㅋㅋ", "?", "엄", "엄준", "흠.", "ㅇㅇ", "뭣", "🦆")      # ordinary slang still is
+
+
+def test_the_rules_let_it_fight_back_within_limits():
+    block = RULES.split("[욕을 먹으면]")[1].split("[꼬리물기 금지]")[0]
+    assert "공격적으로 반박" in block and "인신공격" in block and "패드립" in block or "가족 드립" in block
+    assert "변명" in block and "사과" in block
+    assert "집단" in block and "신상정보" in block
+    assert "이름이 분명한 다른 친구" in block and "직후" in block                          # who it is aimed at is judged by the flow
+
+
+def test_family_jokes_are_allowed_strongly_but_not_sexual_violent_or_real_tragedy():
+    block = RULES.split("[욕을 먹으면]")[1].split("[꼬리물기 금지]")[0]
+    assert "가족 드립" in block and "세게" in block
+    assert "성적" in block and "폭력" in block and "사망" in block                      # the lines that stay

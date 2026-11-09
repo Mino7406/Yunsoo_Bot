@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+from bot.persona import (demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -300,7 +300,7 @@ class Responder:
             log.info("situation: %s", r.situation[:80])
         if ack_turn(history) and len("".join(messages).strip()) > ACK_MAX_CHARS:
             return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
-        if interjection_turn(history) and not self._is_short_reaction(messages):
+        if interjection_turn(history) and not demeans_bot(history) and not self._is_short_reaction(messages):
             return self._reaction_outcome(self._short_reaction(history), r, history)
         stuck = fixated_words(messages, history)
         echo = is_echo_question(messages, history)

@@ -19,6 +19,7 @@ from discord import app_commands
 
 from bot.learning import FactStore, LearnedStore, reaction_kind
 from bot.llm import make_provider
+from bot import persona as persona_mod
 from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
@@ -801,6 +802,7 @@ def main() -> None:
                                     data.people.id_map())
     bot.er_service = ErService(DakClient())
     bot._person_tokens = set(data.people.id_map())
+    persona_mod.FRIEND_NAMES |= bot._person_tokens  # so an insult that names a friend is known to be about that friend
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
     threading.Thread(target=_load_helpers, args=(responder, data, sig), daemon=True).start()  # needed a little later, not at login
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())

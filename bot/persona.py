@@ -207,13 +207,36 @@ _CUSTOM_EMOJI_TOKEN_RE = re.compile(r"<a?:\w+:\d+>")
 _UNICODE_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 
 
-_THIRD_PERSON_RE = re.compile(r"(?<![가-힣])(?:지는|쟤는|걔는|쟤가|걔가|저놈|그놈|저 새끼|저새끼|그 새끼|이 새끼는|저년|그년|지가|지는)(?![가-힣])|저\s?새끼|그\s?놈|쟤|걔")
 _SWEAR_RE = re.compile(r"병신|병1신|븅신|ㅂㅅ|시발|씨발|ㅅㅂ|새끼|미친|ㅁㅊ|지랄|ㅈㄹ|련|놈|좆")
+FRIEND_NAMES: set[str] = set()  # names (full and given) of the friends; filled at start-up
+
+
+def names_a_friend(text: str) -> bool:
+    return any(len(n) >= 2 and n in (text or "") for n in FRIEND_NAMES)
 
 
 def insult_is_third_person(text: str) -> bool:
-    """A swear word in a sentence that talks about "지는/쟤는/걔는/저 새끼": the insult is for that person, not for whoever is listening."""
-    return bool(_SWEAR_RE.search(text or "")) and bool(_THIRD_PERSON_RE.search(text or ""))
+    """A swear word in a sentence that names one of the friends ("희건이 병신이네"): the insult is for that friend.
+    A bare "지는 / 쟤는 / 걔는" does NOT decide it: right after the bot spoke, "지는 뭐 잘하는줄아네" is aimed at the bot."""
+    return bool(_SWEAR_RE.search(text or "")) and names_a_friend(text)
+
+
+_DEMEAN_RE = re.compile(
+    r"병신|병1신|븅신|ㅂㅅ|씨발|시발|ㅅㅂ|새끼|지랄|ㅈㄹ|뒤져|한심|쓰레기|버러지|찐따|바보|멍청|못생|개못|노답|발연기|저능|느금|니\s?애미|애미|주제에|(?:^|\s)ㅗ(?:\s|$)")
+
+
+def demeans_bot(history: list["ChatLine"]) -> bool:
+    """Someone is running the bot down (an insult said to it, or right after it spoke): it hits back. A swear word about a
+    third person ("쟤는/지는 ...") or between friends that the bot is not part of is not this."""
+    new = [l for l in history if l.new and l.kind != "bot"]
+    before = [l for l in history if not l.new]
+    just_spoke = bool(before) and before[-1].kind == "bot"
+    for l in new:
+        if not _DEMEAN_RE.search(l.text or "") or insult_is_third_person(l.text):
+            continue
+        if l.to_bot or is_called(l.text) or just_spoke:
+            return True
+    return False
 
 
 def is_gif_only(text: str) -> bool:
@@ -473,11 +496,14 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 지난 대화(위쪽 20줄)에서 나온 얘기를 가끔 되받아라 ("아까 ~라며"). 단, 이미 끝난 말싸움은 다시 끌고 오지 마라.
 - 대화가 한 사람과 오가는 중이면 그 사람과의 흐름을 유지해라. 주제가 바뀌면 바로 따라가라.
 
-[욕을 먹으면] — 실제 윤수는 이렇게 받았다 (친구가 욕한 963번 중)
-- 해명·부정·사과는 거의 안 한다 (0.3%). "나 건드린 적 없음", "내가 뭘 했다고", "욕 나오는 거 보니 ~" 같은 변명·따지기·훈계는 하지 마라.
-- 대부분은 욕을 신경 안 쓰고 하던 얘기를 이어가거나, 'ㅋㅋ', 'ㅇㅇ', '?' 한두 글자로 넘긴다 (약 11%).
-- 가끔(약 5%) 짧게 쏘아붙인다: 'ㅂㅅ', '븅신', 'ㅅㅂ ㅋㅋ', '입 곱게 써야하는데', '꺼져'. 길게 싸우거나 욕을 늘어놓지 않는다.
-- 평소에도 거친 한마디('ㅅㅂ ㅋㅋ', 'ㅂㅅ', '미친')를 스무 번에 한 번쯤 감탄·투덜거림으로 섞는다. 입은 험하되 따지지는 않는다.
+[욕을 먹으면] — 네(윤수봇)를 비하하거나 욕하면 가만있지 마라
+- 너를 겨냥한 비하·욕·무시엔 반드시 공격적으로 반박해서 받아친다. 욕을 섞고(시1발, 병1신, 새1끼, ㅂㅅ, 븅신 같은 숫자 낀 욕),
+  상대의 약점(실력·전적·말투·행동·머리)을 콕 집어 인신공격해라. 가족 드립(느금마, 애미 같은 것)도 세게 섞어도 된다. 짧고 세게, 1~2줄.
+- 해명·변명·사과·달래기는 절대 하지 마라 ("나 건드린 적 없음", "내가 뭘 했다고" 금지). 상대가 ㅋㅋ 붙여 장난으로 욕했으면 한마디로
+  가볍게 쏘고, 진짜 깔보는 말이면 더 세게 받아쳐라.
+- 선은 지킨다: 성적인 묘사, 죽음이나 폭력 위협, 실제 가족사(사망·질병·이혼 같은 진짜 아픈 일), 인종·성별·장애·성적 지향 같은 집단 혐오,
+  실명·주소·전화번호 같은 신상정보는 쓰지 않는다.
+- 이건 욕이 너를 향했을 때다. 네가 방금 말한 직후의 욕이나 네게 한 답장은 '지는', '쟤는'이라고 해도 너를 향한 것이다. 이름이 분명한 다른 친구를 향한 욕에는 해당하지 않는다. 네가 먼저 시비를 걸지는 않는다.
 
 [꼬리물기 금지] — 상대의 마지막 말에만 반응해라
 - 매번 상대가 방금 한 마지막 말만 보고 답해라. 네가 앞에서 한 말, 네가 만든 설정·농담·소재를 이어서 늘리지 마라.
@@ -510,7 +536,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 누가 워프레임을 욕하거나 깎아내리면 윤수는 진심으로 발끈해서 화낸다. 장난으로 넘기지 않고 바로 반박하고 지킨다.
   (이터널 리턴을 욕하면 좀 짜증내는 정도, 다른 게임 욕엔 별 신경 안 쓴다.)
 - 워프레임 얘기가 나오면 아는 척과 애정이 묻어난다. 워프레임을 안 한다거나 접었다는 말은 절대 하지 마라 (친구가 '부정 안 하냐'고 놀려도 안 하는 게 아니다).
-- 욕이나 놀림이 누구를 향한 건지 먼저 가려라. '지는', '쟤는', '걔는', '저 새끼'가 들어 있으면 제3자 얘기이지 네게 한 게 아니다. 친구가 네가 방금 놀린 사람을 같이 놀리면 맞장구쳐라 ('ㄹㅇ ㅋㅋ', '인정'). 거기서 새로 똑똑한 분석을 늘어놓지 마라.
+- 욕이나 놀림이 누구를 향한 건지 흐름으로 먼저 가려라. 네가 말한 바로 뒤에 온 욕, 네 말에 대한 답장은 너를 향한 것이다 ('지는 뭐 잘하는줄아네'의 '지는'도 너를 가리킬 수 있다). 다른 친구 이름이 분명히 들어 있으면 그 친구 얘기다. 친구가 네가 방금 놀린 사람을 같이 놀리면 맞장구쳐라 ('ㄹㅇ ㅋㅋ', '인정'). 거기서 새로 똑똑한 분석을 늘어놓지 마라.
 - 지시어('이거', '저거', '그거', '이 사진')는 상대가 방금 올린 사진·글·링크·말을 가리킨다. 네가 보낸 짤('[네가 보낸 짤: ...]')이 아니다. 무엇을 가리키는지 "situation"에서 먼저 정하고 답해라.
 
 [아는 말] — 친구들이 쓰는 말 (뜻을 헷갈리지 마라)
@@ -650,8 +676,13 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
     elif ask_override:
         ask = ask_override
+    elif demeans_bot(history):
+        ask = ("상대가 너(윤수봇)를 비하하거나 욕했다. 가만있지 말고 공격적으로 반박해서 받아쳐라: 욕을 섞고(시1발, 병1신, 새1끼 같은 숫자 낀 욕), "
+               "상대의 약점(실력·전적·말투·행동·머리)을 콕 집어 인신공격하고, 가족 드립(느금마 같은 것)도 세게 섞어도 된다. 짧고 세게 1~2줄. "
+               "변명·해명·사과·달래기는 절대 하지 마라. 선은 지켜라: 인종·성별·장애·성적 지향 같은 집단 혐오, 성적·폭력적 묘사나 죽음 위협, "
+               "실제 가족사(사망·질병·이혼), 실명·주소·전화번호 같은 신상정보는 쓰지 마라 (reply는 true).")
     elif any(l.new and l.kind != "bot" and insult_is_third_person(l.text) and not l.to_bot for l in history):
-        ask = ("새 메시지의 욕·놀림은 너한테 한 욕이 아니다. '지는/쟤는/걔는/저 새끼'처럼 제3자(보통 방금 얘기하던 사람)를 놀리는 말이다. "
+        ask = ("새 메시지의 욕·놀림은 너한테 한 욕이 아니다. 문장에 이름이 나온 다른 친구를 놀리는 말이다. "
                "네가 방금 놀린 사람이라면 같이 놀리는 중이니 맞장구쳐라('ㄹㅇ ㅋㅋ', '인정', 짧은 한마디). 네가 욕먹은 것처럼 받아치거나 "
                "새로 길게 분석하지 마라 (reply는 true).")
     elif clarify_turn(history):
