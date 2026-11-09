@@ -60,6 +60,7 @@ _CHALLENGE_RE = re.compile(
     r"|뭐임\s?(?:그|이)\s?(?:짤|사진|이미지|gif|GIF|거)|뭔\s?짤|무슨\s?짤|뭔\s?사진"
     r"|먼저\s.{0,14}(?:하셈|해라|까고|ㄱ|까라)|니가\s?먼저|너부터|니부터|주워들"
     r"|무슨\s?뜻|뭔\s?뜻|뭘\s?(?:이해|어쩌)"
+    r"|(?:나|내가)\s?(?:뭘|아무)\s?(?:했|짓)|건드린\s?적\s?(?:없|안)|건드린\s?거\s?맞|욕\s?나오는\s?거\s?보니"
     r"|꺼냈(?:잖|으니|는데|거든)|꺼낸\s?건\s?(?:니|너)|니가\s?꺼낸|책임\s?(?:지셈|져라|지라)|똑바로\s?(?:해라|하셈)|말\s?걸었으면"
     r"|^그(?:럼|러면)\s.{0,24}(?:면|이면|라면)\s.{0,16}$")  # "그럼 얼마면 거지 탈출임": digging further into what they said
 ACK_MAX_CHARS = 5  # to a bare "ㄹㅇ" only "ㅇㅇ"-sized replies: anything longer invents things
@@ -96,6 +97,21 @@ _NO_WARFRAME_RE = re.compile(
     r"|(?:나|난|내가|저는)\s?(?:요즘\s?)?(?:워프(?:레임)?|와프)\s?(?:안|못)")
 FACT_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 답은 사실과 달랐다. 윤수는 워프레임을 거의 매일 하는 사람이다 (인생이나 다름없다). "
             "워프레임을 안 한다거나 접었다고 하지 마라. 놀려도 부정하지 말고 인정하거나 오히려 으스대라.")
+
+
+_NAME_SSI_RE = re.compile(r"(?<![가-힣])([가-힣]{2,3})씨(?=\s|$|[,.!?~])")
+
+
+def thin_out_names(messages: list[str], history: list[ChatLine]) -> list[str]:
+    """He calls people "민호씨" now and then. Not in every single reply: a "XX씨" that one of the bot's last lines already used is dropped."""
+    recent = " ".join(l.text for l in history if l.kind == "bot")  # the bot's own earlier lines
+    if not recent:
+        return messages
+    out = []
+    for m in messages:
+        thinned = " ".join(_NAME_SSI_RE.sub(lambda mo: "" if f"{mo.group(1)}씨" in recent else mo.group(0), m).split())
+        out.append(thinned or m)
+    return out
 
 
 def denies_warframe(messages: list[str]) -> bool:
@@ -282,6 +298,7 @@ class Responder:
                     return self._reaction_outcome(self._short_reaction(history), r, history)   # he almost never echoes a word back
         if denies_warframe(messages):  # it insisted: the wrong line never goes out
             messages = [m for m in messages if not denies_warframe([m])] or [self._short_reaction(history)]
+        messages = thin_out_names(messages, history)
         if len(messages) > 1 and self._rng.random() < float(self._data.settings.get("burst_trim", 0.0)):
             messages = messages[:1]  # he sends ~1.5 lines a time; a made-up second line is where the nonsense creeps in
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)

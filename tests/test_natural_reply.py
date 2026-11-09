@@ -345,3 +345,29 @@ def test_the_second_line_of_a_reply_can_be_trimmed_by_a_setting():
     assert len(r.respond(h).messages) == 2
     from bot.settings import DEFAULTS
     assert 0 < DEFAULTS["burst_trim"] < 1                                  # on by default for the real bot
+
+
+def test_the_rules_describe_how_he_really_answers_being_sworn_at():
+    assert "[욕을 먹으면]" in RULES
+    block = RULES.split("[욕을 먹으면]")[1].split("[")[0]
+    assert "해명" in block and "ㅂㅅ" in block and "입 곱게" in block
+    assert "5%" in block or "20번에 1번" in RULES
+
+
+def test_defending_oneself_when_sworn_at_is_picking_a_fight_too():
+    for text in ("나 건드린 적 없음 ㅇㅇ", "내가 뭘 했다고 욕함", "나 아무 짓도 안 했음", "욕 나오는 거 보니 건드린 거 맞네"):
+        assert is_deflecting([text]), text
+    for text in ("ㅂㅅ ㅋㅋ", "입 곱게 써라", "븅신", "ㅋㅋ 알겠음", "기다려라"):
+        assert not is_deflecting([text]), text
+
+
+from bot.responder import thin_out_names
+
+
+def test_the_same_name_is_not_stuck_on_every_reply():
+    recent = [ChatLine("윤수봇", "ㅋㅋ 민호씨 뭐 또 건드렸냐", "bot", msg_id=1)]
+    assert thin_out_names(["ㅋㅋ 민호씨 또 욕 나오는 거 보니", "나 건드린 적 없음"], recent) == ["ㅋㅋ 또 욕 나오는 거 보니", "나 건드린 적 없음"]
+    assert thin_out_names(["민호씨 그건 아님"], recent) == ["그건 아님"]
+    assert thin_out_names(["욱진씨 왔네"], recent) == ["욱진씨 왔네"]                   # a name not used lately is fine
+    assert thin_out_names(["민호씨"], recent) == ["민호씨"]                               # never leaves a reply empty
+    assert thin_out_names(["민호씨 안녕"], []) == ["민호씨 안녕"]                         # nothing to compare with
