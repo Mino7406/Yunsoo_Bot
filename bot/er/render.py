@@ -110,15 +110,33 @@ def _header(d: ImageDraw.ImageDraw, width: int, title: str, sub: str, height: in
     d.text((24, 48), sub, font=font(14), fill="#aab2c0")
 
 
+FOOTER_H = 40
+
+
+def recent_header(period: str, summary: MatchSummary) -> str:
+    if not summary.n:
+        return "최근 전적이 없음"
+    return (f"{period} {summary.n}판 · {summary.wins}승 {summary.n - summary.wins}패 · 승률 {_pct(summary.win_rate)} · "
+            f"평균 {summary.avg_rank:.1f}등 · 평균 KDA {summary.avg_kda:.2f}")
+
+
+def recent_footer(shown: list[Match], summary: MatchSummary) -> str:
+    """The card lists only the latest games while the header counts more: say where the rest (and their wins) are."""
+    hidden = summary.n - len(shown)
+    if hidden <= 0:
+        return ""
+    shown_wins = sum(m.win for m in shown)
+    return f"위는 최근 {len(shown)}판 ({shown_wins}승) · 이전 {hidden}판에 {summary.wins - shown_wins}승 더 있음"
+
+
 def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime,
                   period: str = "최근", limit: int = 5) -> bytes:
     rows = matches[:limit]
     width, head, row_h = 840, 78, 108
-    img = Image.new("RGB", (width, head + max(1, len(rows)) * row_h + 12), BG)
+    footer = recent_footer(rows, summary)
+    img = Image.new("RGB", (width, head + max(1, len(rows)) * row_h + (FOOTER_H if footer else 12)), BG)
     d = ImageDraw.Draw(img)
-    sub = (f"{period} {summary.n}판 · 승률 {_pct(summary.win_rate)} · 평균 {summary.avg_rank:.1f}등 · 평균 KDA {summary.avg_kda:.2f}"
-           if summary.n else "최근 전적이 없음")
-    _header(d, width, name, sub, head)
+    _header(d, width, name, recent_header(period, summary), head)
     for i, m in enumerate(rows):
         y = head + i * row_h
         color = WIN if m.win else LOSE
@@ -140,6 +158,8 @@ def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets
             _paste(img, _icon(assets.item(iid), 32), (x + 2, y + 34), 32, fallback="#6b7280")
     if not rows:
         d.text((24, head + 36), "표시할 판이 없음", font=font(18), fill=MUTED)
+    if footer:
+        d.text((24, head + len(rows) * row_h + 12), footer, font=font(14), fill=MUTED)
     return _png(img)
 
 

@@ -10,6 +10,7 @@ DEFAULTS = {
     "emoji_enabled": True,
     "reaction_enabled": True,
     "reaction_probability": 0.15,
+    "gif_reply_probability": 0.5,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
     "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
 }

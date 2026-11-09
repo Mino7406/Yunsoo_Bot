@@ -101,6 +101,10 @@ class ErService:
         for m in matches[:limit]:
             lines.append(f"- {m.mode_name} {_winloss(m)} {m.rank}등 {names(m.character_id)} "
                          f"TK/K/A {m.tk}/{m.k}/{m.a} 데스 {m.deaths} 딜량 {m.damage:,} KDA {m.kda:.2f}")
+        if len(matches) > limit:
+            shown_wins = sum(m.win for m in matches[:limit])
+            lines.append(f"카드에는 최근 {limit}판만 보임: {shown_wins}승 {limit - shown_wins}패 "
+                         f"(나머지 {len(matches) - limit}판에 {summary.wins - shown_wins}승)")
         if matches:
             worst = max(matches[:20], key=lambda m: m.deaths)
             lines.append(f"{period} 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")

@@ -64,3 +64,32 @@ def test_without_a_day_it_is_still_the_latest_games():
 def test_other_views_ignore_the_day():
     r = svc().lookup("characters", "좝살떡", "yesterday")                    # season data has no per-day breakdown
     assert r is not None
+
+
+def test_the_facts_say_what_the_card_shows_so_the_comment_matches_it():
+    games = [game(9, 10, rank=2), game(8, 22, rank=3), game(8, 21, rank=7), game(8, 9, rank=2), game(7, 20, rank=5), game(7, 19, rank=1),
+             game(6, 20, rank=1), game(6, 19, rank=4)]
+    r = svc(games).lookup("recent", "좝살떡")
+    assert "카드에는 최근 5판만 보임" in r.facts and "0승 5패" in r.facts and "나머지 3판에 2승" in r.facts
+    short = svc(games[:3]).lookup("recent", "좝살떡")
+    assert "카드에는" not in short.facts                                                 # nothing hidden: nothing to explain
+
+
+def test_the_comment_is_told_to_talk_about_what_the_card_shows():
+    import random
+    from bot.llm import LLMReply
+    from bot.persona import ChatLine, ExampleIndex
+    from bot.responder import Responder
+    from bot.er.service import ErResult
+    from tests.test_persona import data
+
+    class Capture:
+        systems = []
+
+        def generate(self, system, prompt, images=None):
+            Capture.systems.append(system)
+            return LLMReply(True, ["최근 5판 전패네"], None)
+    d = data()
+    r = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(0))
+    r.answer_er([ChatLine("철수", "이리 전적", "human", new=True, msg_id=1)], [("이희건", ErResult("recent", "x", [], "x 최근 20판: 4승"))])
+    assert "카드에 보이는 판 기준" in Capture.systems[0]

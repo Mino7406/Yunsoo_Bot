@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (_PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+from bot.persona import (is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -205,6 +205,24 @@ class Responder:
             return url
         return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
 
+    def _gif_for_gif(self, history: list[ChatLine]) -> str | None:
+        """A GIF came in: now and then answer in kind (settings gif_reply_probability), with a favourite that fits, else any favourite.
+        Not right after the bot sent one, and never when GIFs are off."""
+        s = self._data.settings
+        new = [l for l in history if l.new and l.kind != "bot"]
+        if not new or not all(is_gif_only(l.text) for l in new) or not s.get("gif_enabled") or not self._data.gifs:
+            return None
+        recent_bot = [l.text for l in history[-GIF_COOLDOWN_LINES:] if l.kind == "bot"]
+        if any(t.startswith("[네가 보낸 짤") or t.strip() in self._data.gifs for t in recent_bot):
+            return None
+        if self._rng.random() >= float(s.get("gif_reply_probability", 0.0)):
+            return None
+        fit = pick_gif(self._data.gifs, retrieval_query(history), self._rng)
+        if fit:
+            return fit
+        gifs = list(self._data.gifs.values())
+        return self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]["url"]
+
     def _reaction(self, emoji: str | None) -> str | None:
         """Probability-gated reaction; mostly 🦆 (his top emoji), otherwise the model's pick if it is one of his."""
         s = self._data.settings
@@ -397,7 +415,11 @@ class Responder:
         return fact if fact and not _SENSITIVE_RE.search(fact) else None
 
     def _emoji_answer(self, r: LLMReply, history: list[ChatLine]) -> Outcome:
-        """A friend sent just an emoji or sticker: answer with one of 윤수's emojis, never with a comment about the picture."""
+        """A friend sent just an emoji, sticker or GIF: answer with one of 윤수's emojis (or, for a GIF, sometimes a GIF of his),
+        never with a comment about the picture."""
+        gif = self._gif_for_gif(history)
+        if gif is not None:
+            return Outcome([], gif, False, None, None, r.learn)
         his = [e["emoji"] for e in self._data.emojis]
         tokens = [t for m in r.messages for t in _CUSTOM_EMOJI_RE.findall(m) + _EMOJI_RE.findall(m)]
         pick = next((t for t in tokens + [r.reaction or ""] if t in his), None)
@@ -495,6 +517,8 @@ class Responder:
         head = (
             "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 이터널 리턴 전적을 보여달라고 해서 "
             "전적 이미지는 이미 올렸다. 아래 [전적 자료]를 보고 윤수답게 한마디 평가해라.\n"
+            "- 카드에는 최근 몇 판만 보이고 머리글에 전체 판수가 있다. 승·패를 말할 땐 카드에 보이는 판 기준으로 말해라 "
+            "('최근 5판 전패', '여기 보이는 건 다 졌네'). 보이지 않는 전체 통계를 근거로 '몇 승 했는데' 식으로 말하면 어색하다.\n"
             "- 이미지에 숫자가 다 나와 있다. 숫자를 줄줄 읊지 말고 눈에 띄는 것 1~2개만 콕 집어서 말해라.\n"
             "- 못했으면 놀려라 (승률·순위가 낮다, 데스가 많다, KDA·딜량이 낮다). 윤수식 딴지와 욕을 섞되 친구 사이 장난 수준으로.\n"
             "- 잘했으면 칭찬하되 윤수답게 무심하게 인정해라 (\"ㅅㅂ 잘하네\", \"인정\"). 오버해서 띄워주지 마라.\n"

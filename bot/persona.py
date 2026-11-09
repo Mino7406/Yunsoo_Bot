@@ -207,6 +207,16 @@ _CUSTOM_EMOJI_TOKEN_RE = re.compile(r"<a?:\w+:\d+>")
 _UNICODE_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 
 
+def is_gif_only(text: str) -> bool:
+    """Only a GIF (a Tenor/Klipy link or an attached GIF, plus the caption we added): worth a GIF back, now and then."""
+    if not text:
+        return False
+    rest = _CAPTION_TAG_RE.sub(" ", text)
+    has_gif = bool(_GIF_LINK_RE.search(rest)) or _GIF_TAG in rest
+    rest = _GIF_LINK_RE.sub(" ", rest).replace(_GIF_TAG, " ")
+    return has_gif and not rest.strip()
+
+
 def is_emoji_only(text: str) -> bool:
     """A message that is only emoji / sticker (plus the image caption we added): answered with an emoji, not a comment."""
     if not text:

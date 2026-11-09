@@ -90,3 +90,32 @@ def test_empty_inputs_still_render():
     assert is_png(render.render_recent("좝살떡", [], match_summary([]), Assets(), NOW))
     assert is_png(render.render_characters("좝살떡", [], Assets()))
     assert is_png(render.render_duo("좝살떡", []))
+
+
+# --- the card says where the wins are ------------------------------------------------------------------------------
+def _games(ranks):
+    return [parse_match(raw(rank, 3, 3, 3, 10, 10000, i + 1)) for i, rank in enumerate(ranks)]
+
+
+def test_the_header_names_wins_and_losses_not_just_a_percentage():
+    ms = _games([2, 7, 2, 2, 8] + [1, 5, 1, 4, 3, 1, 6, 7, 5, 4, 1, 2, 6, 3, 8])     # 20 games, 4 wins
+    h = render.recent_header("최근", match_summary(ms))
+    assert "20판" in h and "4승 16패" in h and "20.0%" in h
+    assert render.recent_header("최근", match_summary([])) == "최근 전적이 없음"
+
+
+def test_the_footer_explains_that_the_card_shows_only_the_latest_games():
+    ms = _games([2, 7, 2, 2, 8] + [1, 5, 1, 4, 3, 1, 6, 7, 5, 4, 1, 2, 6, 3, 8])
+    shown = ms[:5]
+    f = render.recent_footer(shown, match_summary(ms))
+    assert "최근 5판" in f and "0승" in f and "이전 15판" in f and "4승" in f
+    assert render.recent_footer(ms[:3], match_summary(ms[:3])) == ""                  # everything is already on the card
+
+
+def test_the_card_is_taller_when_it_has_a_footer():
+    few = _games([2, 7, 2])
+    many = _games([2, 7, 2, 2, 8] + [1, 5, 1, 4])
+    h_few = Image.open(io.BytesIO(render.render_recent("x", few, match_summary(few), Assets(), NOW))).height
+    h_many_rows = 108 * 2
+    h_many = Image.open(io.BytesIO(render.render_recent("x", many, match_summary(many), Assets(), NOW))).height
+    assert h_many == h_few + h_many_rows + (render.FOOTER_H - 12)                       # 5 rows, not 9, plus the footer line

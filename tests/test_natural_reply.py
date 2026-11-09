@@ -403,3 +403,67 @@ def test_a_friend_laughing_at_the_refusal_gets_no_commentary():
     assert r.respond(h).messages == ["ㅋㅋ"]
     q = [ChatLine("윤수봇", "너 밥 먹음?", "bot", msg_id=1), ChatLine("루마", "너 밥 먹음? ㅋㅋ", "human", new=True, msg_id=2)]
     assert not ack_turn(q)                                                   # after a question it is an answer / a question back
+
+
+# --- a GIF is answered with a GIF now and then, not always ---------------------------------------------------------------
+import random as _rnd
+
+from bot.persona import ChatLine as _CL, ExampleIndex as _EI, is_gif_only
+
+
+def test_what_counts_as_a_gif_only_message():
+    assert is_gif_only("https://tenor.com/view/furret-pokemon-cute-gif-17963577")
+    assert is_gif_only("https://klipy.com/gifs/bangboo-zenless")
+    assert is_gif_only("[GIF] [이미지: 사라지는 검은 덩어리]")
+    assert not is_gif_only("<:cat:123> [이미지: 고양이]")                     # an emoji / sticker: answered with an emoji only
+    assert not is_gif_only("[스티커:웃는고양이]")
+    assert not is_gif_only("이거 봐 https://tenor.com/view/furret-pokemon-cute-gif-17963577")
+    assert not is_gif_only("")
+
+
+def gif_responder(p, seed=0, gif_enabled=True):
+    from bot.llm import LLMReply as _R
+    from tests.test_persona import data as _data
+    from tests.test_responder import Fake as _Fake
+    from bot.responder import Responder as _Resp
+    d = _data(gif_enabled)
+    d.emojis = [{"emoji": "💀", "count": 87}, {"emoji": "🦆", "count": 700}]
+    d.settings.update(emoji_enabled=True, gif_enabled=gif_enabled, gif_reply_probability=p)
+    return _Resp(d, _EI(d.examples), _Fake(_R(True, ["귀여운 고양이네"], None, reaction="💀")), rng=_rnd.Random(seed)), d
+
+
+def gif_chat(*earlier_bot):
+    h = [_CL("철수", "점심 뭐먹냐", "human", msg_id=1)] + [_CL("윤수봇", t, "bot", msg_id=2 + i) for i, t in enumerate(earlier_bot)]
+    return h + [_CL("철수", "https://tenor.com/view/furret-pokemon-cute-gif-17963577", "human", new=True, msg_id=9)]
+
+
+def test_a_gif_is_sometimes_answered_with_a_gif_and_sometimes_with_an_emoji():
+    outs = [gif_responder(0.5, seed=s)[0].respond(gif_chat()) for s in range(200)]
+    gifs = [o for o in outs if o.gif]
+    emojis = [o for o in outs if o.messages]
+    assert 60 < len(gifs) < 140 and len(gifs) + len(emojis) == 200                   # about half: never every time
+    assert all(o.messages == [] and o.reply_to_id is None or o.messages == [] for o in gifs)
+    d = gif_responder(0.5)[1]
+    assert all(o.gif in d.gifs for o in gifs)                                          # always one of his own favourites
+
+
+def test_the_probability_is_the_settings_knob():
+    assert all(gif_responder(1.0, seed=s)[0].respond(gif_chat()).gif for s in range(30))
+    assert not any(gif_responder(0.0, seed=s)[0].respond(gif_chat()).gif for s in range(30))
+
+
+def test_no_gif_right_after_the_bot_sent_one_or_when_gifs_are_off():
+    recent = gif_chat("[네가 보낸 짤: duck]")
+    assert all(not gif_responder(1.0, seed=s)[0].respond(recent).gif for s in range(30))       # no GIF spam: an emoji instead
+    assert gif_responder(1.0)[0].respond(recent).messages
+    assert all(not gif_responder(1.0, seed=s, gif_enabled=False)[0].respond(gif_chat()).gif for s in range(30))
+
+
+def test_a_sticker_or_emoji_is_never_answered_with_a_gif():
+    h = [_CL("윤수봇", "왜", "bot", msg_id=1), _CL("철수", "<:cat:1> [이미지: 고양이]", "human", new=True, msg_id=2)]
+    assert all(not gif_responder(1.0, seed=s)[0].respond(h).gif for s in range(30))
+
+
+def test_the_default_for_the_real_bot_is_sometimes():
+    from bot.settings import DEFAULTS
+    assert 0 < DEFAULTS["gif_reply_probability"] < 1
