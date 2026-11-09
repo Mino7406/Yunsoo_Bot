@@ -56,3 +56,10 @@ def test_kakao_turns_linear_time():
     turns = kakao_turns(lines)
     assert len(turns) == 40000
     assert _t.perf_counter() - start < 2.0
+
+
+def test_klipy_link_is_a_gif_link():
+    from persona.sources import TENOR_RE
+    url = "https://klipy.com/gifs/emoji-emoji-disintegrating"
+    assert TENOR_RE.fullmatch(url)
+    assert TENOR_RE.sub("", f"ㅋㅋ {url}").strip() == "ㅋㅋ"

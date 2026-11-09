@@ -143,7 +143,8 @@ def test_nonstop_stream_still_answered_after_max_wait():
 
 
 def test_waits_a_few_seconds_after_its_own_reply():
-    c, s = make()
+    c = Clock()
+    s = ChannelSession(clock=c, rng=random.Random(0), debounce_s=4.0, reply_gap_s=6.0)
     s.on_human_message(1, invoked=True)
     s.take_batch()
     s.mark_replied()
@@ -180,3 +181,33 @@ def test_take_pending_and_requeue():
     s.requeue([2, 3])
     clock.t += 30
     assert s.take_batch() == [2, 3]
+
+
+def test_direct_reply_to_bot_skips_reply_gap():
+    c = Clock()
+    s = ChannelSession(clock=c, rng=random.Random(0), debounce_s=2.0, reply_gap_s=6.0)
+    s.on_human_message(1, invoked=True)
+    assert s.take_batch() == [1]
+    s.mark_replied()
+    c.t = 0.5
+    s.on_human_message(2, invoked=False, direct=True)
+    c.t = 2.6                                  # debounce passed, gap (6s) has not
+    assert s.take_batch() == [2]
+
+
+def test_plain_chatter_still_waits_out_the_gap():
+    c = Clock()
+    s = ChannelSession(clock=c, rng=random.Random(0), debounce_s=2.0, reply_gap_s=6.0)
+    s.on_human_message(1, invoked=True)
+    s.take_batch()
+    s.mark_replied()
+    c.t = 0.5
+    s.on_human_message(2, invoked=False)
+    c.t = 2.6
+    assert s.take_batch() is None
+    c.t = 6.1
+    assert s.take_batch() == [2]
+
+
+def test_default_gap_is_short():
+    assert ChannelSession()._reply_gap <= 4.0

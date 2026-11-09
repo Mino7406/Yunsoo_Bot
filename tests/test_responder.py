@@ -260,10 +260,35 @@ def test_reactions_are_mostly_duck():
             got.append(r.respond(_hist()).reaction)
         return got
     skull = picks("💀")
-    assert 0.3 < skull.count("🦆") / len(skull) < 0.7 and set(skull) == {"🦆", "💀"}
+    assert 0.1 < skull.count("🦆") / len(skull) < 0.45 and set(skull) == {"🦆", "💀"}
     assert set(picks(None)) == {"🦆"}   # no (valid) pick from the model: the duck
 
 
 def test_learned_fact_passed_through():
     out = responder(Fake(LLMReply(True, ["아 그거 시렌이구나"], None, learn="시렌 = 이터널 리턴 실험체"))).respond(_hist())
     assert out.learn == "시렌 = 이터널 리턴 실험체"
+
+
+def test_auto_gif_needs_real_overlap_not_one_shared_bigram():
+    from bot.responder import pick_gif
+    import random as _r
+    gifs = {"u": {"url": "u", "slug": "duck", "contexts": ["점심 뭐먹냐"], "count": 5}}
+    assert pick_gif(gifs, "점심시간이다", _r.Random(0)) is None      # only "점심" overlaps
+    assert pick_gif(gifs, "점심 뭐먹냐", _r.Random(0)) == "u"
+
+
+def test_pick_gif_uses_curated_when_hint():
+    from bot.responder import pick_gif
+    import random as _r
+    gifs = {"u": {"url": "u", "slug": "emoji disintegrating", "contexts": [], "when": "현타 와서 사라지고 싶을 때"}}
+    assert pick_gif(gifs, "아 진짜 사라지고 싶다", _r.Random(0)) == "u"
+
+
+def test_reaction_prefers_models_situational_pick_over_duck():
+    ducks = 0
+    for seed in range(200):
+        r = Responder(data(), ExampleIndex(data().examples), Fake(LLMReply(True, ["ㅇㅇ"], None, reaction="💀")), rng=random.Random(seed))
+        r._data.emojis = [{"emoji": "💀", "count": 87}, {"emoji": "🦆", "count": 700}]
+        r._data.settings.update(reaction_enabled=True, reaction_probability=1.0)
+        ducks += r.respond(HIST).reaction == "🦆"
+    assert ducks < 80   # was ~50%; a fitting pick should win most of the time

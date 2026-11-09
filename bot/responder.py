@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, retrieval_query
+from bot.persona import ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, retrieval_query
 from bot.trigger import is_invocation, strip_invocation
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
@@ -23,11 +23,12 @@ def is_bare_invocation(texts: list[str]) -> bool:
 
 
 def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str | None:
-    """Best context match among 윤수's GIFs (slug + what was said when he sent it). No match -> None (no random GIFs)."""
+    """Best context match among 윤수's GIFs (slug, when-to-use hint, what was said when he sent it).
+    Needs real overlap (MIN_GIF_OVERLAP bigrams): one shared bigram is a coincidence, not a fit. Else None."""
     q = _bigrams(query)
-    scored = [(len(q & _bigrams(g["slug"] + " " + " ".join(g.get("contexts", [])))), url) for url, g in gifs.items()]
+    scored = [(len(q & _bigrams(gif_text(g))), url) for url, g in gifs.items()]
     best = max(scored)[0] if scored else 0
-    if best == 0:
+    if best < MIN_GIF_OVERLAP:
         return None
     return rng.choice([url for score, url in scored if score == best])
 
@@ -40,7 +41,8 @@ MAX_REPLY_MESSAGES = 3
 MAX_IMAGES = 3  # images per LLM call (cost)
 GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
 DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
-DUCK_REACTION_SHARE = 0.5  # 🦆 is by far 윤수's most used emoji, so most reactions are the duck
+MIN_GIF_OVERLAP = 2
+DUCK_REACTION_SHARE = 0.25  # 🦆 is 윤수's top emoji, but a pick that fits the moment should usually win
 
 
 @dataclass

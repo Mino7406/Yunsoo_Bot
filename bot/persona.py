@@ -19,6 +19,18 @@ N_LIKED = 8
 MIN_GIF_USES = 2
 MAX_GIFS = 30
 LEARNED_BOOST = 0.15  # liked bot replies and new real-윤수 lines win ties against old chat logs
+CURATED_GIFS_PATH = Path(__file__).with_name("curated_gifs.json")  # hand-picked GIFs, shipped with the code
+EMOJI_HINTS = {  # when 윤수 reaches for each emoji, so reactions fit the moment instead of defaulting to the duck
+    "🦆": "할 말 없거나 애매할 때, 어이없는 말에 단독으로",
+    "💀": "너무 웃기거나 어이없어서 죽겠을 때",
+    "😂": "진짜 웃길 때", "🤣": "진짜 웃길 때",
+    "❓": "황당하거나 이해가 안 될 때", "❔": "황당하거나 이해가 안 될 때",
+    "♿": "스스로나 친구를 놀릴 때 (병신 드립)",
+    "👍": "동의·인정", "👎": "별로·반대", "💯": "완전 맞는 말",
+    "😡": "짜증·화남", "🤬": "빡쳤을 때", "😭": "서러움·어이없음·웃겨서 우는 척",
+    "🤔": "의심스럽거나 생각 중", "🙄": "한심하거나 귀찮을 때", "😅": "민망하거나 난감할 때",
+    "🥲": "씁쓸하거나 웃픈 상황", "😮": "놀랐을 때", "🔥": "멋있거나 대박일 때",
+}
 _COMMON_CUTOFF = 0.05  # ignore bigrams found in more than 5% of examples (too common to tell anything)
 
 
@@ -64,13 +76,33 @@ class PersonaData:
             examples=jsonl("examples.jsonl") + jsonl("learned.jsonl"),
             short_replies=js("short_replies.json", ["ㅇㅇ"]) or ["ㅇㅇ"],
             farewells=js("farewells.json", ["ㅂㅂ"]) or ["ㅂㅂ"],
-            gifs=_favorite_gifs(jsonl("gifs.jsonl")),
+            gifs=_favorite_gifs(jsonl("gifs.jsonl")) | _curated_gifs(),
             settings=load_settings(persona_dir / "settings.json"),
             disliked=js("disliked.json", []),
             emojis=js("emojis.json", []),
             people=People.load(persona_dir / "people.json"),
             facts=js("facts.json", []),
         )
+
+
+def _curated_gifs() -> dict[str, dict]:
+    """GIFs added by hand (not from chat history): always available, whatever their use count."""
+    if not CURATED_GIFS_PATH.exists():
+        return {}
+    return {g["url"]: g for g in json.loads(CURATED_GIFS_PATH.read_text(encoding="utf-8"))}
+
+
+def gif_text(g: dict) -> str:
+    """Everything that says what a GIF is and when it fits (for matching and for the prompt)."""
+    return " ".join([g["slug"], g.get("when", ""), *g.get("contexts", [])])
+
+
+def gif_situation(g: dict) -> str:
+    """Short 'when to use it' for the prompt: the hand-written hint, else what was said when 윤수 sent it."""
+    if g.get("when"):
+        return g["when"]
+    contexts = g.get("contexts") or []
+    return contexts[0][:30] if contexts else ""
 
 
 def _favorite_gifs(gifs: list[dict]) -> dict[str, dict]:
@@ -152,6 +184,17 @@ def overused_words(history: list[ChatLine]) -> list[str]:
     return [w for w, c in counts.most_common() if c >= OVERUSE_MIN_LINES]
 
 
+FLOW_LOOKBACK = 6
+
+
+def is_flowing(history: list[ChatLine]) -> bool:
+    """The bot spoke a moment ago and someone has said something since: a back-and-forth is under way."""
+    last_bot = next((i for i in range(len(history) - 1, -1, -1) if history[i].kind == "bot"), None)
+    if last_bot is None or len(history) - last_bot > FLOW_LOOKBACK:
+        return False
+    return any(l.new and l.kind != "bot" for l in history[last_bot + 1:])
+
+
 def retrieval_query(history: list[ChatLine]) -> str:
     lines = [l for l in history if l.new] or history[-3:]
     return " ".join(t for t in (strip_invocation(l.text).strip() for l in lines[-3:]) if t)
@@ -165,8 +208,7 @@ def _render_example(e: dict) -> str:
 
 def _gif_candidates(data: PersonaData, query: str) -> list[dict]:
     q = _bigrams(query)
-    scored = sorted(data.gifs.values(),
-                    key=lambda g: -len(q & _bigrams(g["slug"] + " " + " ".join(g.get("contexts", [])))))
+    scored = sorted(data.gifs.values(), key=lambda g: -len(q & _bigrams(gif_text(g))))
     return scored[:N_GIFS]
 
 
@@ -194,8 +236,9 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 [출력 규칙]
 - JSON 하나만: {"reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
 - messages 는 보통 한 줄(1개). 다섯 번에 한두 번 정도, 할 말이 이어질 때만 진짜 사람처럼 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게.
-- reaction: 기본은 🦆 (윤수가 제일 많이 쓴 이모지). 내용에 딱 맞는 게 따로 있으면 [윤수가 자주 쓰는 이모지] 에서 골라도 된다 (웃기면 💀, 어이없으면 ❓ 같은 식).
-- gif: 상황과 짤 내용이 진짜 맞을 때만 GIF 목록에서. 아니면 "".
+- reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지] 괄호 설명을 보고 골라라 (웃기면 💀, 어이없으면 ❓ 같은 식). 딱 맞는 게 없고 애매할 때만 🦆.
+- gif: GIF 목록의 '쓰는 상황'이 지금 상대 말의 분위기와 진짜 맞을 때만. 억지로 끼우지 마라. 아니면 "".
+  짤 하나가 말보다 나은 순간(어이없음, 현타, 민망함 등)이면 messages 를 빈 배열로 두고 gif만 보내도 된다.
 - 🦆 는 절대 문장 끝에 붙이지 마라. 쓸 거면 messages 에 "🦆" 하나만 단독 메시지로.
 
 [말투와 성격]
@@ -215,6 +258,9 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 대화 중에 "ㅇ", "ㅇㅇ;" 같은 한 글자 답으로 흐름을 끊지 마라 (부를 때 귀찮은 척 한마디는 괜찮다).
 - 상대가 수긍하거나 주제를 바꾸면 따라가라. 이미 끝난 말싸움·지난 소재를 다시 끌고 오지 마라.
 - 네가 방금 한 말에 상대가 답했으면, 그 답에 맞물리게 이어가라. 네가 한 말을 까먹은 것처럼 굴지 마라.
+- 질문을 받으면 먼저 그 질문에 직접 답하고(귀찮은 척은 해도 답은 줘라), 거기에 한마디 얹어라. 답 없이 되묻기만 하지 마라.
+- 지난 대화(위쪽 20줄)에서 나온 얘기를 가끔 되받아라 ("아까 ~라며"). 단, 이미 끝난 말싸움은 다시 끌고 오지 마라.
+- 대화가 한 사람과 오가는 중이면 그 사람과의 흐름을 유지해라. 주제가 바뀌면 바로 따라가라.
 
 [웃기는 법] — 앞뒤가 맞아야 웃기다
 - 상대가 방금 한 말에 직접 반응해라. 맥락 없는 아무말·뜬금없는 자랑은 실패다.
@@ -267,13 +313,16 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
                      + "\n".join(f"- {l}" for l in lines))
     if data.settings.get("emoji_enabled", True) and data.emojis:
-        parts.append("[윤수가 자주 쓰는 이모지] — 이모지는 이 중에서만, 가끔 쓴다\n"
-                     + " ".join(e["emoji"] for e in data.emojis))
+        shown = " ".join(e["emoji"] + (f"({EMOJI_HINTS[e['emoji']]})" if e["emoji"] in EMOJI_HINTS else "")
+                         for e in data.emojis)
+        parts.append("[윤수가 자주 쓰는 이모지] — 이모지는 이 중에서만, 가끔 쓴다. 괄호는 쓰는 상황이니 지금 상황에 맞는 걸 골라라\n"
+                     + shown)
     else:
         parts.append("[이모지] 이모지는 쓰지 마라.")
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
-        gifs = "\n".join(f"- {g['url']} ({g['slug']})" for g in _gif_candidates(data, query))
-        parts.append("[GIF 목록 — 윤수가 실제로 자주 보낸 짤] 상황에 딱 맞으면 gif에 URL을 넣어라\n" + gifs)
+        gifs = "\n".join(f"- {g['url']} ({g['slug']})" + (f" — 쓰는 상황: {gif_situation(g)}" if gif_situation(g) else "")
+                         for g in _gif_candidates(data, query))
+        parts.append("[GIF 목록 — 윤수가 실제로 자주 보낸 짤] '쓰는 상황'이 지금 분위기와 진짜 맞을 때만 gif에 URL을 넣어라\n" + gifs)
     liked = [e for e in data.examples if e.get("source") == "liked"][-N_LIKED:]
     if liked and not farewell:
         parts.append("[친구들이 웃겼다고 한 네 답] — 이런 결로 받아치면 먹힌다 (그대로 베끼진 말고)\n"
@@ -305,6 +354,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
             ask = ("누가 '하이 윤수'처럼 너를 불렀다. 한 줄로 귀찮은 듯 툭 받아쳐라 (바로 작별하지 말 것). 이런 느낌: "
                    "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
                    "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)
+    if not farewell and is_flowing(history) and not any(l.new and is_invocation(l.text) for l in history):
+        ask += ("\n이어지는 대화다: 네가 방금 말한 데 이어서 상대가 말했다. 흐름을 끊지 말고 그 말에 맞물려 한 번 더 받아줘라 "
+                "(reply는 true). 상대가 답한 내용에 반응하면서 네 쪽에서 하나 더 얹어라. 정말 의미 없는 말일 때만 넘어가라.")
     worn = overused_words(history)
     if worn and not farewell:
         ask += f"\n[이미 우려먹은 말] {', '.join(worn)} — 이 단어·소재는 다시 꺼내지 말고 다른 걸로 받아쳐라."

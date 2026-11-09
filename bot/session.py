@@ -9,7 +9,7 @@ class ChannelSession:
                  rng: random.Random | None = None,
                  debounce_s: float = 2.0,
                  max_wait_s: float = 8.0,
-                 reply_gap_s: float = 6.0,
+                 reply_gap_s: float = 3.5,
                  timeout_range: tuple[float, float] = (300.0, 600.0)):
         self._clock = clock
         self._rng = rng or random.Random()
@@ -23,13 +23,17 @@ class ChannelSession:
         self._pending: list[int] = []
         self._last_msg = 0.0
         self._deadline = 0.0
+        self._direct = False  # someone spoke to the bot itself: answer without the usual gap
         self._immediate = False  # the call that opens a session is answered without waiting
         self.start_id: int | None = None  # message that opened the current session
 
-    def on_human_message(self, msg_id: int, invoked: bool) -> None:
+    def on_human_message(self, msg_id: int, invoked: bool, direct: bool = False) -> None:
+        """direct: the message answers or names the bot, so it is not chatter to sit out — no breathing gap."""
         if not self.active and not invoked:
             return
         now = self._clock()
+        if direct:
+            self._direct = True
         self._immediate = not self.active and invoked
         if self._immediate:
             self.start_id = msg_id
@@ -44,13 +48,14 @@ class ChannelSession:
         if not self.active or not self._pending:
             return None
         now = self._clock()
-        if not self._immediate and now - self._last_reply < self._reply_gap:
+        if not (self._immediate or self._direct) and now - self._last_reply < self._reply_gap:
             return None
         quiet = now - self._last_msg >= self._debounce
         waited_long = now - self._first_pending >= self._max_wait
         if not (self._immediate or quiet or waited_long):
             return None
         self._immediate = False
+        self._direct = False
         batch, self._pending = self._pending, []
         return batch
 
@@ -72,6 +77,7 @@ class ChannelSession:
         self.active = False
         self._pending = []
         self._immediate = False
+        self._direct = False
 
     def mark_replied(self) -> None:
         self._last_reply = self._clock()

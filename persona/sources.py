@@ -13,7 +13,7 @@ BURST_GAP_S = 60
 MEDIA_PLACEHOLDERS = frozenset({"사진", "이모티콘", "동영상", "파일",
                                 "삭제된 메시지입니다.", "메시지가 삭제되었습니다."})
 _MEDIA_RE = re.compile(r"^사진 \d+장$")
-TENOR_RE = re.compile(r"https?://(?:www\.)?tenor\.com/\S+")
+TENOR_RE = re.compile(r"https?://(?:www\.)?(?:tenor\.com/|klipy\.com/gifs/)\S+")  # Tenor and Klipy GIF links
 _DISCORD_MARKER_RE = re.compile(r"\[(?:첨부|스티커):[^\]]*\]|\[임베드\]")
 _DATE_RE = re.compile(r"^-+ (\d{4})년 (\d+)월 (\d+)일 .+ -+$")
 _MSG_RE = re.compile(r"^\[(.+?)\] \[(\d\d):(\d\d)\] (.*)$")

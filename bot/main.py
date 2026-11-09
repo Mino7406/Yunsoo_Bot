@@ -109,6 +109,15 @@ def resume_plan(msgs: list[tuple[int, int, str, float]], bot_id: int, now: float
     return start, pending
 
 
+def is_direct_to_bot(message, bot_user) -> bool:
+    """The message answers one of the bot's messages (Discord reply), @mentions it, or names it: said to the bot itself."""
+    ref = getattr(message, "reference", None)
+    replied_to = getattr(getattr(ref, "resolved", None), "author", None)
+    if replied_to is not None and replied_to.id == bot_user.id:
+        return True
+    return bot_user in (getattr(message, "mentions", None) or []) or mentions_bot(getattr(message, "content", "") or "")
+
+
 def with_captions(text: str, captions: list[str]) -> str:
     """Attach image descriptions to a chat line so the model (and later turns) know what was posted."""
     tags = [f"[이미지: {c}]" if c else "[이미지]" for c in captions]
@@ -278,7 +287,7 @@ class YunsooBot(discord.Client):
                 return
             session = self.sessions[message.channel.id] = self.make_session()
         was_active = session.active
-        session.on_human_message(message.id, invoked)
+        session.on_human_message(message.id, invoked, direct=is_direct_to_bot(message, self.user))
         if not was_active and invoked and is_bare_invocation([message.content]):
             session.take_batch()  # answered right here, not by the tick loop
             asyncio.create_task(self._greet(message.channel))

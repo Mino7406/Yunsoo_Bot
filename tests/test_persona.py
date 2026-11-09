@@ -14,7 +14,7 @@ def data(gif_enabled=True) -> PersonaData:
         examples=[ex("게임 ㄱ?", "ㄴ"), ex("점심 뭐먹냐", "라면")],
         short_replies=["ㅇㅇ", "흠."],
         farewells=["자러감 ㅂㅂ"],
-        gifs={"https://tenor.com/view/duck-1": {"url": "https://tenor.com/view/duck-1", "slug": "duck", "contexts": ["점심"]}},
+        gifs={"https://tenor.com/view/duck-1": {"url": "https://tenor.com/view/duck-1", "slug": "duck", "contexts": ["점심 뭐먹냐"]}},
         settings={"gif_enabled": gif_enabled, "gif_probability": 0.15, "emoji_enabled": True},
     )
 
@@ -198,7 +198,7 @@ def test_load_keeps_only_his_frequent_gifs(tmp_path):
     (tmp_path / "gifs.jsonl").write_text("\n".join(_j.dumps(g) for g in gifs), encoding="utf-8")
     (tmp_path / "emojis.json").write_text('[{"emoji": "🦆", "count": 742}]', encoding="utf-8")
     d = PersonaData.load(tmp_path)
-    assert set(d.gifs) == {"u0", "u1", "u2"}
+    assert set(d.gifs) - {g for g in d.gifs if "klipy" in g} == {"u0", "u1", "u2"}   # + hand-picked ones
     assert d.emojis == [{"emoji": "🦆", "count": 742}]
     assert d.settings["reaction_enabled"] is True   # defaults merged
 
@@ -250,3 +250,42 @@ def test_prompt_warns_about_overused_words():
     hist = [ChatLine("윤수봇", t, "bot") for t in ["숫자 세봐", "숫자 못 셈", "숫자 또"]] + [ChatLine("최욱진", "ㅗ", "human", new=True)]
     _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
     assert "이미 우려먹은 말" in prompt and "숫자" in prompt
+
+
+def _load_dir(tmp_path):
+    (tmp_path / "style_guide.md").write_text("SG", encoding="utf-8")
+    (tmp_path / "examples.jsonl").write_text("", encoding="utf-8")
+    (tmp_path / "gifs.jsonl").write_text("", encoding="utf-8")
+    return PersonaData.load(tmp_path)
+
+
+def test_curated_klipy_gif_is_always_available(tmp_path):
+    d = _load_dir(tmp_path)
+    g = d.gifs["https://klipy.com/gifs/emoji-emoji-disintegrating"]
+    assert g["when"] and "disintegrating" in g["slug"]
+
+
+def test_gif_list_in_prompt_tells_when_to_use_each():
+    d = data()
+    d.gifs["g2"] = {"url": "g2", "slug": "emoji disintegrating", "contexts": [], "when": "사라지고 싶을 때"}
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "아 사라지고 싶다", "human", new=True)])
+    assert "g2 (emoji disintegrating) — 쓰는 상황: 사라지고 싶을 때" in system
+    assert "duck) — 쓰는 상황: 점심 뭐먹냐" in system      # old data: what was being said when he sent it
+
+
+def test_emoji_list_has_meaning_hints():
+    d = data()
+    d.emojis = [{"emoji": "💀", "count": 10}, {"emoji": "🦆", "count": 50}, {"emoji": "🥴", "count": 3}]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "ㅋㅋ", "human", new=True)])
+    assert "💀(" in system and "🥴" in system
+
+
+def test_prompt_nudges_to_keep_going_when_conversation_is_flowing():
+    d = data()
+    hist = [ChatLine("철수", "하이 윤수", "human"), ChatLine("윤수봇", "왜", "bot"),
+            ChatLine("철수", "심심해서", "human", new=True)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
+    assert "이어지는 대화" in prompt
+    cold = [ChatLine("철수", "점심 뭐 먹냐", "human", new=True)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), cold)
+    assert "이어지는 대화" not in prompt

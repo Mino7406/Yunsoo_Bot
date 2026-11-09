@@ -156,3 +156,16 @@ def test_resume_plan_after_restart():
     assert resume_plan(bye, B, now=100.0, window_s=600) is None
     # nobody talked after the bot -> resume and just listen
     assert resume_plan(msgs[:4], B, now=100.0, window_s=600) == (1, [])
+
+
+def test_is_direct_to_bot():
+    from types import SimpleNamespace as NS
+    from bot.main import is_direct_to_bot
+    bot = NS(id=7)
+    reply = NS(reference=NS(resolved=NS(author=NS(id=7))), mentions=[], content="ㅇㅇ")
+    other = NS(reference=NS(resolved=NS(author=NS(id=8))), mentions=[], content="ㅇㅇ")
+    mention = NS(reference=None, mentions=[bot], content="야")
+    plain = NS(reference=None, mentions=[], content="점심 뭐 먹냐")
+    assert is_direct_to_bot(reply, bot) and is_direct_to_bot(mention, bot)
+    assert not is_direct_to_bot(other, bot) and not is_direct_to_bot(plain, bot)
+    assert not is_direct_to_bot(NS(content="그냥"), bot)   # nothing attached at all
