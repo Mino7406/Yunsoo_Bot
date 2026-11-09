@@ -18,15 +18,16 @@ def hour_of(ts):
     return datetime.fromtimestamp(ts, KST).hour
 
 
-def test_interval_is_one_to_two_posts_per_three_or_four_hours():
+def test_interval_is_three_to_four_hours_on_average():
     s = UnpromptedSchedule(random.Random(0), now=at(12))
     gaps = []
-    for _ in range(200):
+    for _ in range(400):
         now = s.next_at
         s.done(now)
         gaps.append(s.next_at - now)
-    inside = [g for g in gaps if g < 6 * 3600]    # skip gaps that cross the night
-    assert 90 * 60 <= min(inside) and max(inside) <= 200 * 60 + 1
+    inside = [g for g in gaps if g < 6 * 3600 + 1]    # skip gaps that cross the night
+    assert 150 * 60 <= min(inside) and max(inside) <= 270 * 60 + 1       # 2.5~4.5 hours apart
+    assert 3 * 3600 <= sum(inside) / len(inside) <= 4 * 3600             # 3.5 hours on average
 
 
 def test_never_scheduled_inside_quiet_hours():
@@ -109,3 +110,59 @@ def test_unprompted_session_ends_quietly_unless_someone_talks():
     assert s2.active and not s2.ends_quietly()
     s2.end()
     assert not s2.ends_quietly()
+
+
+def test_the_same_kind_is_not_chosen_twice_in_a_row():
+    rng = random.Random(3)
+    settings = {"emoji_enabled": True, "gif_enabled": True}
+    last, picks = None, []
+    for _ in range(300):
+        last = choose_kind(rng, settings, True, avoid_kind=last)
+        picks.append(last)
+    assert all(a != b for a, b in zip(picks, picks[1:]))
+    assert choose_kind(random.Random(0), {"emoji_enabled": False, "gif_enabled": False}, False, avoid_kind="eom") in ("eom", "line")  # still picks when little is left
+
+
+def test_recent_posts_are_remembered_across_restarts(tmp_path):
+    from bot.unprompted import RECENT_KEPT, RecentUnprompted
+    path = tmp_path / "recent.json"
+    r = RecentUnprompted(path)
+    assert r.last_kind() is None and r.texts() == []
+    r.add("line", ["배고픔", "치킨 먹고싶다"], None)
+    r.add("gif", [], "https://tenor.com/a")
+    again = RecentUnprompted(path)
+    assert again.last_kind() == "gif" and again.texts() == ["배고픔 치킨 먹고싶다"] and again.gifs() == {"https://tenor.com/a"}
+    for i in range(30):
+        again.add("eom", [f"엄{i}"], None)
+    assert len(RecentUnprompted(path).texts()) == RECENT_KEPT              # only the latest few are kept
+
+
+def test_an_unprompted_line_never_repeats_a_recent_one():
+    d = data()
+    rep = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["배고픔"], None), LLMReply(True, ["오늘 하늘 이쁘네"], None)), random.Random(0))
+    out = rep.unprompted("line", [ChatLine("철수", "하이", "human")], avoid_texts=["배고픔", "치킨 먹고싶다"])
+    assert out.messages == ["오늘 하늘 이쁘네"]                              # the first try said "배고픔" again: asked once more
+
+    stuck = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["배고픔"], None), LLMReply(True, ["배고픔 ㅋㅋ"], None)), random.Random(0))
+    out2 = stuck.unprompted("line", [ChatLine("철수", "하이", "human")], avoid_texts=["배고픔"])
+    assert out2.messages == ["🦆"] or out2.messages[0] in EOM_LINES            # both repeat: a duck / 엄 instead, never the repeat
+
+    prompts = []
+
+    class Spy(Fake):
+        def generate(self, system, prompt):
+            prompts.append(prompt)
+            return super().generate(system, prompt)
+
+    Responder(d, ExampleIndex(d.examples), Spy(LLMReply(True, ["다른 말"], None)), random.Random(0)).unprompted(
+        "line", [ChatLine("철수", "하이", "human")], avoid_texts=["배고픔", "치킨 먹고싶다"])
+    assert "- 배고픔" in prompts[0] and "- 치킨 먹고싶다" in prompts[0]        # the model is told what it already said
+
+
+def test_a_gif_is_not_sent_again_while_others_are_left():
+    d = data()
+    d.gifs["https://tenor.com/view/other-2"] = {"url": "https://tenor.com/view/other-2", "slug": "other", "contexts": []}
+    d.settings["gif_enabled"] = True
+    rep = Responder(d, ExampleIndex(d.examples), Fake(), random.Random(0))
+    for _ in range(40):
+        assert rep.unprompted("gif", [], avoid_gifs={"https://tenor.com/view/duck-1"}).gif == "https://tenor.com/view/other-2"

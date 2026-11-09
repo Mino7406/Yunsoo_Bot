@@ -665,7 +665,8 @@ def render_history(history: list[ChatLine]) -> str:
 
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
                  farewell: bool = False, rng: random.Random | None = None,
-                 unprompted: bool = False, ask_override: str | None = None) -> tuple[str, str]:
+                 unprompted: bool = False, ask_override: str | None = None,
+                 avoid: list[str] | None = None) -> tuple[str, str]:
     rng = rng or random.Random()
     query = retrieval_query(history)
     parts = [RULES, *voice_static(data)]  # everything up to `cut` is identical on every call: Claude caches it
@@ -757,4 +758,7 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     worn = overused_words(history)
     if worn and not farewell:
         ask += f"\n[이미 우려먹은 말] {', '.join(worn)} — 이 단어·소재는 다시 꺼내지 말고 다른 걸로 받아쳐라."
+    if avoid and not farewell:
+        ask += ("\n[아까 이미 혼자 던진 말 — 똑같은 말은 물론 비슷한 말·같은 소재도 하지 마라, 완전히 다른 걸로]\n"
+                + "\n".join(f"- {t[:60]}" for t in avoid))
     return system, f"[최근 대화]\n{convo}\n\n{ask}"

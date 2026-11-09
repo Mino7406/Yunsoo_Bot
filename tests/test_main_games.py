@@ -17,8 +17,8 @@ from config import load_config
 
 
 def make_bot(tmp_path):
-    people = People([Person(1, "이종률"), Person(2, "김민호")])
-    bot = main.YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), SimpleNamespace(), lambda: ChannelSession(),
+    people = People([Person(1, "이종률"), Person(2, "김민호"), Person(3, "우윤수", target=True)])
+    bot = main.YunsooBot(load_config({"BOT_CHANNEL_ID": "5", "TARGET_USER_ID": "3"}), SimpleNamespace(), lambda: ChannelSession(),
                          data=SimpleNamespace(people=people, settings={}), store=None)
     bot.accounts = GameAccounts(tmp_path / "accounts.json")
     return bot
@@ -58,7 +58,8 @@ def test_unknown_account_is_asked_for_and_the_next_message_is_the_answer(tmp_pat
     assert out.messages[0] in ("ㅇㅋ 외웠음", "알겠음 외움") and out.messages[1] == "김민호 lol: Hide#KR1"
     assert bot.accounts.accounts(2) == {"lol": "Hide#KR1"}
     assert flow(bot, "Hide#KR1") is None                               # no longer pending: ordinary talk again
-    assert flow(bot, "종률이 롤 닉 보여줘").messages == ["이종률 롤 닉은 아직 모름. 알려주셈"]
+    asked = flow(bot, "종률이 롤 닉 보여줘").messages                    # nobody knows it: the owner himself is asked
+    assert asked[0] == "<@1> 롤 닉 뭐임" and "내 롤 닉은" in asked[1]
 
 
 def test_someone_elses_pending_question_is_not_answered_by_a_stranger(tmp_path):
@@ -178,3 +179,48 @@ def test_a_game_term_question_is_searched_when_only_character_names_show_the_gam
     assert bot._info_question("매그너스 맷돌 뭔지알아?").game == "eternal_return"                       # a character that is not also a word
     assert bot._info_question("아야 뭔지알아?") is None                                               # "아야" is also "ouch"
     assert bot._info_question("매그너스 밥먹음") is None                                              # no question
+
+
+def test_the_bot_asks_the_owner_for_an_account_nobody_knows(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "describe_account", lambda name, game, acc: f"{name} {game}: {acc}")
+    bot = make_bot(tmp_path)
+    out = flow(bot, "윤수 워프레임 닉 뭐임")
+    assert out.messages[0] == "<@3> 워프레임 닉 뭐임" and "내 워프레임 닉은" in out.messages[1]      # the real 윤수 is asked, by mention
+    assert bot._acct_pending[(5, 3)][0] == "warframe"
+
+    again = flow(bot, "윤수 워프 닉 뭐임", author="이종률", author_id=1)
+    assert "<@3>" not in again.messages[0] and "방금 본인한테 물어봤음" in again.messages[0]              # not nagged twice in an hour
+
+    # he answers with just the nickname...
+    answered = flow(bot, "Tenno7", author="우윤수", author_id=3)
+    assert answered.messages[1] == "우윤수 warframe: Tenno7" and bot.accounts.accounts(3) == {"warframe": "Tenno7"}
+    # ...and from then on anyone asking gets it
+    assert flow(bot, "윤수 워프 닉 뭐임").messages == ["우윤수 warframe: Tenno7"]
+    assert flow(bot, "진짜윤수 워프레임 계정 보여줘").messages == ["우윤수 warframe: Tenno7"]
+
+
+def test_he_can_also_answer_in_a_full_sentence_later(tmp_path):
+    bot = make_bot(tmp_path)
+    flow(bot, "윤수 워프레임 닉 뭐임")
+    out = flow(bot, "내 워프레임 닉은 Tenno7이야", author="우윤수", author_id=3)
+    assert out.messages == ["ㅇㅋ 우윤수 워프레임 Tenno7이야 외웠음"] or "외웠음" in out.messages[0]
+    assert bot.accounts.accounts(3)["warframe"].startswith("Tenno7")
+
+
+def test_the_answer_window_for_someone_else_is_longer_and_then_it_expires(tmp_path, monkeypatch):
+    bot = make_bot(tmp_path)
+    t = {"now": 1_000_000.0}
+    monkeypatch.setattr(main.time, "time", lambda: t["now"])
+    flow(bot, "윤수 워프레임 닉 뭐임")
+    t["now"] += 600                                              # ten minutes later: still waiting (he may have been away)
+    assert (5, 3) in bot._acct_pending and flow(bot, "점심 뭐먹지", author="우윤수", author_id=3) is None
+    assert (5, 3) in bot._acct_pending                           # an ordinary message does not use it up
+    t["now"] += 400                                              # past 15 minutes
+    flow(bot, "Tenno7", author="우윤수", author_id=3)
+    assert bot.accounts.accounts(3) == {} and (5, 3) not in bot._acct_pending   # too late: just chat
+
+
+def test_calling_the_bot_by_name_is_not_asking_about_the_real_one(tmp_path):
+    bot = make_bot(tmp_path)
+    out = flow(bot, "윤수야 메이플 전적 보여줘")                   # 야 = calling the bot: it is about the one asking
+    assert out.messages == ["메이플 닉 뭐임"] and "<@3>" not in out.messages[0]

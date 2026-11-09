@@ -28,7 +28,7 @@ from bot.settings import is_admin, save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, detect_info_question
 from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
-from bot.unprompted import UnpromptedSchedule, choose_kind
+from bot.unprompted import RecentUnprompted, UnpromptedSchedule, choose_kind
 from bot.engage import should_answer
 from bot.flow import FlowTracker
 from bot.ime import ImeFixer
@@ -41,7 +41,7 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Teaching, describe as describe_account, detect_query, detect_teaching, _clean_account, _ID_CHARS
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, _clean_account, _ID_CHARS
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
@@ -67,6 +67,9 @@ MAX_CAPTIONS = 3  # images described per message
 STATUS_TEXT = "우윤수 보고 배우는 중...📖"
 GAME_POLL_S = 600     # patch-note lists of the other games: they change every week or two, no need to hurry
 ACCOUNT_ASK_S = 180   # how long "롤 닉 뭐임?" waits for the answer
+ACCOUNT_ASK_FOR_OTHER_S = 900   # when the question goes to someone else (he may be away a few minutes)
+ACCOUNT_REASK_S = 3600          # the same person is not asked for the same account more than once an hour
+_ABOUT_REAL = re.compile(r"(?<![가-힣])(?:진짜|본체|우)?\s?윤수(?:의|는|가|이|도)?\s*(?:워프레임|워프|와프|레후레임|롤|발로란트|발로|옵치|오버워치|메이플|배틀\s?태그|라이엇)")
 GAME_NAMES = {"lol": "롤", "valorant": "발로란트", "overwatch": "오버워치", "warframe": "워프레임", "maple": "메이플스토리"}
 COUPON_POLL_S = 30    # official boards: a new coupon should reach the server before most players see it
 GALLERY_POLL_S = 45   # DCinside gallery tips
@@ -240,6 +243,7 @@ class YunsooBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self._synced = False
         self._unprompted: UnpromptedSchedule | None = None
+        self._recent_unprompted: RecentUnprompted | None = None  # what it dropped in lately, so it never repeats itself
         self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
         self.er_service: ErService | None = None
         self.registrar: NicknameRegistrar | None = None  # asks unknown friends for their nickname and remembers it
@@ -261,7 +265,8 @@ class YunsooBot(discord.Client):
         self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
         self.learned_memes: LearnedMemes | None = None      # memes and slang picked up from those galleries
         self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
-        self._acct_pending: dict[tuple[int, int], tuple[str, float]] = {}  # (channel, person) -> (game, asked at): their next words are the nickname
+        self._acct_pending: dict[tuple[int, int], tuple] = {}  # (channel, person) -> (game, asked at, how long): their next words are the nickname
+        self._acct_asked: dict[tuple[int, str], float] = {}    # (person, game) -> when they were last asked on someone's behalf
 
     async def setup_hook(self) -> None:
         self.tree.add_command(self._settings_command())
@@ -714,10 +719,14 @@ class YunsooBot(discord.Client):
         last = [m async for m in channel.history(limit=1)]
         if last and last[0].author.id == self.user.id:
             return  # don't stack bot messages on top of each other
-        kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs))
+        if self._recent_unprompted is None:
+            self._recent_unprompted = RecentUnprompted(self.cfg.persona_dir / "unprompted_recent.json")
+        recent = self._recent_unprompted
+        kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs), avoid_kind=recent.last_kind())  # not the same kind twice running
         history = await self._history(channel)
-        outcome = await asyncio.to_thread(self.responder.unprompted, kind, history)
+        outcome = await asyncio.to_thread(self.responder.unprompted, kind, history, recent.texts(), recent.gifs())
         await self._send(channel, outcome)
+        recent.add(kind, outcome.messages, outcome.gif)
         session = self.make_session()
         session.open_unprompted()
         session.mark_replied()
@@ -987,7 +996,7 @@ class YunsooBot(discord.Client):
             speaker = (line.author_id, people.name_for(line.author_id, line.author))
             text = strip_invocation(line.text)
             pend = self._acct_pending.get((channel_id, line.author_id))
-            if pend and time.time() - pend[1] > ACCOUNT_ASK_S:
+            if pend and time.time() - pend[1] > (pend[2] if len(pend) > 2 else ACCOUNT_ASK_S):
                 self._acct_pending.pop((channel_id, line.author_id), None)
                 pend = None
             if pend:  # the answer to "롤 닉 뭐임"
@@ -1005,6 +1014,10 @@ class YunsooBot(discord.Client):
                     word = "외웠음" if changed else "알고 있음"
                     return Outcome([f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}"], None, False)
             query = detect_query(text, speaker, roster, names)
+            real = self.cfg.target_user_id
+            if query is not None and real and _ABOUT_REAL.search(line.text):
+                # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
+                query = Query([(real, names.get(real) or people.name_for(real, "우윤수"))], query.game)
             if query is not None:
                 out: list[str] = []
                 for pid, pname in query.people:
@@ -1021,10 +1034,19 @@ class YunsooBot(discord.Client):
                             shown = True
                     if not shown:
                         if pid == speaker[0] and query.game:
-                            self._acct_pending[(channel_id, line.author_id)] = (query.game, time.time())
+                            self._acct_pending[(channel_id, line.author_id)] = (query.game, time.time(), ACCOUNT_ASK_S)
                             out.append(f"{ACCOUNT_LABELS.get(query.game, query.game)} 닉 뭐임")  # their next words are the answer
                         elif query.game:
-                            out.append(f"{pname} {ACCOUNT_LABELS.get(query.game, query.game)} 닉은 아직 모름. 알려주셈")
+                            label = ACCOUNT_LABELS.get(query.game, query.game)
+                            if time.time() - self._acct_asked.get((pid, query.game), 0.0) < ACCOUNT_REASK_S:
+                                out.append(f"{pname} {label} 닉은 아직 모름. 방금 본인한테 물어봤음 기다려보셈")
+                            else:
+                                # nobody knows it: ask the owner himself, and take his next words in this channel as the answer
+                                self._acct_asked[(pid, query.game)] = time.time()
+                                self._acct_pending[(channel_id, pid)] = (query.game, time.time(), ACCOUNT_ASK_FOR_OTHER_S)
+                                out.append(f"<@{pid}> {label} 닉 뭐임")
+                                out.append(f"친구가 궁금해함. '내 {label} 닉은 ○○' 하면 외움")
+                                log.info("asked %s for their %s account on behalf of %s", pname, query.game, speaker[1])
                         else:
                             out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
                 return Outcome(out, None, False) if out else None

@@ -215,10 +215,10 @@ class Responder:
         self.reaction_book: dict[str, list[tuple[str, int]]] = {}  # interjection -> what 윤수 really sent back (filled at startup)
 
     def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
-              ask: str | None = None) -> LLMReply | None:
+              ask: str | None = None, avoid: list[str] | None = None) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
-                                      unprompted=unprompted, ask_override=ask)
+                                      unprompted=unprompted, ask_override=ask, avoid=avoid)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         for attempt in range(2):
             self.stats["calls"] += 1
@@ -659,28 +659,49 @@ class Responder:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
         return Outcome(messages[:max_lines], None, False)  # up to three lines: the exact numbers need room
 
-    def unprompted(self, kind: str, history: list[ChatLine]) -> Outcome:
-        """Something to drop into the channel unasked. Anything that can't be done falls back to a duck or an 엄."""
+    @staticmethod
+    def _repeats(messages: list[str], recent: list[str]) -> bool:
+        """The same line (or nearly) as one of the recent unprompted posts."""
+        for m in messages:
+            norm = re.sub(r"\s+", "", m)
+            for old in recent:
+                o = re.sub(r"\s+", "", old)
+                if norm and (norm == o or norm in o or o in norm):
+                    return True
+                a, b = _bigrams(m), _bigrams(old)
+                if a and b and len(a & b) / len(a | b) >= 0.5:
+                    return True
+        return False
+
+    def unprompted(self, kind: str, history: list[ChatLine], avoid_texts: list[str] | None = None,
+                   avoid_gifs: set[str] | None = None) -> Outcome:
+        """Something to drop into the channel unasked, never what it said (or sent) in its last few unprompted posts.
+        Anything that can't be done falls back to a duck or an 엄."""
         s = self._data.settings
+        recent = list(avoid_texts or [])
         if kind == "duck" and s.get("emoji_enabled", True):
             return Outcome([_DUCK], None, False)
         if kind == "gif" and s.get("gif_enabled") and self._data.gifs:
-            gifs = list(self._data.gifs.values())
+            gifs = [g for g in self._data.gifs.values() if g["url"] not in (avoid_gifs or set())] or list(self._data.gifs.values())
             pick = self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]
             return Outcome([], pick["url"], False)
         if kind == "line":
-            try:
-                r = self._call(history, farewell=False, unprompted=True)
-            except LLMRateLimited:
-                self.stats["rate_limited"] += 1
-                r = None
-            if r is not None and r.reply:
+            for attempt in range(2):  # a second try if the first one says what it said before
+                try:
+                    r = self._call(history, farewell=False, unprompted=True, avoid=recent[-6:])
+                except LLMRateLimited:
+                    self.stats["rate_limited"] += 1
+                    r = None
+                if r is None or not r.reply:
+                    break
                 messages, _ = self._clean_messages(r.messages)
-                if messages:
+                if messages and not self._repeats(messages, recent):
                     return Outcome(messages[:2], None, False)
-            if s.get("emoji_enabled", True):
+                log.info("unprompted line repeats an earlier one, trying again: %s", messages)
+            if s.get("emoji_enabled", True) and not self._repeats([_DUCK], recent[-1:]):
                 return Outcome([_DUCK], None, False)
-        return Outcome([self._rng.choice(EOM_LINES)], None, False)
+        fresh = [e for e in EOM_LINES if not self._repeats([e], recent)] or list(EOM_LINES)
+        return Outcome([self._rng.choice(fresh)], None, False)
 
     def greet(self) -> Outcome:
         return Outcome([self._rng.choice(GREETINGS)], None, False)
