@@ -422,3 +422,17 @@ def test_the_prompt_bans_asking_why_they_ask():
 def test_the_er_comebacks_do_not_use_the_asking_formula():
     from bot.responder import ER_DENIAL_FALLBACK
     assert not any("물음" in x or "물어" in x for x in ER_DENIAL_FALLBACK)
+
+
+def test_character_take_asks_for_exact_before_and_after_numbers():
+    from bot.llm import LLMReply
+    class Recording(Fake):
+        def generate(self, system, prompt):
+            self.system = system
+            return super().generate(system, prompt)
+
+    p = Recording(LLMReply(True, ["12.7에서 기본 체력 930에서 900으로 깎임", "지금 티어 B임", "승률 14.3%", "넷째 줄"], None))
+    out = responder(p).answer_character(_game_history(), ["[리오]\n기본 체력 930 → 900"])
+    assert out.messages == ["12.7에서 기본 체력 930에서 900으로 깎임", "지금 티어 B임", "승률 14.3%"]   # up to three lines
+    assert "몇에서 몇으로" in p.system                       # the brief asks for the exact before/after values
+    assert "기본 체력 930 → 900" in p.prompts[0]            # and the numbers are in the data it is given
