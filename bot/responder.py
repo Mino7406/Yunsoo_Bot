@@ -206,6 +206,14 @@ class Outcome:
 
 
 _STICKER_ONLY_RE = re.compile(r"^\s*(?:\[스티커:[^\]]+\]\s*)+$")
+# agreement with nothing in it: "ㅇㅇ 그건 맞음", "ㅇㅇ 연속으로 안 한 거면 그건 인정", "인정", "ㅇㅇ 맞네"
+_EMPTY_AGREEMENT_RE = re.compile(
+    r"^\s*(?:ㅇㅇ|ㅇㅋ|ㅋㅋ|ㅇㅈ|오|아)?[\s,.]*(?:.{0,28}?(?:면|건|니까|네)\s*)?(?:그건|그거|그게|그렇긴|그렇지)?\s*(?:맞음|맞네|맞는 말|맞는말|맞지|인정|인정함|인정임|ㅇㅈ|그러네|그렇네)[\s.!~ㅋㅎ]*$")
+
+
+def is_empty_agreement(messages: list[str]) -> bool:
+    """Every line is just agreeing ("ㅇㅇ 그건 맞음"): nothing was said."""
+    return bool(messages) and all(_EMPTY_AGREEMENT_RE.match(m) for m in messages)
 
 
 def sticker_only_turn(history: list[ChatLine]) -> bool:
@@ -288,6 +296,15 @@ class Responder:
             return _DUCK
         return valid
 
+    def _friend_words(self) -> frozenset:
+        """The roster's names (and the given-name part), which the fixation check must never count as a topic the bot made up."""
+        cached = getattr(self, "_friend_words_cache", None)
+        people = getattr(self._data, "people", None)
+        if cached is None:
+            names = set(people.names()) if people is not None else set()
+            cached = self._friend_words_cache = frozenset(names | {n[1:] for n in names if len(n) == 3})
+        return cached
+
     def _sticker(self, name: str | None, history: list[ChatLine]) -> str | None:
         """Probability-gated, like the reactions: a sticker the model picked (and that really exists on the server) goes out now
         and then, much more readily as the answer to a friend's sticker. Sent instead of words."""
@@ -354,6 +371,14 @@ class Responder:
         if r is None:
             self.stats["fallbacks"] += 1
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
+        addressed = any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) for l in history)
+        if r.to_me is False and not addressed:
+            # the model itself read it as friends talking among themselves, and nobody called the bot or answered it: a real
+            # friend does not butt in. At most an emoji reaction.
+            self.stats["stayed_out"] = self.stats.get("stayed_out", 0) + 1
+            log.info("staying out: friends talking among themselves (%s)", (r.situation or "")[:70])
+            reaction = self._reaction(r.reaction)
+            return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         if not r.reply:
             aimed = any(l.new and l.to_bot for l in history)
             if aimed and self._data.settings.get("emoji_enabled", True):
@@ -377,7 +402,7 @@ class Responder:
             return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
         if interjection_turn(history) and not demeans_bot(history) and not self._is_short_reaction(messages):
             return self._reaction_outcome(self._short_reaction(history), r, history)
-        stuck = fixated_words(messages, history)
+        stuck = fixated_words(messages, history, self._friend_words())
         echo = is_echo_question(messages, history)
         wrong_fact = denies_warframe(messages)
         reason = ("wrong-fact" if wrong_fact else "challenge" if is_deflecting(messages)
@@ -404,6 +429,13 @@ class Responder:
         sticker = self._sticker(r.sticker, history)
         if sticker:  # a sticker says it: it replaces the words (and the GIF and the reaction), like a friend would send one
             return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
+        if is_empty_agreement(messages) and not addressed and not ack_turn(history):
+            # "ㅇㅇ 그건 맞음" to talk that was not for it (and that was not itself just an agreement) says nothing: silence or an
+            # emoji is better than filler. A friend's own "ㄹㅇ" to the bot's line is an ack, and a short ack back is fine.
+            self.stats["stayed_out"] = self.stats.get("stayed_out", 0) + 1
+            log.info("dropped an empty agreement to talk not meant for the bot: %s", messages)
+            reaction = self._reaction(r.reaction)
+            return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
         return Outcome(messages, self._gif(gif_url, history), False,
                        self._reply_target(r, history), self._reaction(r.reaction), r.learn)
@@ -425,7 +457,8 @@ class Responder:
                    "'ㅋㅋ', '?', 'ㅇㅇ', '엄', '🦆' 같은 짧은 반응으로 넘겨라.")
         if stuck:
             ask = (f"▶ 새 메시지에 윤수로서 답해라. 단, 너 혼자 꺼낸 얘기({', '.join(stuck)})에 계속 꽂혀 있다. 친구들은 그 얘기를 한 적이 없다. "
-                   "그 얘기는 완전히 접고, 상대가 방금 한 말에만 반응해라.")
+                   "그 얘기는 접고 상대가 방금 한 말의 내용에 구체적으로 반응해라 (짧게 비틀거나, 아는 걸 한 줄 얹거나, 받아쳐라). "
+                   "'ㅇㅇ 그건 맞음', '그건 인정' 같은 내용 없는 맞장구만 하지 마라. 정말 할 말이 없으면 reply를 false로 해라.")
         try:
             return self._call(history, farewell=False, ask=ask)
         except LLMRateLimited:

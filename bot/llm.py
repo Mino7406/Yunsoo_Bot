@@ -25,6 +25,7 @@ class LLMReply:
     learn: str | None = None     # a fact a friend just taught/corrected, to remember
     situation: str | None = None  # the model's own one-line read of who is talking about what (kept for the log)
     sticker: str | None = None    # name of a server sticker to send (like an emoji, now and then)
+    to_me: bool | None = None     # the model's own call: is the new message meant for the bot (False = friends talking among themselves)
 
 
 @dataclass
@@ -73,11 +74,12 @@ def parse_reply(raw: str | None) -> LLMReply:
     situation = str(data.get("situation") or "").strip() or None
     sticker = data.get("sticker")
     sticker = sticker.strip() or None if isinstance(sticker, str) else None
+    to_me = data.get("to_me") if isinstance(data.get("to_me"), bool) else None
     if not data.get("reply"):  # no words, but it may still react to the message or learn a correction
-        return LLMReply(False, [], None, reply_to, reaction, learn, situation, sticker)
+        return LLMReply(False, [], None, reply_to, reaction, learn, situation, sticker, to_me)
     msgs = [str(m).strip() for m in data.get("messages") or [] if str(m).strip()]
     gif = data.get("gif") or None
-    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn, situation, sticker)
+    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn, situation, sticker, to_me)
 
 
 def _name(value) -> str:
@@ -160,9 +162,10 @@ class ClaudeProvider:
             "gif": {"type": "string"},
             "reaction": {"type": "string"},
             "sticker": {"type": "string"},
+            "to_me": {"type": "boolean"},
             "learn": {"type": "string"},
         },
-        "required": ["situation", "reply", "reply_to", "messages", "gif", "reaction", "learn", "sticker"],
+        "required": ["situation", "reply", "reply_to", "messages", "gif", "reaction", "learn", "sticker", "to_me"],
         "additionalProperties": False,
     }
 

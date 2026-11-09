@@ -396,16 +396,25 @@ def _stems(texts: list[str]) -> set[str]:
     return out
 
 
-def fixated_words(messages: list[str], history: list[ChatLine]) -> list[str]:
+# Who the bot is and what it is about is never "made up": naming a friend ("희건" for the one whose Discord name reads 라노벨수집가),
+# the real 윤수 ("본체"), or his games is just talking in character
+PERSONA_TERMS = frozenset({"본체", "진짜윤수", "윤수", "윤수봇", "우윤수", "워프", "워프레임", "이리", "이터", "이터널", "리턴"})
+
+
+def fixated_words(messages: list[str], history: list[ChatLine], allowed=frozenset()) -> list[str]:
     """Words in the new reply that the bot itself has been saying but no friend has said: it made that topic up and
-    keeps circling it ("돈" after an image it misread). Real people follow what the others talk about."""
+    keeps circling it ("돈" after an image it misread). Real people follow what the others talk about.
+    `allowed`: more words that are never counted (the roster's names)."""
     mine = _stems(messages)
     earlier = _stems([l.text for l in history if l.kind == "bot"][-FIXATION_BOT_LINES:])
     said = _stems([l.text for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"])
+    # the people in the chat count as said: their names, and the given name part of a three-syllable name ("이희건" -> "희건")
+    people = [l.author for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"]
+    said |= _stems(people) | _stems([a[1:] for a in people if len(a) == 3])
 
     def friends_used(w: str) -> bool:  # "워프" counts as said when they said "워프레임" (and "돈" when they said "돈까스")
         return w in said or any(s.startswith(w) or (len(s) >= 2 and w.startswith(s)) for s in said)
-    return sorted(w for w in mine & earlier if not friends_used(w) and w not in _COMMON)
+    return sorted(w for w in mine & earlier if not friends_used(w) and w not in _COMMON and w not in PERSONA_TERMS and w not in allowed)
 
 
 def overused_words(history: list[ChatLine]) -> list[str]:
@@ -459,7 +468,8 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 [누구한테, 무엇에 답하나] — 제일 중요
 - ▶ 표시가 방금 온 새 메시지다. (#번호)는 메시지 번호, "→너" 는 너한테 한 말(네 메시지에 답장했거나 너를 부름)이다.
 - "→너" 표시가 있는 말(너를 부르거나 네 이름이 들어간 말, 네 말에 답장한 말)에는 반드시 답해라. 인사("윤수 안뇽")도 받아줘라.
-- 대화 중엔 기본적으로 끼어들어서 대꾸한다. 무시는 정말 의미 없는 말(ㅋㅋ만, ?만, 도배)이나 확실히 남들끼리 하는 대화일 때만.
+- 너한테 한 말이 아니면 끼어들지 마라. "→너" 표시가 없고 네 말에 이어진 것도 아니면 친구들끼리 주고받는 말이다 (누가 다른 사람한테 하는 말, 방금 일에 대한 구경꾼 한마디, 자기들끼리의 농담). 거기에 "ㅇㅇ 그건 맞음", "그건 인정" 같은 맞장구로 끼어드는 게 제일 어색하다. 이럴 땐 to_me 를 false 로 하고 reply 도 false 로 해라.
+- to_me 는 true 로 한다: ① "→너" 표시가 있을 때 ② 방금 네가 말했고 그 말을 이어받아 너랑 주고받는 중일 때 ③ 너를 부르거나 네 이름이 들어갔을 때. 그 밖엔 false.
 - 말로 대꾸 안 할 거면(reply:false) 그 메시지에 어울리는 이모지 반응(reaction)이라도 달아라 — reply_to 에 그 메시지 번호.
 - 한 번에 한 사람에게만 답한다. 여러 명이 동시에 떠들면 너한테 제일 직접 말 건 한 사람만 골라 그 사람과의 대화를 이어가라. reply_to 에 그 사람 메시지 번호를 넣어라.
 - 그 사람이 한 얘기는 그 사람하고만 해라. 다른 사람이 한 말·다른 주제를 끌어와서 엮지 마라 (A가 한 말로 B를 놀리지 마라).
@@ -468,7 +478,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 정치·혐오 유도 질문엔 훈계하지 말고 윤수답게 담담하게 한마디로 넘겨라.
 
 [출력 규칙]
-- JSON 하나만: {"situation": "지금 누가 무엇에 대해 말하는지, 욕·놀림의 대상이 누구인지(너인지 제3자인지), '이거/그거'가 가리키는 게 뭔지 한 줄(40자 안팎)", "reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
+- JSON 하나만: {"situation": "지금 누가 무엇에 대해 말하는지, 욕·놀림의 대상이 누구인지(너인지 제3자인지), '이거/그거'가 가리키는 게 뭔지 한 줄(40자 안팎)", "to_me": 새 메시지가 너한테 한 말이거나 너와 이어지는 대화면 true, 친구들끼리 하는 말이면 false, "reply": true/false (to_me 가 false 면 반드시 false), "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
 - messages 는 보통 한 줄(1개). 다섯 번에 한두 번 정도, 할 말이 이어질 때만 진짜 사람처럼 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게.
 - reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지] 괄호 설명을 보고 골라라 (웃기면 💀, 어이없으면 ❓ 같은 식). 딱 맞는 게 없고 애매할 때만 🦆.
 - gif: GIF 목록의 '쓰는 상황'이 지금 상대 말의 분위기와 진짜 맞을 때만. 억지로 끼우지 마라. 아니면 "".

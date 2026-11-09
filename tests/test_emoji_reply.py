@@ -57,7 +57,7 @@ def test_with_no_usable_emoji_from_the_model_one_of_his_is_picked():
 
 
 def test_ordinary_messages_and_emoji_off_are_untouched():
-    assert responder(LLMReply(True, ["ㅋㅋ 인정"], None)).respond(hist("ㅋㅋ 점심 뭐먹냐")).messages == ["ㅋㅋ 인정"]
+    assert responder(LLMReply(True, ["ㅋㅋ 한솥 ㄱ"], None)).respond(hist("ㅋㅋ 점심 뭐먹냐")).messages == ["ㅋㅋ 한솥 ㄱ"]
     off = responder(LLMReply(True, ["뭔 고양이임"], None), emoji_enabled=False).respond(hist("<:cat:1> [이미지: 고양이]"))
     assert off.messages == ["뭔 고양이임"]
 
