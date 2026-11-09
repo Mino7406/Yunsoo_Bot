@@ -319,3 +319,17 @@ def test_friend_conversations_are_shown_as_reference_not_as_yunsoo_examples():
     assert "[친구들끼리 실제로 주고받는 대화]" in system and "영희: 라면 먹자 ㅋㅋ" in system
     assert "윤수로서만" in system                       # the model is told these are not 윤수's lines
     assert system.index("라면 먹자") < system.index("ㄱㄱ 몇시") if "ㄱㄱ 몇시" in system else True   # the similar one first
+
+
+def test_curated_good_examples_are_in_the_cached_part_and_unprompted_may_ambush():
+    import random
+    from bot.llm import CACHE_BREAK
+    from bot.persona import ChatLine, ExampleIndex, build_prompt, curated_examples_section
+    sec = curated_examples_section()
+    assert "내가 너면 넌 이렇게 말 안 함" in sec and "구글에 치면 1초임" in sec
+    d = data()
+    system, ask = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "ㅋㅋ", "human")],
+                               rng=random.Random(1), unprompted=True)
+    static = system.split(CACHE_BREAK)[0]
+    assert "[잘 받아친 예시" in static
+    assert "기습" in ask
