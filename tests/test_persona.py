@@ -289,3 +289,13 @@ def test_prompt_nudges_to_keep_going_when_conversation_is_flowing():
     cold = [ChatLine("철수", "점심 뭐 먹냐", "human", new=True)]
     _, prompt = build_prompt(d, ExampleIndex(d.examples), cold)
     assert "이어지는 대화" not in prompt
+
+
+def test_flowed_replies_get_a_smaller_boost_and_show_up_in_the_prompt():
+    d = data()
+    d.examples += [dict(ex("이거 어케함", "잘 이어진 답"), source="flowed")]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "점심 뭐먹냐", "human", new=True)])
+    assert "[대화가 잘 이어졌던 네 답]" in system and "잘 이어진 답" in system
+    idx = ExampleIndex([ex("점심 뭐먹냐", "일반"), dict(ex("점심 뭐먹냐", "이어진"), source="flowed"),
+                        dict(ex("점심 뭐먹냐", "좋아요받음"), source="liked")])
+    assert [e["reply"][0] for e in idx.search("점심 뭐먹냐", k=3)] == ["좋아요받음", "이어진", "일반"]

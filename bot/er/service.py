@@ -53,6 +53,14 @@ class ErService:
         self._assets = ErAssets(client)
         self._now = now
 
+    def warm(self) -> None:
+        """Load the name/icon lists and the current season ahead of time, so the first request isn't the slow one."""
+        for loader in (self._c.current_season, self._c.characters, self._c.tiers, self._c.items):
+            try:
+                loader()
+            except ErError:
+                pass
+
     def lookup(self, view: str, nickname: str) -> ErResult:
         """Raises ErError (notfound / unavailable) or render.RenderError; the caller turns that into a shrug."""
         return getattr(self, f"_{view}")(nickname)

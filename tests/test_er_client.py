@@ -86,3 +86,11 @@ def test_image_is_downloaded_once_and_failure_is_none(tmp_path):
     assert c.image("https://cdn.dak.gg/x.png") == b"PNGDATA" and c.image("https://cdn.dak.gg/x.png") == b"PNGDATA"
     assert calls == ["https://cdn.dak.gg/x.png"]
     assert c.image("https://cdn.dak.gg/bad.png") is None and c.image("") is None
+
+
+def test_service_warm_loads_static_lists_and_survives_failures(tmp_path):
+    from bot.er.service import ErService
+    routes = {"/data/seasons": SEASONS, "/data/characters": {"characters": []}, "/data/tiers": {"tiers": []}}
+    c, _ = client(routes, tmp_path)                       # /data/items is missing -> ErError inside warm()
+    ErService(c).warm()
+    assert {"/data/seasons", "/data/characters", "/data/tiers", "/data/items"} <= set(c._fetch.calls)

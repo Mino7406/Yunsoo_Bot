@@ -21,6 +21,7 @@ from bot.settings import save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
 from bot.unprompted import UnpromptedSchedule, choose_kind
+from bot.flow import FlowTracker
 from bot.er.client import DakClient, ErError
 from bot.er.intent import ErPlayers, detect_er_request
 from bot.er.render import RenderError
@@ -183,6 +184,7 @@ class YunsooBot(discord.Client):
         self._unprompted: UnpromptedSchedule | None = None
         self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
         self.er_service: ErService | None = None
+        self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
 
     async def setup_hook(self) -> None:
@@ -208,6 +210,8 @@ class YunsooBot(discord.Client):
             await self.change_presence(activity=discord.CustomActivity(name=STATUS_TEXT))
         except Exception:
             log.exception("could not set status")
+        if self.er_service is not None and not self._synced:
+            asyncio.create_task(asyncio.to_thread(self.er_service.warm))
         if not self._synced:
             await self._resume_conversations()
         if not self._synced:
@@ -297,6 +301,8 @@ class YunsooBot(discord.Client):
         guild_id = message.guild.id if message.guild else None
         if message.author.bot or not is_allowed(message.channel.id, guild_id, self.cfg.bot_channel_ids):
             return
+        self._flow.human_message(message.channel.id, message.id, message.author.id, is_direct_to_bot(message, self.user),
+                                 message.content or "", time.time())
         session = self.sessions.get(message.channel.id)
         invoked = is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
         if session is None:
@@ -346,7 +352,9 @@ class YunsooBot(discord.Client):
             lines.append(line)
         return lines
 
-    async def _send(self, channel, outcome: Outcome, quote: bool = True) -> None:
+    async def _send(self, channel, outcome: Outcome, quote: bool = True) -> list:
+        """Post the outcome. Returns the text messages that went out (so the flow of the conversation can be watched)."""
+        sent = []
         files = getattr(outcome, "files", None)
         if files:
             await channel.send(files=[discord.File(io.BytesIO(data), filename=name) for name, data in files])
@@ -359,9 +367,9 @@ class YunsooBot(discord.Client):
                 await asyncio.sleep(delay or TYPING_BEFORE_FIRST_S)
             if i == 0 and target is not None and quote:
                 # a Discord reply ties the answer to the one person it is for
-                await channel.send(text, reference=target, mention_author=False)
+                sent.append(await channel.send(text, reference=target, mention_author=False))
             else:
-                await channel.send(text)
+                sent.append(await channel.send(text))
         if outcome.gif:
             await channel.send(outcome.gif)
         reaction = getattr(outcome, "reaction", None)
@@ -370,6 +378,7 @@ class YunsooBot(discord.Client):
                 await target.add_reaction(reaction)
             except Exception:
                 log.warning("could not react with %s", reaction)
+        return sent
 
     async def _tick(self) -> None:
         await self.wait_until_ready()
@@ -381,10 +390,31 @@ class YunsooBot(discord.Client):
                     log.exception("tick failed in channel %s", channel_id)
                     session.end()
             try:
+                await self._learn_from_flow()
+            except Exception:
+                log.exception("learning from the flow failed")
+            try:
                 await self._maybe_unprompted()
             except Exception:
                 log.exception("unprompted post failed")
             await asyncio.sleep(TICK_S)
+
+    async def _learn_from_flow(self) -> None:
+        """Answers after which the chat kept going become examples; ones that drew a "뭔소리" become 'don't say this'."""
+        if self.store is None:
+            return
+        for verdict, ex in self._flow.harvest(time.time()):
+            channel = self.get_channel(ex.channel_id)
+            if channel is None:
+                continue
+            if verdict == "confused":
+                await asyncio.to_thread(self.store.dislike, " ".join(ex.texts))
+                self.data.disliked = self.store.disliked
+                log.info("answer drew confusion, remembered as bad: %s", ex.texts)
+            else:
+                ctx = await self._context_before(channel, discord.Object(id=ex.first_msg_id))
+                if await asyncio.to_thread(self.store.add, ctx, ex.texts, "flowed"):
+                    log.info("conversation flowed after %s, learned", ex.texts)
 
     async def _maybe_unprompted(self) -> None:
         """Every couple of hours (never at night) drop a duck / 엄 / GIF / one-liner into a channel, then stay open
@@ -479,6 +509,7 @@ class YunsooBot(discord.Client):
             log.info("session ended (dismissed) in %s", channel_id)
             return
         er_request = self._er_request(history)
+        plain_chat = False  # only ordinary conversation answers are worth learning from
         if is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
         elif er_request is not None:
@@ -490,6 +521,7 @@ class YunsooBot(discord.Client):
                 outcome = await asyncio.to_thread(self.responder.answer_game, history, question)
             log.info("game search (%s) took %.1fs", question.game, time.monotonic() - started)
         else:
+            plain_chat = True
             started = time.monotonic()
             outcome = await asyncio.to_thread(self.responder.respond, history)
             late = session.take_pending()
@@ -508,7 +540,9 @@ class YunsooBot(discord.Client):
                 self.data.facts = self.facts.facts
                 log.info("learned a fact: %s", outcome.learn)
         quote = needs_reply_quote(history, outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else False
-        await self._send(channel, outcome, quote)
+        sent = await self._send(channel, outcome, quote)
+        if plain_chat and sent and not outcome.end_session:
+            self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time())
         if outcome.messages or outcome.gif or getattr(outcome, "files", None):
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:

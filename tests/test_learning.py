@@ -72,3 +72,11 @@ def test_facts_saved_deduped_and_capped(tmp_path: Path):
     assert fs.facts == ["사실1", "사실2", "사실3"]
     assert json.loads((tmp_path / "facts.json").read_text(encoding="utf-8")) == fs.facts
     assert FactStore(tmp_path / "facts.json").facts == fs.facts
+
+
+def test_store_accepts_several_reply_lines_at_once(tmp_path: Path):
+    store = LearnedStore(tmp_path / "learned.jsonl", ExampleIndex([]), [])
+    assert store.add(CTX, ["아 그거임", "ㅇㅇ 맞음"], "flowed")
+    row = json.loads((tmp_path / "learned.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert row["reply"] == ["아 그거임", "ㅇㅇ 맞음"] and row["source"] == "flowed"
+    assert not store.add(CTX, ["", "   "], "flowed")

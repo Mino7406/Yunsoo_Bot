@@ -3,6 +3,7 @@
 - Every new message from the real 윤수 becomes a reply example (source "live").
 - A bot reply that friends react to with a "like" emoji becomes an example too (source "liked").
 - A bot reply that gets 👎 is remembered as "don't say this" (disliked.json).
+- A bot reply after which the conversation kept going (bot/flow.py) becomes an example too (source "flowed").
 """
 import json
 import threading
@@ -43,15 +44,17 @@ class LearnedStore:
         self.disliked: list[str] = (json.loads(self._disliked_path.read_text(encoding="utf-8"))
                                     if self._disliked_path.exists() else [])
 
-    def add(self, context: list[dict], text: str, source: str = "live") -> bool:
-        """Store one example. Returns False when there is nothing learnable or it hits the blocklist."""
-        reply, gifs = _clean(text)
-        if not reply and not gifs:
+    def add(self, context: list[dict], text: str | list[str], source: str = "live") -> bool:
+        """Store one example (a reply of one or several lines). False when there is nothing learnable or it hits the blocklist."""
+        cleaned = [_clean(t) for t in ([text] if isinstance(text, str) else text)]
+        replies = [r for r, _ in cleaned if r]
+        gifs = [g for _, gs in cleaned for g in gs]
+        if not replies and not gifs:
             return False
-        joined = " ".join([c["text"] for c in context] + [reply]).lower()
+        joined = " ".join([c["text"] for c in context] + replies).lower()
         if any(w in joined for w in self._blocklist):
             return False
-        row = {"context": context, "reply": [reply] if reply else [], "gifs": gifs, "source": source}
+        row = {"context": context, "reply": replies, "gifs": gifs, "source": source}
         with self._lock:
             with self._path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")

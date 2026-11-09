@@ -19,6 +19,8 @@ N_LIKED = 8
 MIN_GIF_USES = 2
 MAX_GIFS = 30
 LEARNED_BOOST = 0.15  # liked bot replies and new real-윤수 lines win ties against old chat logs
+FLOWED_BOOST = 0.08   # replies after which the conversation kept going: weaker evidence than a 👍
+N_FLOWED = 6
 CURATED_GIFS_PATH = Path(__file__).with_name("curated_gifs.json")  # hand-picked GIFs, shipped with the code
 EMOJI_HINTS = {  # when 윤수 reaches for each emoji, so reactions fit the moment instead of defaulting to the duck
     "🦆": "할 말 없거나 애매할 때, 어이없는 말에 단독으로",
@@ -154,7 +156,8 @@ class ExampleIndex:
         def key(i: int):
             inter = hits[i]
             jac = inter / (len(q) + self._sizes[i] - inter or 1)
-            boost = LEARNED_BOOST if self._examples[i].get("source") in ("liked", "live") else 0.0
+            src = self._examples[i].get("source")
+            boost = LEARNED_BOOST if src in ("liked", "live") else FLOWED_BOOST if src == "flowed" else 0.0
             return (jac + boost, -len("".join(self._examples[i]["reply"])))
         best = heapq.nlargest(k, hits, key=key)
         return [self._examples[i] for i in best]
@@ -353,6 +356,10 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if liked and not farewell:
         parts.append("[친구들이 웃겼다고 한 네 답] — 이런 결로 받아치면 먹힌다 (그대로 베끼진 말고)\n"
                      + "\n\n".join(_render_example(e) for e in liked))
+    flowed = [e for e in data.examples if e.get("source") == "flowed"][-N_FLOWED:]
+    if flowed and not farewell:
+        parts.append("[대화가 잘 이어졌던 네 답] — 이렇게 말했더니 친구들이 계속 말을 받아줬다. 이런 식으로 이어지게 말해라 (그대로 베끼진 말고)\n"
+                     + "\n\n".join(_render_example(e) for e in flowed))
     parts += voice_tail(data, index, query)
     if farewell:
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))

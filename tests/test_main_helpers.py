@@ -305,3 +305,44 @@ def test_er_failure_or_unknown_player_is_a_shrug():
     h = _er_history("이리 내 전적 어때", 777)          # speaker has no Eternal Return nickname on file
     out = asyncio.run(bot._answer_er(h, bot._er_request(h)))
     assert Svc.calls == [] and out.messages[0] in ER_REFUSALS
+
+
+def test_flowed_conversation_is_learned_and_confusion_is_remembered_as_bad(tmp_path):
+    import asyncio
+    import random
+    from types import SimpleNamespace as NS
+    from bot.flow import FlowTracker
+    from bot.learning import LearnedStore
+    from bot.main import YunsooBot
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from bot.session import ChannelSession
+    from config import load_config
+    from tests.test_persona import data
+    from tests.test_responder import Fake
+
+    d = data()
+    index = ExampleIndex(d.examples)
+    store = LearnedStore(tmp_path / "learned.jsonl", index, [])
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), Responder(d, index, Fake(), rng=random.Random(0)),
+                    lambda: ChannelSession(), data=d, store=store)
+    bot._connection.user = NS(id=7)
+
+    async def history(limit=6, before=None):
+        yield NS(id=50, author=NS(id=2, bot=False, display_name="철수", name="철수"), content="점심 뭐먹냐", attachments=[],
+                 stickers=[], embeds=[], reference=None, mentions=[])
+    channel = NS(id=5, history=history)
+    bot.get_channel = lambda i: channel
+    t = FlowTracker(window_s=150, min_followups=2)
+    bot._flow = t
+    t.bot_replied(5, 100, ["라면 먹어라"], now=0.0)
+    t.human_message(5, 101, 2, True, "아 라면 질림", now=5.0)
+    t.human_message(5, 102, 2, False, "그럼 뭐 먹음", now=9.0)
+    t.bot_replied(5, 103, ["이상한 말"], now=11.0)           # closes the first exchange: it flowed
+    t.human_message(5, 104, 2, True, "뭔소리임", now=15.0)
+    t.bot_replied(5, 105, ["다음 말"], now=20.0)             # closes the second: confusion
+    asyncio.run(bot._learn_from_flow())
+    rows = [__import__("json").loads(l) for l in (tmp_path / "learned.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(r["source"], r["reply"]) for r in rows] == [("flowed", ["라면 먹어라"])]
+    assert rows[0]["context"][-1]["text"] == "점심 뭐먹냐"
+    assert store.disliked == ["이상한 말"] and d.disliked == ["이상한 말"]
