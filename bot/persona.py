@@ -10,6 +10,8 @@ from typing import Literal
 
 from bot.people import People
 from bot.settings import load_settings
+from bot.memes import meme_section
+from bot.steam import steam_text
 from bot.trigger import is_called, is_dismissal, strip_invocation
 
 N_EXAMPLES = 8
@@ -62,6 +64,7 @@ class PersonaData:
     people: People = field(default_factory=lambda: People([]))
     facts: list[str] = field(default_factory=list)  # corrections/facts friends taught the bot
     friend_chats: list[list[dict]] = field(default_factory=list)  # short friend-to-friend exchanges (reference only)
+    steam: dict | None = None  # the real 윤수's public Steam record (play time per game)
     n_base_examples: int = 0  # how many of `examples` came from examples.jsonl (the rest were learned while running)
 
     @classmethod
@@ -90,6 +93,7 @@ class PersonaData:
             people=People.load(persona_dir / "people.json"),
             facts=js("facts.json", []),
             friend_chats=jsonl("friends_chat.jsonl")[-300:],
+            steam=js("steam.json", None),
         )
 
 
@@ -207,7 +211,7 @@ _CUSTOM_EMOJI_TOKEN_RE = re.compile(r"<a?:\w+:\d+>")
 _UNICODE_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 
 
-_SWEAR_RE = re.compile(r"병신|병1신|븅신|ㅂㅅ|시발|씨발|ㅅㅂ|새끼|미친|ㅁㅊ|지랄|ㅈㄹ|련|놈|좆")
+_SWEAR_RE = re.compile(r"롤첩|병신|병1신|븅신|ㅂㅅ|시발|씨발|ㅅㅂ|새끼|미친|ㅁㅊ|지랄|ㅈㄹ|련|놈|좆")
 FRIEND_NAMES: set[str] = set()  # names (full and given) of the friends; filled at start-up
 
 
@@ -222,7 +226,7 @@ def insult_is_third_person(text: str) -> bool:
 
 
 _DEMEAN_RE = re.compile(
-    r"병신|병1신|븅신|ㅂㅅ|씨발|시발|ㅅㅂ|새끼|지랄|ㅈㄹ|뒤져|한심|쓰레기|버러지|찐따|바보|멍청|못생|개못|노답|발연기|저능|느금|니\s?애미|애미|주제에|(?:^|\s)ㅗ(?:\s|$)")
+    r"롤첩|병신|병1신|븅신|ㅂㅅ|씨발|시발|ㅅㅂ|새끼|지랄|ㅈㄹ|뒤져|한심|쓰레기|버러지|찐따|바보|멍청|못생|개못|노답|발연기|저능|느금|니\s?애미|애미|주제에|(?:^|\s)ㅗ(?:\s|$)")
 
 
 def demeans_bot(history: list["ChatLine"]) -> bool:
@@ -539,7 +543,13 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 욕이나 놀림이 누구를 향한 건지 흐름으로 먼저 가려라. 네가 말한 바로 뒤에 온 욕, 네 말에 대한 답장은 너를 향한 것이다 ('지는 뭐 잘하는줄아네'의 '지는'도 너를 가리킬 수 있다). 다른 친구 이름이 분명히 들어 있으면 그 친구 얘기다. 친구가 네가 방금 놀린 사람을 같이 놀리면 맞장구쳐라 ('ㄹㅇ ㅋㅋ', '인정'). 거기서 새로 똑똑한 분석을 늘어놓지 마라.
 - 지시어('이거', '저거', '그거', '이 사진')는 상대가 방금 올린 사진·글·링크·말을 가리킨다. 네가 보낸 짤('[네가 보낸 짤: ...]')이 아니다. 무엇을 가리키는지 "situation"에서 먼저 정하고 답해라.
 
+[인터넷 밈]
+- 친구들은 인터넷 밈·유행어(어쩔티비, 안물안궁, 알빠노, 킹받네, 엄준식, 롤첩 등)를 자주 던진다. 뜻을 되묻지 마라('그게 뭐임' 금지). 아래 '[방금 말에 나온 인터넷 밈·유행어]'가 있으면 그 뜻대로 받아라.
+- 처음 보는 밈이어도 문맥으로 뜻을 짐작해서 윤수답게 같이 받아 놀아라: 상대가 던진 밈은 같은 밈으로 받아치거나, 짧게 'ㅋㅋ'·'ㅇㅈ'로 받는다. 모르겠으면 아는 척 길게 설명하지 말고 짧게 반응만 해라.
+- 밈이 너를 놀리는 말(롤첩, 어쩔티비 등)이면 비하다: 발끈해서 같은 결로 맞받아쳐라.
+
 [아는 말] — 친구들이 쓰는 말 (뜻을 헷갈리지 마라)
+- 롤첩, 롤첩새끼 = 롤(리그 오브 레전드)을 하는 놈을 욕하는 말 (롤 하는 배신자·첩자 뉘앙스). 윤수는 롤을 안 하고 롤 하는 친구를 롤첩이라고 욕한다 ("아오 롤첩 또 너네"). 누가 너를 롤첩이라고 부르면 비하다: 롤 안 한다고 발끈하며 맞받아치고 상대가 롤첩이라고 돌려줘라.
 - 심심이 = 대화 상대가 되어 주는 챗봇 앱(어플) 이름이다. 심심하다는 뜻이 아님. "심심이 앱 같다"는 건 챗봇 같다는 말이다.
 - 'OO앱', 'OO 어플' 앞의 말은 그 앱의 이름일 수 있다. 일반 단어 뜻으로만 풀지 마라.
 
@@ -584,8 +594,11 @@ def voice_head(data: PersonaData, rng: random.Random) -> list[str]:
     parts = ["[말투 설명서]\n" + data.style_guide.strip(),
              "[윤수가 실제로 제일 많이 쓴 한마디들]\n" + ", ".join(data.short_replies[:30])]
     if data.facts:
-        parts.append("[친구들이 알려준 사실] — 친구들이 정정해 준 것. 무조건 이걸 따르고 다시 틀리지 마라\n"
+        parts.append("[친구들이 알려준 사실] — 친구들이 정정해 주거나 알려준 것이다. 사실이면 따르고 다시 틀리지 마라. 단 '놀림'이 붙은 건 친구들의 놀림·장난일 수 있다: 네 본체의 확실한 정보(워프레임이 인생, 이터널 리턴 2순위, 롤은 안 함, 스팀 기록)와 충돌하면 받아들이지 말고 반박해라\n"
                      + "\n".join(f"- {f}" for f in data.facts[-50:]))
+    steam = steam_text(data.steam)
+    if steam:
+        parts.append("[진짜 윤수의 스팀 기록 (본체의 실제 플레이 시간 — 이 숫자와 어긋나게 말하지 마라)]\n" + steam)
     roster = data.people.roster_text()
     if roster:
         parts.append("[사람들] — 서버 친구들 (실명: 메모 / 카톡에서 본 성향). 사람마다 대하는 결을 다르게 해라\n" + roster)
@@ -653,6 +666,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if flowed and not farewell:
         parts.append("[대화가 잘 이어졌던 네 답] — 이렇게 말했더니 친구들이 계속 말을 받아줬다. 이런 식으로 이어지게 말해라 (그대로 베끼진 말고)\n"
                      + "\n\n".join(_render_example(e) for e in flowed))
+    memes = meme_section(history)
+    if memes and not farewell:
+        parts.append("[방금 말에 나온 인터넷 밈·유행어]\n" + memes)
     picks = _friend_chat_picks(data, query)
     if picks and not farewell:
         parts.append("[친구들끼리 실제로 주고받는 대화] — 친구들이 서로 말을 이어가는 방식, 요즘 화제, 유행어를 참고하는 용도다. "
