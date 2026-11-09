@@ -224,6 +224,7 @@ class YunsooBot(discord.Client):
         self._friend_tracker = FriendChatTracker()  # spots exchanges between friends themselves
         self.friends: FriendChatStore | None = None  # where those exchanges are kept (reference only)
         self._er_at: dict[int, float] = {}  # channel -> when Eternal Return stats were last asked for
+        self._er_last: dict[int, tuple[list, float]] = {}  # channel -> (players whose stats were last asked for, when)
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
 
     async def setup_hook(self) -> None:
@@ -547,6 +548,12 @@ class YunsooBot(discord.Client):
                     log.warning("could not check nickname %s: %s", nick, e)
                     self.registrar.drop(channel_id, line.author_id)
                     return self.responder.er_refusal()
+                owner = self.er_players.owner_of(found)
+                if owner is not None and owner.discord_id != line.author_id:
+                    # they named someone else's nickname ("윤수씨 플탐" -> "땝쭁쭁"): that player's stats, never saved as theirs
+                    self.registrar.drop(channel_id, line.author_id)
+                    log.info("nickname %s already belongs to %s: showing their stats", found, owner.name)
+                    return await self._answer_er(history, (ErRequest(pend.view, [owner]), line), channel_id)
                 if found:
                     player = self.registrar.register(self.er_players, line.author_id, line.author, found)
                     self.registrar.drop(channel_id, line.author_id)
@@ -568,11 +575,26 @@ class YunsooBot(discord.Client):
         """An explicit Eternal Return stats request in the newest messages (None = just chat)."""
         if self.er_players is None or self.er_service is None:
             return None
+        context_targets = self._er_context_targets(history, channel_id)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            req = detect_er_request(line.text, line.author_id, self.er_players, context_game=self._game_chat(history, channel_id))
+            req = detect_er_request(line.text, line.author_id, self.er_players, context_game=self._game_chat(history, channel_id),
+                                    context_targets=context_targets)
             if req is not None:
                 self._er_at[channel_id] = time.time()
+                if req.targets:
+                    self._er_last[channel_id] = (req.targets, time.time())
                 return req, line
+        return None
+
+    def _er_context_targets(self, history: list[ChatLine], channel_id: int):
+        """Whose stats the chat was on: the last player asked about a few minutes ago, else the player named in the latest lines."""
+        last = self._er_last.get(channel_id)
+        if last and time.time() - last[1] < ER_CONTEXT_S:
+            return last[0]
+        for line in reversed([l for l in history if not l.new and l.kind != "bot"][-8:]):
+            found = self.er_players.mentioned(line.text)
+            if found:
+                return found[:2]
         return None
 
     async def _answer_er(self, history: list[ChatLine], found, channel_id: int = 0) -> Outcome:

@@ -11,7 +11,7 @@ class Game:
 
 
 GAMES: dict[str, Game] = {
-    "warframe": Game("워프레임 (Warframe)", ("워프레임", "와프레임", "와프", "워프", "warframe",
+    "warframe": Game("워프레임 (Warframe)", ("워프레임", "와프레임", "레후레임", "와프", "워프", "warframe",
                                          # in-game terms, so "바불 토리드 세팅 알려줘" counts as Warframe
                                          "바불", "토리드", "아케인", "리븐", "인카논", "헬민스", "레일잭", "듀비리",
                                          "스틸패스", "프라임 파츠", "에이도론", "아르콘", "엑실러스", "갈바나이즈"),

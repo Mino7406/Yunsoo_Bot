@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from bot.trigger import strip_invocation
+from bot.trigger import is_called, strip_invocation
 
 BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
 
@@ -94,6 +94,10 @@ class ErPlayers:
         """The real person the bot imitates (it speaks as him, so "you" means his stats)."""
         return self._by_discord.get(self._persona_id) if self._persona_id is not None else None
 
+    def owner_of(self, nickname: str) -> ErPlayer | None:
+        """Who an Eternal Return nickname already belongs to (None if nobody has it on file)."""
+        return next((p for p in self._players if nickname in p.nicknames), None)
+
     def nickname_mentioned(self, text: str) -> bool:
         """A player's Eternal Return nickname is itself proof that the talk is about the game."""
         return any(n in text for p in self._players for n in p.nicknames if len(n) >= 2)
@@ -108,7 +112,9 @@ class ErPlayers:
 MAX_TARGETS = 2
 
 
-def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_game: bool = False) -> ErRequest | None:
+def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_game: bool = False,
+                      context_targets: list[ErPlayer] | None = None) -> ErRequest | None:
+    called = is_called(text or "")  # "윤수씨 플탐도 알아봐줘": said to the bot, so it is about the one spoken to
     text = strip_invocation(text or "")
     named_game = bool(_GAME_RE.search(text)) or players.nickname_mentioned(text)
     if not named_game and not (context_game and _STRONG_STATS_RE.search(text)):
@@ -125,6 +131,11 @@ def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_ga
     if not named and players.mentions_unmapped_person(focus):
         return ErRequest(view, [], day=day, unresolved=True)
     targets = list(named)
+    if not named and not asks_you and not wants_self:
+        if called:
+            asks_you = True                        # the stats of whoever is being spoken to
+        elif context_targets:
+            targets = list(context_targets)        # a follow-up about whoever the chat was just on
     if asks_you:
         persona = players.persona()
         if persona is None and not targets:

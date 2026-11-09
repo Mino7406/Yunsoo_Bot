@@ -540,3 +540,65 @@ def test_the_comment_knows_whether_the_stats_are_the_askers_or_the_bots_original
     h[0].author_id = 77
     asyncio.run(bot._answer_er(h, bot._er_request(h), 5))
     assert "너 자신의 전적" in prompts[-1]
+
+
+def _ctx_bot(tmp_path):
+    bot, Svc, _ = _reg_bot(tmp_path)
+    bot.er_players = __import__("bot.er.intent", fromlist=["ErPlayers"]).ErPlayers.from_rows(
+        [{"discord_id": 1, "name": "우윤수", "nicknames": ["땝쭁쭁"]}, {"discord_id": 2, "name": "김성준", "nicknames": ["좝살떡"]}],
+        people_names=["김민호"], persona_id=1)
+    return bot
+
+
+def test_the_player_mentioned_a_moment_ago_is_who_a_follow_up_is_about(tmp_path):
+    from bot.persona import ChatLine
+    bot = _ctx_bot(tmp_path)
+    h = [ChatLine("김민호", "성준이 이리 전적 어때", "human", msg_id=1, author_id=5),
+         ChatLine("윤수봇", "닉 뭐임", "bot", msg_id=2),
+         ChatLine("김민호", "최근 플탐이나 그런 것도 보여줘", "human", new=True, msg_id=3, author_id=5)]
+    req, _ = bot._er_request(h, 5)
+    assert [p.name for p in req.targets] == ["김성준"] and req.view == "playtime"
+
+
+def test_the_last_asked_about_player_is_remembered_for_a_while(tmp_path):
+    from bot.persona import ChatLine
+    bot = _ctx_bot(tmp_path)
+    first = [ChatLine("김민호", "이리 좝살떡 전적 어때", "human", new=True, msg_id=1, author_id=5)]
+    req, _ = bot._er_request(first, 5)
+    assert [p.name for p in req.targets] == ["김성준"]
+    later = [ChatLine("김민호", "이리 전적 어때", "human", msg_id=1, author_id=5), ChatLine("윤수봇", "ㅇㅇ", "bot", msg_id=2),
+             ChatLine("김민호", "플탐도", "human", new=True, msg_id=3, author_id=5)]
+    req, _ = bot._er_request(later, 5)
+    assert [p.name for p in req.targets] == ["김성준"]                       # from memory, no name in the recent lines needed
+    bot._er_last[5] = (bot._er_last[5][0], 0.0)                              # long ago: forgotten
+    req, _ = bot._er_request(later, 5)
+    assert req.needs_speaker_nick
+
+
+def test_being_called_by_name_in_a_stats_request_targets_the_persona(tmp_path):
+    from bot.persona import ChatLine
+    bot = _ctx_bot(tmp_path)
+    bot._er_at[5] = __import__("time").time()                       # the chat was just about Eternal Return stats
+    h = [ChatLine("윤수봇", "왜", "bot", msg_id=1), ChatLine("루마", "윤수씨 플탐도 알아봐줘", "human", new=True, msg_id=2, author_id=77)]
+    req, _ = bot._er_request(h, 5)
+    assert [p.name for p in req.targets] == ["우윤수"] and not req.needs_speaker_nick
+
+
+def test_a_nickname_that_already_belongs_to_someone_is_never_saved_for_the_asker(tmp_path):
+    import asyncio
+    import json
+    bot, Svc, path = _reg_bot(tmp_path, found=("땝쭁쭁",))
+    bot.registrar.ask(5, 77, "playtime")                                     # 루마(77) was asked for her nickname...
+    h = [__import__("bot.persona", fromlist=["ChatLine"]).ChatLine("루마", "땝쭁쭁", "human", new=True, msg_id=1, author_id=77)]
+    out = asyncio.run(bot._nickname_followup(5, h))
+    assert Svc.looked_up == [("playtime", "땝쭁쭁")] and out.files                # ...she named 우윤수's: his stats are shown
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    assert [r["name"] for r in rows] == ["우윤수"]                               # nobody got registered
+    assert bot.er_players.for_discord(77) is None
+    assert bot.registrar.pending(5, 77) is None
+
+
+def test_owner_of_a_nickname():
+    from bot.er.intent import ErPlayers
+    p = ErPlayers.from_rows([{"discord_id": 1, "name": "우윤수", "nicknames": ["땝쭁쭁"]}], people_names=[])
+    assert p.owner_of("땝쭁쭁").name == "우윤수" and p.owner_of("없는닉") is None

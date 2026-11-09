@@ -165,3 +165,37 @@ def test_which_day_is_asked_for():
 def test_an_unknown_asker_in_a_follow_up_is_asked_for_a_nickname():
     r = req("어제 내 전적도 보여줘", speaker=777, context_game=True)
     assert r.needs_speaker_nick
+
+
+# --- whose stats: the one addressed, or whoever the chat was just on, before falling back to the speaker -------------
+def req2(text, speaker=99, context_game=True, context_targets=None):
+    return detect_er_request(text, speaker, players(), context_game=context_game, context_targets=context_targets)
+
+
+def test_calling_the_bot_by_name_and_asking_for_stats_is_about_the_one_called():
+    # "윤수씨 플탐도 알아봐줘": the stats of 윤수 (the bot's original), not of whoever is asking
+    r = req2("윤수씨 플탐도 알아봐줘")
+    assert r.view == "playtime" and [p.name for p in r.targets] == ["우윤수"] and not r.unresolved and not r.needs_speaker_nick
+    assert [p.name for p in req2("하이 윤수 이리 전적 어때").targets] == ["우윤수"]
+    assert [p.name for p in req2("야 윤수봇 이리 티어 몇임", speaker=2).targets] == ["우윤수"]
+
+
+def test_an_explicit_self_or_name_still_wins_over_the_one_called():
+    assert [p.name for p in req2("윤수씨 내 플탐도 알아봐줘", speaker=2).targets] == ["김성준"]
+    assert [p.name for p in req2("윤수씨 욱진이 플탐도 알아봐줘", speaker=2).targets] == ["최욱진"]
+
+
+def test_a_follow_up_without_a_subject_is_about_whoever_the_chat_was_on():
+    sungjun = [p for p in players()._players if p.name == "김성준"]
+    r = req2("최근 플탐이나 그런 것도 보여줘", speaker=99, context_targets=sungjun)
+    assert [p.name for p in r.targets] == ["김성준"] and r.view == "playtime" and not r.needs_speaker_nick
+    r = req2("최근 플탐이나 그런 것도 보여줘", speaker=99)                      # nothing to carry over: it is the speaker (unknown here)
+    assert r.needs_speaker_nick
+    assert [p.name for p in req2("이리 전적 보여줘", speaker=3, context_targets=sungjun).targets] == ["김성준"]
+
+
+def test_the_chat_context_never_overrides_what_was_said():
+    sungjun = [p for p in players()._players if p.name == "김성준"]
+    assert [p.name for p in req2("이리 내 전적 보여줘", speaker=3, context_targets=sungjun).targets] == ["최욱진"]
+    assert [p.name for p in req2("이리 욱진이 전적 보여줘", speaker=2, context_targets=sungjun).targets] == ["최욱진"]
+    assert [p.name for p in req2("이리 니 전적 보여줘", speaker=2, context_targets=sungjun).targets] == ["우윤수"]

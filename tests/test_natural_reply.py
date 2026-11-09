@@ -371,3 +371,12 @@ def test_the_same_name_is_not_stuck_on_every_reply():
     assert thin_out_names(["욱진씨 왔네"], recent) == ["욱진씨 왔네"]                   # a name not used lately is fine
     assert thin_out_names(["민호씨"], recent) == ["민호씨"]                               # never leaves a reply empty
     assert thin_out_names(["민호씨 안녕"], []) == ["민호씨 안녕"]                         # nothing to compare with
+
+
+def test_he_also_calls_warframe_lehu_frame():
+    from bot.gameinfo import detect_info_question
+    from bot.responder import denies_warframe
+    assert detect_info_question("레후레임 이번 업뎃 뭐임") is not None
+    assert denies_warframe(["나 레후레임 안 함"]) and denies_warframe(["레후레임 접음"])
+    assert not denies_warframe(["레후레임 매일 함"])
+    assert "레후레임" in RULES
