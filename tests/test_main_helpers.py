@@ -383,3 +383,28 @@ def test_friends_talking_among_themselves_are_kept_a_little_at_a_time(tmp_path):
             await bot._watch_friends(msg(a, text))
     asyncio.run(run2())
     assert len(bot.friends.snippets) == 1
+
+
+def test_a_late_stats_or_game_request_gets_its_own_turn_instead_of_being_folded_into_chat():
+    from bot.main import needs_own_turn
+    from bot.er.intent import ErPlayers
+    from bot.persona import ChatLine
+    players = ErPlayers.from_rows([{"discord_id": 2, "name": "김성준", "nicknames": ["좝살떡"]}], people_names=[])
+    line = lambda text: ChatLine("철수", text, "human", new=True, msg_id=9, author_id=2)
+    assert needs_own_turn([line("이리 내 전적 어때")], players)            # Eternal Return stats
+    assert needs_own_turn([line("워프레임 이번 업뎃 뭐임")], players)      # game-info search
+    assert needs_own_turn([line("이제 꺼져")], players)                    # being sent away
+    assert not needs_own_turn([line("ㅋㅋ 그러네")], players)
+    assert not needs_own_turn([line("이리 와")], players)
+
+
+def test_mistyped_hangul_is_read_as_what_they_meant(monkeypatch):
+    import bot.main as m
+    from types import SimpleNamespace as NS
+    from bot.ime import ImeFixer
+    monkeypatch.setattr(m, "_IME", ImeFixer(["흠", "윤수", "하이 윤수", "뭐함", "흠 뭐함"] * 30))
+    assert m.fix_typing("gma") == "흠" and m.fix_typing("gkdl dbstn") == "하이 윤수" and m.fix_typing("ok go") == "ok go"
+    msg = NS(content="gma", attachments=[], stickers=[])
+    assert m._message_text(msg) == "흠"                    # the chat history the model reads is corrected too
+    monkeypatch.setattr(m, "_IME", None)
+    assert m.fix_typing("gma") == "gma"                    # no corpus loaded: leave text alone

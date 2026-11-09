@@ -22,6 +22,7 @@ from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
 from bot.unprompted import UnpromptedSchedule, choose_kind
 from bot.flow import FlowTracker
+from bot.ime import ImeFixer
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
 from bot.er.intent import ErPlayers, detect_er_request
@@ -127,6 +128,19 @@ def is_direct_to_bot(message, bot_user) -> bool:
     return bot_user in (getattr(message, "mentions", None) or []) or mentions_bot(getattr(message, "content", "") or "")
 
 
+def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
+    """Messages that arrived while a reply was being written. Most can just be folded into that reply, but a
+    stats request, a game question or a "get lost" needs its own proper turn, or it would be answered as plain chat."""
+    for l in lines:
+        if l.kind == "bot":
+            continue
+        if is_dismissal(l.text) or detect_info_question(strip_invocation(l.text)) is not None:
+            return True
+        if er_players is not None and detect_er_request(l.text, l.author_id, er_players) is not None:
+            return True
+    return False
+
+
 def with_captions(text: str, captions: list[str]) -> str:
     """Attach image descriptions to a chat line so the model (and later turns) know what was posted."""
     tags = [f"[이미지: {c}]" if c else "[이미지]" for c in captions]
@@ -156,8 +170,15 @@ def image_urls(m) -> list[str]:
     return urls
 
 
+_IME: ImeFixer | None = None  # fixes words typed with the Korean input method off ("gma" -> "흠")
+
+
+def fix_typing(text: str) -> str:
+    return _IME.fix(text) if _IME is not None and text else text
+
+
 def _message_text(m: discord.Message) -> str:
-    parts = [m.content] if m.content else []
+    parts = [fix_typing(m.content)] if m.content else []
     parts += ["[사진/파일]" for _ in m.attachments]
     parts += [f"[스티커:{s.name}]" for s in m.stickers]
     return " ".join(parts) or "[임베드]"
@@ -309,6 +330,8 @@ class YunsooBot(discord.Client):
         return time.time() - self._target_seen.get(channel_id, float("-inf")) < REAL_ACTIVE_S
 
     async def on_message(self, message: discord.Message) -> None:
+        if message.content and not message.author.bot:
+            message.content = fix_typing(message.content)  # everything below sees what they meant to type
         if message.author.id == self.cfg.target_user_id:
             self._target_seen[message.channel.id] = time.time()
         if message.author.id == self.cfg.target_user_id and message.guild is not None:
@@ -546,8 +569,9 @@ class YunsooBot(discord.Client):
                 # someone kept talking while the reply was being written: answer the latest state once,
                 # instead of sending a stale reply and then a second one right after
                 fresh = await self._history(channel, frozenset(batch + late), session.start_id)
-                if any(is_dismissal(l.text) for l in fresh if l.msg_id in late):
-                    session.requeue(late)  # the next tick says bye
+                if needs_own_turn([l for l in fresh if l.msg_id in late],
+                                  self.er_players if self.er_service is not None else None):
+                    session.requeue(late)  # the next tick handles it properly: says bye, looks up stats, searches
                 else:
                     history = fresh
                     outcome = await asyncio.to_thread(self.responder.respond, history)
@@ -582,6 +606,8 @@ def main() -> None:
     bot.facts = FactStore(cfg.persona_dir / "facts.json")
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names())
     bot.er_service = ErService(DakClient())
+    global _IME
+    _IME = ImeFixer.from_examples(data.examples)
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())
     data.friend_chats = bot.friends.snippets
     bot.run(cfg.discord_token, log_handler=None)
