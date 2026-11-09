@@ -29,6 +29,15 @@ class People:
         p = self._by_id.get(discord_id)
         return p.name if p else fallback
 
+    def id_map(self) -> dict[str, int]:
+        """Name -> Discord id, for the full name and the given name ("이희건" and "희건")."""
+        out: dict[str, int] = {}
+        for p in self._by_id.values():
+            out[p.name] = p.discord_id
+            if len(p.name) == 3 and p.name[1:] != "윤수":
+                out[p.name[1:]] = p.discord_id
+        return out
+
     def names(self) -> list[str]:
         return [p.name for p in self._by_id.values()]
 

@@ -265,13 +265,29 @@ def is_ack(text: str) -> bool:
     return bool(_ACK_RE.match((text or "").strip()))
 
 
-def ack_turn(history: list["ChatLine"]) -> bool:
-    """The friends only agreed with the bot's last statement. (After a question from the bot, "ㅇㅇ" is an answer instead.)"""
-    new = [l for l in history if l.new and l.kind != "bot"]
-    if not new or not all(is_ack(l.text) for l in new):
+def _plain_text(text: str) -> str:
+    return re.sub(r"[ㅋㅎㅠㅜ.~!?,\s]+", "", text or "")
+
+
+def repeats_with_laugh(text: str, bot_last: str) -> bool:
+    """"다음에 ㅋㅋㅋㅋ" after the bot said "다음에": laughing at what it just said, not a new topic. Needs the laughter and
+    needs it to be (about) the same words, so a real follow-up that happens to contain them is not swallowed."""
+    if not re.search(r"[ㅋㅎ]", text or ""):
         return False
+    a, b = _plain_text(text), _plain_text(bot_last)
+    return len(a) >= 2 and bool(b) and (a in b or b in a) and abs(len(a) - len(b)) <= 3
+
+
+def ack_turn(history: list["ChatLine"]) -> bool:
+    """The friends only agreed with / laughed at the bot's last statement. (After a question from the bot, "ㅇㅇ" is an answer instead.)"""
+    new = [l for l in history if l.new and l.kind != "bot"]
     before = [l for l in history if not l.new]
-    return bool(before) and before[-1].kind == "bot" and not _BOT_QUESTION_RE.search(before[-1].text.strip())
+    if not new or not before or before[-1].kind != "bot":
+        return False
+    bot_last = before[-1].text.strip()
+    if _BOT_QUESTION_RE.search(bot_last):
+        return False
+    return all(is_ack(l.text) or repeats_with_laugh(l.text, bot_last) for l in new)
 
 
 _CLARIFY_RE = re.compile(r"^(?:예|네|응|어|뭐|엥|넹|에|옹|뭐라고|무슨 말이야|무슨 말임|뭔 말이야|뭔 말임|다시 말해봐?|다시 말해줘)[?!.~ ]*$")

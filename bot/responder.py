@@ -433,6 +433,12 @@ class Responder:
             msgs.append(f"출처: <{ans.source}>")
         return Outcome(msgs, None, False)
 
+    def er_nick_taken(self, owner: str) -> Outcome:
+        return Outcome([f"그건 {owner} 닉인데"], None, False)
+
+    def er_nick_saved(self) -> Outcome:
+        return Outcome([self._rng.choice(("ㅇㅋ", "알겠음", "외웠음"))], None, False)
+
     def er_ask_nickname(self) -> Outcome:
         return Outcome([self._rng.choice(ER_ASK_NICK)], None, False)
 

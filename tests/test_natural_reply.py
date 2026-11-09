@@ -380,3 +380,26 @@ def test_he_also_calls_warframe_lehu_frame():
     assert denies_warframe(["나 레후레임 안 함"]) and denies_warframe(["레후레임 접음"])
     assert not denies_warframe(["레후레임 매일 함"])
     assert "레후레임" in RULES
+
+
+from bot.persona import repeats_with_laugh
+
+
+def test_laughing_at_what_the_bot_just_said_is_a_reaction_not_a_topic():
+    assert repeats_with_laugh("다음에 ㅋㅋㅋㅋ", "다음에")
+    assert repeats_with_laugh("ㅋㅋ 닥치라는 놈이 말은 많네", "닥치라는 놈이 말은 많네")
+    assert not repeats_with_laugh("다음에?", "다음에")                         # no laughter: could be a real question
+    assert not repeats_with_laugh("다음에 ㅋㅋ 근데 언제 해줄거임", "다음에")      # says much more than the bot did
+    assert not repeats_with_laugh("ㅋㅋ", "다음에")                             # nothing repeated
+    assert not repeats_with_laugh("점심 ㅋㅋ", "다음에")
+
+
+def test_a_friend_laughing_at_the_refusal_gets_no_commentary():
+    h = [ChatLine("윤수봇", "다음에", "bot", msg_id=1), ChatLine("루마", "다음에 ㅋㅋㅋㅋ", "human", new=True, msg_id=2, to_bot=True)]
+    assert ack_turn(h)
+    r, _ = responder(LLMReply(True, ["ㅋㅋ 그거 다음에 또 나옴"], None))
+    assert r.respond(h).messages == []
+    r, _ = responder(LLMReply(True, ["ㅋㅋ"], None))
+    assert r.respond(h).messages == ["ㅋㅋ"]
+    q = [ChatLine("윤수봇", "너 밥 먹음?", "bot", msg_id=1), ChatLine("루마", "너 밥 먹음? ㅋㅋ", "human", new=True, msg_id=2)]
+    assert not ack_turn(q)                                                   # after a question it is an answer / a question back

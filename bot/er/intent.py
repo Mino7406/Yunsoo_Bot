@@ -56,14 +56,18 @@ class ErRequest:
 
 
 class ErPlayers:
-    def __init__(self, players: list[ErPlayer], other_names: set[str], persona_id: int | None = None):
+    def __init__(self, players: list[ErPlayer], other_names: set[str], persona_id: int | None = None,
+                 people_ids: dict[str, int] | None = None, full_names: dict[int, str] | None = None):
+        self._people_ids = people_ids or {}
+        self._full_names = full_names or {}
         self._players = players
         self._persona_id = persona_id
         self._by_discord = {p.discord_id: p for p in players}
         self._other_names = other_names
 
     @classmethod
-    def from_rows(cls, rows: list[dict], people_names: list[str], persona_id: int | None = None) -> "ErPlayers":
+    def from_rows(cls, rows: list[dict], people_names: list[str], persona_id: int | None = None,
+                  people_ids: dict[str, int] | None = None) -> "ErPlayers":
         players = [ErPlayer(int(r["discord_id"]), r["name"], list(r.get("nicknames", [])), tuple(r.get("aliases", [])))
                    for r in rows if r.get("nicknames")]
         mapped = {p.name for p in players}
@@ -74,12 +78,14 @@ class ErPlayers:
             others.add(n)
             if len(n) == 3 and n[1:] != BOT_NAME_PART:
                 others.add(n[1:])
-        return cls(players, others, persona_id)
+        full = {people_ids[n]: n for n in people_names if people_ids and n in people_ids}
+        return cls(players, others, persona_id, people_ids, full)
 
     @classmethod
-    def load(cls, path: Path, people_names: list[str], persona_id: int | None = None) -> "ErPlayers":
+    def load(cls, path: Path, people_names: list[str], persona_id: int | None = None,
+             people_ids: dict[str, int] | None = None) -> "ErPlayers":
         rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-        return cls.from_rows(rows, people_names, persona_id)
+        return cls.from_rows(rows, people_names, persona_id, people_ids)
 
     def for_discord(self, discord_id: int) -> ErPlayer | None:
         return self._by_discord.get(discord_id)
@@ -93,6 +99,16 @@ class ErPlayers:
     def persona(self) -> ErPlayer | None:
         """The real person the bot imitates (it speaks as him, so "you" means his stats)."""
         return self._by_discord.get(self._persona_id) if self._persona_id is not None else None
+
+    def id_for_name(self, token: str) -> tuple[str, int] | None:
+        """Who a name in a message means ("이희건", "희건이", "성준이가"): (full name, Discord id), or None if nobody by that name."""
+        token = (token or "").strip()
+        stripped = re.sub(r"(?:이가|이는|이도|이를|이랑|이|가|는|도|를|은|씨|님|의)$", "", token)
+        for cand in (token, stripped if len(stripped) >= 2 else ""):
+            if cand and cand in self._people_ids:
+                discord_id = self._people_ids[cand]
+                return self._full_names.get(discord_id, cand), discord_id
+        return None
 
     def owner_of(self, nickname: str) -> ErPlayer | None:
         """Who an Eternal Return nickname already belongs to (None if nobody has it on file)."""

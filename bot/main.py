@@ -33,7 +33,7 @@ from bot.learning import looks_like_correction
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
-from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer
+from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
 from bot.er.render import RenderError
 from bot.er.service import ErService
 from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
@@ -523,6 +523,40 @@ class YunsooBot(discord.Client):
             return f"{target.name} (이건 바로 너 자신의 전적이다: 남 얘기가 아니라 네가 한 판들이다)"
         return target.name
 
+    async def _teach_nickname(self, channel_id: int, history: list[ChatLine]) -> Outcome | None:
+        """A friend tells the bot someone's Eternal Return nickname ("이희건 이리 닉은 ~야 기억해두고 전적 보여줘"): check it exists,
+        save it for that person, and show their stats if that was asked too."""
+        if self.registrar is None or self.er_players is None or self.er_service is None:
+            return None
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            teaching = parse_nickname_teaching(line.text, context_game=self._game_chat(history, channel_id))
+            if teaching is None:
+                continue
+            who = (line.author, line.author_id) if teaching.about_self else self.er_players.id_for_name(teaching.who)
+            if who is None:
+                continue  # a name nobody here has
+            name, discord_id = who
+            try:
+                found = await asyncio.to_thread(self.er_service.lookup_name, teaching.nickname)
+            except ErError as e:
+                log.warning("could not check taught nickname %s: %s", teaching.nickname, e)
+                return self.responder.er_refusal()
+            if not found:
+                return self.responder.er_nick_unknown()
+            owner = self.er_players.owner_of(found)
+            if owner is not None and owner.discord_id != discord_id:
+                return self.responder.er_nick_taken(owner.name)
+            player = self.registrar.register(self.er_players, discord_id, name, found)
+            self.registrar.drop(channel_id, line.author_id)
+            log.info("%s taught the Eternal Return nickname %s for %s", line.author, found, name)
+            req = detect_er_request(line.text, line.author_id, self.er_players, context_game=True, context_targets=[player])
+            if req is not None and req.targets:
+                self._er_at[channel_id] = time.time()
+                self._er_last[channel_id] = (req.targets, time.time())
+                return await self._answer_er(history, (req, line), channel_id)
+            return self.responder.er_nick_saved()
+        return None
+
     async def _nickname_followup(self, channel_id: int, history: list[ChatLine]) -> Outcome | None:
         """The asker was just asked for their Eternal Return nickname: read what they said back."""
         if self.registrar is None or self.er_players is None or self.er_service is None:
@@ -649,10 +683,13 @@ class YunsooBot(discord.Client):
             session.end()
             log.info("session ended (dismissed) in %s", channel_id)
             return
-        nick_reply = await self._nickname_followup(channel_id, history)
+        teach_reply = await self._teach_nickname(channel_id, history)
+        nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, history)
         er_request = self._er_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
-        if nick_reply is not None:
+        if teach_reply is not None:
+            outcome = teach_reply
+        elif nick_reply is not None:
             outcome = nick_reply
         elif is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
@@ -739,7 +776,8 @@ def main() -> None:
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
     bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
     bot.facts = FactStore(cfg.persona_dir / "facts.json")
-    bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id)
+    bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id,
+                                    data.people.id_map())
     bot.er_service = ErService(DakClient())
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
     threading.Thread(target=_load_helpers, args=(responder, data, sig), daemon=True).start()  # needed a little later, not at login
