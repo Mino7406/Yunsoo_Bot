@@ -28,7 +28,7 @@ from bot.settings import is_admin, save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, detect_info_question
 from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
-from bot.unprompted import RecentUnprompted, UnpromptedSchedule, choose_kind
+from bot.unprompted import RecentUnprompted, UnpromptedSchedule, chat_is_alive, choose_kind
 from bot.engage import should_answer
 from bot.flow import FlowTracker
 from bot.ime import ImeFixer
@@ -744,37 +744,56 @@ class YunsooBot(discord.Client):
                 if await asyncio.to_thread(self.store.add, ctx, ex.texts, "flowed"):
                     log.info("conversation flowed after %s, learned", ex.texts)
 
+    async def _chat_state(self, channel, now: float) -> tuple[int, float | None]:
+        """(how many messages from people since the bot's own last message here, how old the newest of them is in seconds)."""
+        humans, newest = 0, None
+        async for m in channel.history(limit=50):  # newest first
+            if m.author.id == self.user.id:
+                break  # everything before this was said before the bot last spoke
+            if m.author.bot:
+                continue
+            humans += 1
+            if newest is None:
+                newest = m.created_at.timestamp()
+        return humans, (None if newest is None else max(0.0, now - newest))
+
     async def _maybe_unprompted(self) -> None:
         """Every couple of hours (never at night) drop a duck / 엄 / GIF / one-liner into a channel, then stay open
         a few minutes in case somebody answers."""
         if not self.data.settings.get("unprompted_enabled", True):
             return
         now = time.time()
-        if self._unprompted is None:
-            self._unprompted = UnpromptedSchedule(self._rng, now)
-            log.info("next unprompted post at %s", time.strftime("%H:%M", time.localtime(self._unprompted.next_at)))
-        if not self._unprompted.due(now):
-            return
-        self._unprompted.done(now)
-        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids))
-                    if c is not None and hasattr(c, "history")]
-        if not channels:
-            return
-        channel = self._rng.choice(channels)
-        session = self.sessions.get(channel.id)
-        if session is not None and session.active:
-            return  # already in a conversation here
-        last = [m async for m in channel.history(limit=1)]
-        if last and last[0].author.id == self.user.id:
-            return  # don't stack bot messages on top of each other
         if self._recent_unprompted is None:
             self._recent_unprompted = RecentUnprompted(self.cfg.persona_dir / "unprompted_recent.json")
         recent = self._recent_unprompted
+        if self._unprompted is None:
+            self._unprompted = UnpromptedSchedule(self._rng, now, last_post_at=recent.last_at())
+            log.info("next unprompted post at %s", time.strftime("%H:%M", time.localtime(self._unprompted.next_at)))
+        if not self._unprompted.due(now):
+            return
+        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids))
+                    if c is not None and hasattr(c, "history")]
+        ready = []
+        for c in channels:
+            session = self.sessions.get(c.id)
+            if session is not None and session.active:
+                continue  # already in a conversation here
+            humans, age = await self._chat_state(c, now)
+            if chat_is_alive(humans, age):
+                ready.append(c)
+            else:
+                log.info("unprompted: not in %s (%d messages from people since the bot last spoke, newest %s ago)", c.id, humans,
+                         "never" if age is None else f"{int(age // 60)} min")
+        if not ready:
+            self._unprompted.retry(now)  # a silent channel is left alone; look again soon, in case people turn up
+            return
+        self._unprompted.done(now)
+        channel = self._rng.choice(ready)
         kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs), avoid_kind=recent.last_kind())  # not the same kind twice running
         history = await self._history(channel)
         outcome = await asyncio.to_thread(self.responder.unprompted, kind, history, recent.texts(), recent.gifs())
         await self._send(channel, outcome)
-        recent.add(kind, outcome.messages, outcome.gif)
+        recent.add(kind, outcome.messages, outcome.gif, at=now)
         session = self.make_session()
         session.open_unprompted()
         session.mark_replied()

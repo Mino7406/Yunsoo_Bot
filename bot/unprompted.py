@@ -8,6 +8,16 @@ from pathlib import Path
 KST = timezone(timedelta(hours=9))  # Korea has no daylight saving, so a fixed offset is exact
 INTERVAL_S = (150 * 60, 270 * 60)   # 2.5~4.5 hours between posts: 3.5 hours on average
 RECENT_KEPT = 12                    # how many of its own unprompted posts it remembers (to not repeat them)
+# A channel nobody is talking in is left alone: the bot speaks up unprompted only when real chat has built up since it last said
+# anything there and is still going. One post into a silent channel is the most it ever makes; then it waits for people.
+MIN_HUMAN_SINCE = 8                 # people's messages since the bot's own last message in that channel
+ACTIVE_WITHIN_S = 2 * 3600          # and the newest of them is no older than this
+RETRY_S = (20 * 60, 40 * 60)        # when the moment is wrong (silent channel), look again in 20~40 minutes, not hours later
+
+
+def chat_is_alive(humans_since_bot: int, newest_human_age_s: float | None) -> bool:
+    """Has enough chat built up since the bot last spoke, and is it still going?"""
+    return humans_since_bot >= MIN_HUMAN_SINCE and newest_human_age_s is not None and newest_human_age_s <= ACTIVE_WITHIN_S
 FIRST_DELAY_S = (30 * 60, 120 * 60)  # after a restart, don't pop up right away
 QUIET_HOURS = (1, 9)                # 01:00~09:00 KST: nobody gets pinged
 KIND_WEIGHTS = {"duck": 0.35, "eom": 0.25, "gif": 0.20, "line": 0.20}
@@ -16,11 +26,16 @@ EOM_LINES = ("엄", "엄준", "엄준식", "랄준", "식준", "엄준엄")
 
 class UnpromptedSchedule:
     def __init__(self, rng: random.Random, now: float, interval=INTERVAL_S, first_delay=FIRST_DELAY_S,
-                 quiet=QUIET_HOURS):
+                 quiet=QUIET_HOURS, last_post_at: float = 0.0):
         self._rng = rng
         self._interval = interval
         self._quiet = quiet
-        self.next_at = self._fit(now + rng.uniform(*first_delay))
+        # after a restart the gap since its last post still counts (a day of deploys must not mean a day of extra posts)
+        self.next_at = self._fit(max(now + rng.uniform(*first_delay), last_post_at + interval[0]))
+
+    def retry(self, now: float) -> None:
+        """Not the moment (nobody is talking): look again soon rather than waiting out a whole interval."""
+        self.next_at = self._fit(now + self._rng.uniform(*RETRY_S))
 
     def _in_quiet(self, ts: float) -> bool:
         return self._quiet[0] <= datetime.fromtimestamp(ts, KST).hour < self._quiet[1]
@@ -61,13 +76,17 @@ class RecentUnprompted:
         except (OSError, ValueError):
             self._items = []
 
-    def add(self, kind: str, messages: list[str], gif: str | None) -> None:
-        self._items = (self._items + [{"kind": kind, "text": " ".join(messages), "gif": gif or ""}])[-RECENT_KEPT:]
+    def add(self, kind: str, messages: list[str], gif: str | None, at: float = 0.0) -> None:
+        self._items = (self._items + [{"kind": kind, "text": " ".join(messages), "gif": gif or "", "at": at}])[-RECENT_KEPT:]
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._path.write_text(json.dumps({"items": self._items}, ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
+
+    def last_at(self) -> float:
+        """When it last posted unprompted (0 if never), kept across restarts."""
+        return float(self._items[-1].get("at") or 0) if self._items else 0.0
 
     def last_kind(self) -> str | None:
         return self._items[-1]["kind"] if self._items else None

@@ -171,7 +171,7 @@ def test_is_direct_to_bot():
     assert not is_direct_to_bot(NS(content="그냥"), bot)   # nothing attached at all
 
 
-def _unprompted_bot(last_author_id):
+def _unprompted_bot(last_author_id, humans=10, age_s=300):
     import asyncio
     import random
     from types import SimpleNamespace as NS
@@ -194,9 +194,17 @@ def _unprompted_bot(last_author_id):
     async def send(text, **kw):
         sent.append(text)
 
+    import time as _time
+
+    def message(i, author_id, bot=False):
+        return NS(id=1000 - i, author=NS(id=author_id, bot=bot, display_name="철수", name="철수"), content="점심 뭐냐", attachments=[], stickers=[],
+                  embeds=[], reference=None, mentions=[], created_at=NS(timestamp=lambda: _time.time() - age_s - 60 * i))
+
     async def history(limit=1):
-        for m in [NS(id=1, author=NS(id=last_author_id, bot=False, display_name="철수", name="철수"), content="점심 뭐냐", attachments=[], stickers=[],
-                     embeds=[], reference=None, mentions=[], created_at=NS(timestamp=lambda: 0.0))][:limit]:
+        # newest first: the bot's own message on top if it spoke last, then `humans` messages from people, the newest `age_s` old
+        items = [message(0, 7, bot=True)] if last_author_id == 7 else []
+        items += [message(len(items) + i, 2) for i in range(humans)]
+        for m in items[:limit]:
             yield m
 
     channel = NS(id=5, typing=lambda: Typing(), send=send, history=history, get_partial_message=lambda i: None)
@@ -674,3 +682,47 @@ def test_paused_bot_ignores_messages_and_does_not_send():
     assert bot.paused is True
     assert asyncio.run(run()) == []
     assert events == [] and bot.sessions == {}
+
+
+def test_a_silent_channel_is_left_alone_and_looked_at_again_soon():
+    import time
+    from bot.unprompted import RETRY_S
+    bot, sent, asyncio = _unprompted_bot(last_author_id=2, humans=3)          # only 3 messages from people: not much going on
+    before = time.time()
+    asyncio.run(bot._maybe_unprompted())
+    assert sent == [] and 5 not in bot.sessions
+    assert before + RETRY_S[0] - 1 <= bot._unprompted.next_at <= before + RETRY_S[1] + 1   # looks again in 20~40 minutes, not hours
+
+
+def test_an_old_conversation_is_not_a_reason_to_speak_up():
+    bot, sent, asyncio = _unprompted_bot(last_author_id=2, humans=20, age_s=5 * 3600)   # plenty of messages, but the newest is 5 hours old
+    asyncio.run(bot._maybe_unprompted())
+    assert sent == []
+
+
+def test_when_the_chat_picks_up_it_speaks_on_the_next_look():
+    bot, sent, asyncio = _unprompted_bot(last_author_id=2, humans=2)
+    asyncio.run(bot._maybe_unprompted())
+    assert sent == []                                                          # quiet at first
+    bot2, sent2, asyncio2 = _unprompted_bot(last_author_id=2, humans=12, age_s=600)   # then people start talking
+    asyncio2.run(bot2._maybe_unprompted())
+    assert len(sent2) == 1 and bot2._recent_unprompted.last_at() > 0           # it speaks, and remembers when
+
+
+def test_chat_has_to_build_up_again_after_each_post():
+    from bot.unprompted import ACTIVE_WITHIN_S, MIN_HUMAN_SINCE, chat_is_alive
+    assert chat_is_alive(MIN_HUMAN_SINCE, 60) and chat_is_alive(50, ACTIVE_WITHIN_S)
+    assert not chat_is_alive(MIN_HUMAN_SINCE - 1, 60)                           # not enough said since the bot last spoke
+    assert not chat_is_alive(30, ACTIVE_WITHIN_S + 1) and not chat_is_alive(30, None)   # or it has all gone quiet
+    assert not chat_is_alive(0, None)
+
+
+def test_a_restart_does_not_bring_the_next_post_forward():
+    import random
+    from datetime import datetime
+    from bot.unprompted import INTERVAL_S, KST, UnpromptedSchedule
+    now = datetime(2026, 11, 9, 12, 0, tzinfo=KST).timestamp()                 # noon: the quiet night hours cannot move the times
+    fresh = UnpromptedSchedule(random.Random(0), now)
+    assert 30 * 60 <= fresh.next_at - now <= 2 * 3600                          # no history: the usual 30 min ~ 2 h first wait
+    soon = UnpromptedSchedule(random.Random(0), now, last_post_at=now - 600)   # it posted 10 minutes ago, then a deploy restarted it
+    assert soon.next_at >= now - 600 + INTERVAL_S[0]                           # still at least 2.5 h after that post
