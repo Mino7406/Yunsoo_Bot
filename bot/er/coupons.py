@@ -69,14 +69,15 @@ def parse_coupons(text: str, post: Post, images: list[str] | None = None) -> lis
 
 
 def announcement(c: Coupon) -> str:
-    """One message with everything needed to use the coupon, short enough to read at a glance."""
+    """The message for a new coupon. The code sits alone in a fenced block (Discord gives it a copy button, and on a
+    phone one long-press copies just the code). With the official picture attached (reward, period and how to enter
+    are all in it) that is all the text there is; without one the facts are written out."""
     head = "🎁 **이리 쿠폰 떴음**" if c.verified else "👀 **갤러리에 쿠폰 제보 올라옴** (공식 확인 전)"
-    # the code alone in a fenced block: Discord gives it a copy button, and on a phone one long-press copies just the code
+    if c.image:
+        return f"{head}\n```\n{c.code}\n```"
     lines = [f"{head} — {c.name}", "쿠폰 코드 ↓", f"```\n{c.code}\n```"]
     if c.reward:
         lines.append(f"보상: {c.reward}")
-    elif c.image:
-        lines.append("보상: 아래 이미지 참고")
     if c.expires:
         lines.append(f"기간: {c.expires}")
     lines.append("입력: 인게임 옵션 → 서비스 → 쿠폰")

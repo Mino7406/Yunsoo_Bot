@@ -77,8 +77,9 @@ def test_two_coupons_in_one_post_keep_their_own_rewards():
 
 def test_announcement_puts_the_code_alone_in_a_copyable_block():
     msg = announcement(Coupon("ABC12345", None, None, "이름", "https://x/1", 1, IMG))
-    assert "```\nABC12345\n```" in msg
-    assert "아래 이미지 참고" in msg  # no reward line in the text: the picture shows it
+    assert msg == "🎁 **이리 쿠폰 떴음**\n```\nABC12345\n```"   # with the picture, only the copyable code is text
+    plain = announcement(Coupon("ABC12345", "NP 200", "10월 19일까지", "이름", "https://x/1", 1, None))
+    assert "```\nABC12345\n```" in plain and "보상: NP 200" in plain and "기간: 10월 19일까지" in plain  # no picture: facts in text
     assert "공식 확인 전" in announcement(Coupon("ABC12345", None, None, "이름", "https://x/1", 1, None, verified=False))
 
 

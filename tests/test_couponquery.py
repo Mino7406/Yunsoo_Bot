@@ -51,10 +51,12 @@ def test_is_over():
 
 def test_describe_has_state_copyable_code_and_picture():
     live, pic = describe(coupon("LIVE1", "2026.11.10(화) 23:59 (KST)까지", TODAY, image="https://img/1.png"), NOW)
-    assert "✅ 아직 사용 가능" in live and "```\nLIVE1\n```" in live and "아래 이미지 참고" in live
+    assert live == "✅ 아직 사용 가능\n```\nLIVE1\n```"   # the picture carries reward, period and how to enter: no more text
     assert pic == "https://img/1.png"
-    old, = describe(coupon("OLD1", "10월 19일 05:00 (KST)까지", date(2026, 10, 14), reward="NP 200"), NOW)
-    assert "⏰ 기간 끝남" in old and "보상: NP 200" in old
+    over, _ = describe(coupon("OVER1", "10월 19일 05:00 (KST)까지", date(2026, 10, 14), image="https://img/2.png"), NOW)
+    assert over.startswith("⏰ 기간 끝남")
+    old, = describe(coupon("OLD1", "10월 19일 05:00 (KST)까지", date(2026, 10, 14), reward="NP 200"), NOW)  # no picture: facts in text
+    assert "⏰ 기간 끝남" in old and "보상: NP 200" in old and "기간: 10월 19일" in old
 
 
 def archive(coupons):

@@ -78,24 +78,22 @@ def is_over(c: Coupon, now: datetime) -> bool | None:
 
 
 def describe(c: Coupon, now: datetime) -> list[str]:
-    """The messages for one coupon: the facts with a copyable code, then the picture on its own so Discord shows it."""
+    """The messages for one coupon. With its picture (which shows reward, period and how to enter) the text is just
+    whether it still works plus the copyable code, and the picture follows on its own so Discord shows it."""
     over = is_over(c, now)
-    state = {True: "⏰ 기간 끝남", False: "✅ 아직 사용 가능", None: ""}[over]
-    lines = [f"🎁 **{c.name}** {state}".rstrip(), "쿠폰 코드 ↓", f"```\n{c.code}\n```"]
+    state = {True: "⏰ 기간 끝남", False: "✅ 아직 사용 가능", None: "🎁"}[over]
+    if c.image:
+        return [f"{state}\n```\n{c.code}\n```", c.image]
+    lines = [f"🎁 **{c.name}** {'' if over is None else state}".rstrip(), "쿠폰 코드 ↓", f"```\n{c.code}\n```"]
     if c.reward:
         lines.append(f"보상: {c.reward}")
-    elif c.image:
-        lines.append("보상: 아래 이미지 참고")
     if c.expires:
         lines.append(f"기간: {c.expires}")
     if not c.verified:
         lines.append("(갤러리 제보, 공식 확인 전)")
     if c.url:
         lines.append(f"<{c.url}>")
-    out = ["\n".join(lines)]
-    if c.image:
-        out.append(c.image)
-    return out
+    return ["\n".join(lines)]
 
 
 class CouponArchive:
