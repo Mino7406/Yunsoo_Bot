@@ -55,13 +55,23 @@ def test_learned_memes_are_kept_refreshed_forgotten_and_used(tmp_path):
 
 def test_a_learned_meme_reaches_the_prompt_after_the_built_in_ones():
     store = LearnedMemes("/nonexistent/none.json")
-    store.merge.__self__.memes = [{"phrase": "말랑 말랑", "meaning": "수아 물리 드립", "reply": "ㅋㅋ 가볍게 받는다", "seen": 0}]
+    store.memes = [{"phrase": "말랑 말랑", "meaning": "수아 물리 드립", "reply": "ㅋㅋ 가볍게 받는다", "seen": 0, "approved": True},
+                   {"phrase": "망호", "meaning": "지어낸 뜻", "reply": "x", "seen": 0, "approved": False},
+                   {"phrase": "옛날꺼", "meaning": "승인 표시 없음", "reply": "x", "seen": 0}]
     try:
         memes_mod.set_learned(store.as_memes())
-        hit = [m.name for m in memes_mod.memes_in("수아 말랑말랑? 어쩔티비")]
-        assert hit == ["어쩔티비", "말랑 말랑"]                  # built-in first; spaces in the phrase are optional in a message
+        hit = [m.name for m in memes_mod.memes_in("수아 말랑말랑? 어쩔티비 망호 옛날꺼")]
+        assert hit == ["어쩔티비", "말랑 말랑"]                  # built-in first; spaces optional; unapproved ones never reach the prompt
     finally:
         memes_mod.set_learned([])
+
+
+def test_new_memes_wait_for_approval_and_learning_is_off_by_default(tmp_path):
+    from bot.settings import DEFAULTS
+    assert DEFAULTS["meme_learning_enabled"] is False
+    store = LearnedMemes(tmp_path / "m.json")
+    store.merge([{"phrase": "말랑말랑", "meaning": "m", "reply": "r"}], set())
+    assert store.memes[0]["approved"] is False and store.as_memes() == []
 
 
 def test_nothing_learned_yet_is_retried_every_hour_not_every_day(tmp_path):
@@ -81,3 +91,11 @@ def test_gallery_tags_profanity_and_plain_words_are_not_candidates():
     got = {c.phrase for c in candidates(titles, set(), [])}
     assert "말랑말랑" in got
     assert not ({"싱갤", "리갤", "미갤", "근황", "하는데", "씨발"} & got)       # tags, a common word, grammar, profanity
+
+
+def test_a_reply_that_asks_what_it_means_is_not_kept():
+    cands = [Candidate("말랑말랑", 3, ["a"]), Candidate("념글", 3, ["b"]), Candidate("꿀잼각", 2, ["c"])]
+    raw = json.dumps([{"phrase": "말랑말랑", "meaning": "수아 물리 드립", "reply": "오 뭔데 뭔데, 궁금하다 ㅋㅋ"},
+                      {"phrase": "념글", "meaning": "추천 많이 받은 글", "reply": "'ㅇㅇ 념글 갔네'로 짧게 받는다"},
+                      {"phrase": "꿀잼각", "meaning": "재밌을 각", "reply": "그게 뭐임?"}], ensure_ascii=False)
+    assert [m["phrase"] for m in parse_memes(raw, cands)] == ["념글"]

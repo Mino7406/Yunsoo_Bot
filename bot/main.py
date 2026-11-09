@@ -308,7 +308,7 @@ class YunsooBot(discord.Client):
                     log.warning("%s patch note watch: %s", adapter.key, e)
                 except Exception:
                     log.exception("%s patch note watch failed", adapter.key)
-            if self.learned_memes is not None and self.learned_memes.due():
+            if self.learned_memes is not None and self.data.settings.get("meme_learning_enabled") and self.learned_memes.due():
                 self.learned_memes.last_run = time.time()  # not a second try for at least an hour, whatever happens
                 try:
                     await asyncio.to_thread(self._learn_memes)

@@ -20,6 +20,8 @@ RETRY_EMPTY_S = 3600
 FORGET_AFTER_S = 45 * 24 * 3600   # a meme not seen in the galleries for this long is dropped
 
 
+# a "how to take it" that asks the friend what it means is the very thing the bot must not do
+_ASKS_BACK = re.compile(r"뭔데|뭐임|뭐야|뭔가요|궁금|[?？]\s*$|뭔지\s?물")
 # words that are never a meme: profanity, gallery tags ("싱갤"), and the grammar of ordinary sentences
 _PLAIN = re.compile(r"갤$|갤러리|씨발|시발|병신|지랄|존나|좆|ㅅㅂ|(?:하는데|는데|니까|으면|해서|하게|하다|있음|없음|같음|인데|에서|이다|인가|거나|라고|때문|보다|처럼|했는데|한데|하면|했음|된다|한다)$")
 _COMMON = {"근황", "개추", "스킨", "그렇게", "얼마나", "대체", "알아보자", "안녕하세요", "추천좀", "닉네임", "모바일", "내가", "나도", "이거", "이건", "근데", "하는데",
@@ -67,10 +69,13 @@ def candidates(titles_by_gallery: dict[str, list[GalleryRow]], names: set[str], 
 SYSTEM = (
     "너는 한국 인터넷 커뮤니티의 은어·밈·유행어 해설자다. 아래 [후보]는 디시인사이드 갤러리 글 제목에서 자주 나온 표현이다. "
     "이 중에서 '밈·은어·유행어·커뮤니티 속어·유저들만 아는 드립'이라고 확신하는 것만 골라라.\n"
-    "- 후보의 대부분은 평범한 단어나 문장 조각이다. 일반 단어, 게임 캐릭터·아이템·지명·선수 이름, 평범한 문장 조각은 빼라. 확실하지 않으면 빼라. 밈이 하나도 없으면 []만 출력해라.\n"
+    "- 후보의 대부분은 평범한 단어나 문장 조각이다. 기준은 '처음 보는 사람은 뜻을 모를 만한 유행어·신조어·속어·드립'이다. "
+    "회사·게임·팀·선수·방송인·캐릭터·아이템·지명 이름, 게임 공략·전술 용어, 갤러리 말머리, 평범한 단어나 문장 조각은 모두 밈이 아니니 빼라. "
+    "확실하지 않으면 빼라. 밈이 하나도 없으면 []만 출력해라 (없는 게 정상인 날이 많다).\n"
     "- 특정 집단 혐오, 인물 비하, 노골적인 성적 표현은 빼라. 선정적인 드립이라도 게임 캐릭터를 두고 하는 가벼운 농담이면 뜻만 중립적으로 적어라.\n"
     "- 각 항목: phrase(후보에 쓰인 그대로), meaning(뜻 한 줄, 50자 안팎, 어느 게임/커뮤니티 말인지 포함), "
-    "reply(친구가 이 말을 했을 때 윤수가 받는 법 한 줄: 짧게 맞장구치거나 받아치기, 뜻을 되묻지 않기, 노골적인 묘사는 하지 않기).\n"
+    "reply(친구가 이 말을 했을 때 윤수가 받는 법 한 줄: 짧게 맞장구치거나 받아치기, 노골적인 묘사는 하지 않기. "
+    "무뚝뚝한 반말 지시문으로 써라 (예: \\\"'ㅇㅇ 알지'로 짧게 받는다\\\"). 질문으로 끝내거나 '뭔데/궁금/뭐임'으로 되묻는 말은 금지).\n"
     f"- 최대 {MAX_NEW_PER_RUN}개. JSON 배열만 출력하고 다른 말은 쓰지 마라: "
     '[{"phrase": "...", "meaning": "...", "reply": "..."}]')
 
@@ -94,7 +99,8 @@ def parse_memes(raw: str, cands: list[Candidate]) -> list[dict]:
         if not isinstance(it, dict):
             continue
         phrase, meaning, reply = (str(it.get(k, "")).strip() for k in ("phrase", "meaning", "reply"))
-        if phrase in allowed and 2 <= len(phrase) <= 30 and meaning and reply and not _CRUDE.search(phrase + meaning):
+        if (phrase in allowed and 2 <= len(phrase) <= 30 and meaning and reply and not _CRUDE.search(phrase + meaning)
+                and not _ASKS_BACK.search(reply)):
             out.append({"phrase": phrase, "meaning": meaning[:120], "reply": reply[:120]})
     return out[:MAX_NEW_PER_RUN]
 
@@ -131,7 +137,8 @@ class LearnedMemes:
             if f["phrase"] in by_phrase:
                 by_phrase[f["phrase"]]["seen"] = now
             else:
-                by_phrase[f["phrase"]] = {**f, "learned": now, "seen": now}
+                # "approved": false = waiting for someone to read it: a small model guesses meanings from titles and gets some wrong
+                by_phrase[f["phrase"]] = {**f, "learned": now, "seen": now, "approved": False}
                 new += 1
         for p in seen_phrases & set(by_phrase):
             by_phrase[p]["seen"] = now
@@ -142,8 +149,11 @@ class LearnedMemes:
         return new
 
     def as_memes(self) -> list[Meme]:
+        """Only the approved ones are used in the prompt (set "approved": true in learned_memes.json after reading the meaning)."""
         out = []
         for m in self.memes:
+            if not m.get("approved"):
+                continue
             pattern = r"\s?".join(re.escape(p) for p in m["phrase"].split())
             out.append(Meme(m["phrase"], re.compile(pattern, re.I), m["meaning"], m["reply"]))
         return out

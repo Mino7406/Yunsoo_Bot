@@ -13,6 +13,7 @@ DEFAULTS = {
     "gif_reply_probability": 0.5,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
     "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
+    "meme_learning_enabled": False,  # the daily gallery meme pass (off: a small model guesses wrong meanings; new ones wait for approval)
     "paused": False,  # the red button in /설정: everything stops (replies, learning, unprompted posts, coupon alerts)
 }
 # the only Discord users who may open /설정 (and so stop or restart the bot)
