@@ -632,3 +632,41 @@ def test_asking_about_a_friend_and_giving_a_nickname_someone_else_owns_saves_not
     bot.registrar.ask(5, 5, "recent", about=("이희건", 7))
     out = asyncio.run(bot._nickname_followup(5, _say("땝쭁쭁")))
     assert out.files and bot.er_players.for_discord(7) is None                                # shows 윤수's stats, 희건 gets nothing
+
+
+def test_paused_bot_ignores_messages_and_does_not_send():
+    import asyncio
+    import random
+    from types import SimpleNamespace
+    from bot.main import YunsooBot
+    from bot.responder import Responder
+    from bot.session import ChannelSession
+    from config import load_config
+
+    events = []
+
+    async def send(text, **kw):
+        events.append(("send", text))
+
+    class Typing:
+        async def __aenter__(self):
+            events.append("typing")
+        async def __aexit__(self, *a):
+            return False
+
+    channel = SimpleNamespace(id=5, typing=lambda: Typing(), send=send, get_partial_message=lambda i: None)
+    responder = Responder.__new__(Responder)
+    responder._rng = random.Random(0)
+    data = SimpleNamespace(settings={"paused": True})
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), responder, lambda: ChannelSession(), data=data, store=None)
+    msg = SimpleNamespace(id=1, content="하이 엄윤수", channel=channel, guild=SimpleNamespace(id=9),
+                          author=SimpleNamespace(id=2, bot=False))
+
+    async def run():
+        await bot.on_message(msg)
+        from bot.responder import Outcome
+        return await bot._send(channel, Outcome(["안녕"], None, False))
+
+    assert bot.paused is True
+    assert asyncio.run(run()) == []
+    assert events == [] and bot.sessions == {}

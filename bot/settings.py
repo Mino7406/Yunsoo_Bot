@@ -13,7 +13,14 @@ DEFAULTS = {
     "gif_reply_probability": 0.5,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
     "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
+    "paused": False,  # the red button in /설정: everything stops (replies, learning, unprompted posts, coupon alerts)
 }
+# the only Discord users who may open /설정 (and so stop or restart the bot)
+ADMIN_IDS = frozenset({374042750682791938, 339993938679169024, 457437911869161472})
+
+
+def is_admin(user_id: int) -> bool:
+    return user_id in ADMIN_IDS
 _CUSTOM_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
 
 
@@ -32,8 +39,10 @@ def _pct(value: float) -> float:
 
 def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | None = None,
                   reaction: bool | None = None, reaction_percent: float | None = None,
-                  emoji: bool | None = None) -> dict:
+                  emoji: bool | None = None, paused: bool | None = None) -> dict:
     s = dict(settings)
+    if paused is not None:
+        s["paused"] = paused
     if gif is not None:
         s["gif_enabled"] = gif
     if gif_percent is not None:

@@ -59,3 +59,63 @@ def test_parse_percent():
     assert parse_percent("30") == 30 and parse_percent(" 7% ") == 7
     assert parse_percent("150") == 100 and parse_percent("-3") == 0
     assert parse_percent("") is None and parse_percent("많이") is None
+
+
+# --- the red 중지 button and who may use /설정 --------------------------------------
+
+def test_only_the_three_admins_may_use_settings():
+    from bot.settings import ADMIN_IDS, is_admin
+    assert ADMIN_IDS == {374042750682791938, 339993938679169024, 457437911869161472}
+    assert all(is_admin(i) for i in ADMIN_IDS)
+    assert not is_admin(123) and not is_admin(0)
+
+
+def test_pause_is_off_by_default_and_toggles_through_apply_changes():
+    assert DEFAULTS["paused"] is False
+    s = apply_changes(dict(DEFAULTS), paused=True)
+    assert s["paused"] is True and apply_changes(s)["paused"] is True       # untouched when not asked
+    assert apply_changes(s, paused=False)["paused"] is False
+
+
+def test_panel_shows_state_and_a_red_stop_button_that_turns_green_to_resume():
+    import asyncio
+
+    import discord
+
+    from bot.settings_ui import SettingsView, settings_embed
+
+    async def build(s):
+        return SettingsView(s, save=None)
+
+    running = asyncio.run(build(dict(DEFAULTS)))
+    assert running.pause_btn.label == "윤수봇 중지" and running.pause_btn.style == discord.ButtonStyle.danger
+    assert "작동 중" in settings_embed(dict(DEFAULTS)).fields[0].value
+
+    paused = asyncio.run(build({**DEFAULTS, "paused": True}))
+    assert paused.pause_btn.label == "윤수봇 재개" and paused.pause_btn.style == discord.ButtonStyle.success
+    emb = settings_embed({**DEFAULTS, "paused": True})
+    assert "중지됨" in emb.fields[0].value and emb.color.value == 0xE03131
+
+
+def test_panel_buttons_refuse_everyone_but_the_admins():
+    import asyncio
+    from types import SimpleNamespace
+
+    from bot.settings_ui import SettingsView
+
+    sent = []
+
+    async def respond(text, ephemeral):
+        sent.append((text, ephemeral))
+
+    def interaction(uid):
+        return SimpleNamespace(user=SimpleNamespace(id=uid), response=SimpleNamespace(send_message=respond))
+
+    async def run():
+        view = SettingsView(dict(DEFAULTS), save=None)
+        return (await view.interaction_check(interaction(374042750682791938)),
+                await view.interaction_check(interaction(42)))
+
+    allowed, denied = asyncio.run(run())
+    assert allowed is True and denied is False
+    assert sent == [("이 설정은 관리자만 쓸 수 있음", True)]

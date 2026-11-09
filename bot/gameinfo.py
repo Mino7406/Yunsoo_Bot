@@ -18,10 +18,10 @@ GAMES: dict[str, Game] = {
                      ("namu.wiki", "gall.dcinside.com", "wiki.warframe.com", "www.warframe.com")),
     "eternal_return": Game("이터널 리턴 (Eternal Return)", ("이터널리턴", "이터널 리턴", "이리", "이터", "eternal return",
                                                          "실험체", "루미아", "코발트", "레니", "샬럿", "마커스",
-                                                         "블레어", "카티아", "츠바메", "시렌"),
+                                                         "블레어", "카티아", "츠바메", "시렌", "리오"),
                            ("namu.wiki", "gall.dcinside.com", "dak.gg", "playeternalreturn.com")),
     "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch", "메르시", "경쟁전", "겐지",
-                                                 "트레이서", "라인하르트", "키리코"),
+                                                 "트레이서", "라인하르트", "키리코", "솔져", "소전", "엠레", "시에라"),
                       ("namu.wiki", "gall.dcinside.com", "overwatch.blizzard.com")),
 }
 

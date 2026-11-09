@@ -143,6 +143,15 @@ _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u2
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 3
 MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
+MAX_WARFRAME_LINES = 4  # Warframe is 윤수's life: his answers there are allowed to be fuller
+WARFRAME_EXPERT = (
+    "\n\n[워프레임 전문가 모드] — 워프레임은 윤수가 6천 시간 넘게 한 게임이다. 이 질문엔 전문가처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 풀린다)\n"
+    "- 영어 위키(wiki.warframe.com)와 공식 패치노트로 수치·드랍처·확률을 확인해라. 한국어 커뮤니티는 용어와 메타 확인용이다.\n"
+    "- 모드·아케인·무기·워프레임·젠·리븐·헬민스·인카논·파밍 루트 같은 건 정확한 이름과 숫자로 말해라 (모드 이름, 랭크 최대 수치, 드랍처와 확률, 필요 재료 개수).\n"
+    "- 한 줄은 60자 안팎까지, 최대 4줄. 빌드를 물으면 핵심 모드 구성과 이유를 말하고, 파밍을 물으면 어디서 뭘 돌리는 게 빠른지 말해라.\n"
+    "- 게임 내 한국어 공식 명칭을 써라 (영어 원문 금지). 확실하지 않은 수치는 쓰지 말고 '정확한 수치는 모르겠음'이라고 해라.\n"
+    "- 여전히 윤수 말투(반말·음슴체, 무심함)다. 전문가여도 설명조·존댓말·목록·마크다운은 금지."
+)
 MAX_IMAGES = 3  # images per LLM call (cost)
 GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
 DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
@@ -457,6 +466,8 @@ class Responder:
             "- 반말·음슴체, 무심하게. 존댓말·친절한 설명조 금지.\n"
             "- 출처 링크는 쓰지 마라 (따로 붙인다)."
         )
+        if q.game == "warframe":
+            head += WARFRAME_EXPERT
         parts = [head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history))]
         system = "\n\n".join(parts)
         prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n▶ 새 메시지의 게임 질문에 윤수로서 답해라."
@@ -469,7 +480,7 @@ class Responder:
         except (LLMBlocked, LLMUnavailable) as e:
             log.warning("search failed, chatting instead: %s", e)
             return self.respond(history)
-        msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_SEARCH_LINES]
+        msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES]
         if ans.source:
             msgs.append(f"출처: <{ans.source}>")
         return Outcome(msgs, None, False)

@@ -151,6 +151,7 @@ class FakeSearch(Fake):
         self.search_calls = []
 
     def search_answer(self, system, prompt, domains):
+        self.last_system = system
         self.search_calls.append((prompt, domains))
         if isinstance(self.search, Exception):
             raise self.search
@@ -322,7 +323,7 @@ def test_game_answer_is_cleaned_to_plain_chat_lines():
     from bot.llm import SearchAnswer
     raw = ["- **이번 업뎃은 Icebind임** https://x.example/a", "검색해보니 3월 패치라고 함", "2. 근데 별로임"]
     p = FakeSearch(search=SearchAnswer(raw, None))
-    out = responder(p).answer_game(_game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
+    out = responder(p).answer_game(_game_history(), detect_info_question("옵치 이번 업뎃 뭐임"))
     assert out.messages == ["이번 업뎃은 Icebind임", "3월 패치라고 함"]   # capped at two lines
 
 
@@ -331,8 +332,21 @@ def test_game_answer_at_most_two_lines_and_no_duck_in_text():
     from bot.llm import SearchAnswer
     raw = ["이번 업뎃은 Icebind임 🦆 추가된 건 많음", "핫픽스도 나옴", "다음은 12월임"]
     out = responder(FakeSearch(search=SearchAnswer(raw, "https://namu.wiki/w/x"))).answer_game(
-        _game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
+        _game_history(), detect_info_question("옵치 이번 업뎃 뭐임"))
     assert out.messages == ["이번 업뎃은 Icebind임 추가된 건 많음", "핫픽스도 나옴", "출처: <https://namu.wiki/w/x>"]
+
+
+def test_warframe_answers_may_run_to_four_lines_and_get_the_expert_brief():
+    from bot.gameinfo import detect_info_question
+    from bot.llm import SearchAnswer
+    raw = ["토리드는 이번에 바뀜", "아케인 에너자이즈 12스택임", "파밍은 사냥터가 빠름", "정확한 수치는 모르겠음", "다섯째 줄"]
+    p = FakeSearch(search=SearchAnswer(raw, None))
+    out = responder(p).answer_game(_game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
+    assert out.messages == raw[:4]
+    assert "워프레임 전문가 모드" in p.last_system
+    p2 = FakeSearch(search=SearchAnswer(raw, None))
+    responder(p2).answer_game(_game_history(), detect_info_question("옵치 이번 업뎃 뭐임"))
+    assert "워프레임 전문가 모드" not in p2.last_system  # only Warframe gets it
 
 
 def test_game_answer_drops_quoted_english_but_keeps_names():

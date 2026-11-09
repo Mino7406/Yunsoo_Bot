@@ -23,7 +23,7 @@ from bot import persona as persona_mod
 from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
-from bot.settings import save_settings
+from bot.settings import is_admin, save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
 from bot.unprompted import UnpromptedSchedule, choose_kind
@@ -33,6 +33,11 @@ from bot.ime import ImeFixer
 from bot.learning import looks_like_correction, teaching_candidate
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
+from bot.er.community import DcGallery
+from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_coupon_request
+from bot.er.coupons import Coupon, CouponWatcher, announcement
+from bot.er.news import NewsError, OfficialNews
+from bot.er.patchnote import PatchNotes, detect_patch_request
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
 from bot.er.render import RenderError
@@ -48,6 +53,8 @@ GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
 TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
 MAX_CAPTIONS = 3  # images described per message
 STATUS_TEXT = "우윤수 보고 배우는 중...📖"
+COUPON_POLL_S = 30    # official boards: a new coupon should reach the server before most players see it
+GALLERY_POLL_S = 45   # DCinside gallery tips
 log = logging.getLogger("yunsoo")
 
 
@@ -228,33 +235,112 @@ class YunsooBot(discord.Client):
         self._er_at: dict[int, float] = {}  # channel -> when Eternal Return stats were last asked for
         self._er_last: dict[int, tuple[list, float]] = {}  # channel -> (players whose stats were last asked for, when)
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
+        self.coupons: CouponWatcher | None = None  # tells the server about new Eternal Return coupons (None = off)
+        self.coupon_archive: CouponArchive | None = None  # answers "지난 쿠폰 뭐였지"
+        self.patchnotes: PatchNotes | None = None  # answers "이리 패치노트 보여줘"
 
     async def setup_hook(self) -> None:
         self.tree.add_command(self._settings_command())
         self.loop.create_task(self._tick())
+        if self.coupons is not None:
+            self.loop.create_task(self._coupon_loop())
+
+    async def _coupon_loop(self) -> None:
+        """Poll the official boards (and now and then the gallery) and post every new coupon at once."""
+        await self.wait_until_ready()
+        last_gallery = 0.0
+        while not self.is_closed():
+            if self.paused:  # no polling, no announcements; whatever appears meanwhile is announced after the restart
+                await asyncio.sleep(COUPON_POLL_S)
+                continue
+            found: list[Coupon] = []
+            try:
+                found += await asyncio.to_thread(self.coupons.check)
+            except NewsError as e:
+                log.warning("coupon watch: %s", e)
+            except Exception:
+                log.exception("coupon watch failed")
+            if time.monotonic() - last_gallery >= GALLERY_POLL_S:
+                last_gallery = time.monotonic()
+                try:
+                    found += await asyncio.to_thread(self.coupons.check_gallery)
+                except NewsError as e:
+                    log.warning("gallery watch: %s", e)
+                except Exception:
+                    log.exception("gallery watch failed")
+            for coupon in found:
+                try:
+                    await self._announce_coupon(coupon)
+                except Exception:
+                    log.exception("could not announce coupon %s", coupon.code)
+            await asyncio.sleep(COUPON_POLL_S)
+
+    async def _announce_coupon(self, coupon: Coupon) -> None:
+        if self.paused:
+            return  # not confirmed, so it is announced once the bot runs again
+        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)) if c is not None and hasattr(c, "send")]
+        sent = 0
+        for channel in channels:
+            embed = None
+            if coupon.image:
+                embed = discord.Embed(color=0x4FA3E0)
+                embed.set_image(url=coupon.image)
+            try:
+                await channel.send(announcement(coupon), embed=embed)
+                sent += 1
+            except Exception:
+                log.exception("coupon post failed in %s", channel.id)
+        if sent:
+            self.coupons.confirm(coupon)  # only now is it "told": a failed post is tried again next round
+            log.info("announced coupon %s (%s) in %d channel(s)", coupon.code, "official" if coupon.verified else "gallery tip", sent)
+        else:
+            log.warning("coupon %s found but no channel to post in", coupon.code)
 
     def _settings_command(self) -> app_commands.Command:
         @app_commands.command(name="설정", description="윤수봇 GIF·이모지 설정 (나만 보이는 설정창)")
         async def settings_cmd(interaction: discord.Interaction) -> None:
+            if not is_admin(interaction.user.id):  # only the three admins may open it (and so stop the bot)
+                log.info("/설정 refused for %s (%s)", interaction.user, interaction.user.id)
+                await interaction.response.send_message("이 설정은 관리자만 쓸 수 있음", ephemeral=True)
+                return
+
             async def save(new: dict) -> None:
+                was_paused = self.paused
                 self.data.settings.clear()
                 self.data.settings.update(new)  # same dict the responder reads
                 await asyncio.to_thread(save_settings, self.cfg.persona_dir / "settings.json", new)
                 log.info("settings changed by %s: %s", interaction.user, new)
+                if self.paused != was_paused:
+                    log.warning("bot %s by %s", "PAUSED" if self.paused else "RESUMED", interaction.user)
+                    await self._apply_pause()
             s = dict(self.data.settings)
             await interaction.response.send_message(embed=settings_embed(s), view=SettingsView(s, save), ephemeral=True)
         return settings_cmd
 
-    async def on_ready(self) -> None:
-        log.info("logged in as %s; places %s; model %s/%s", self.user, sorted(self.cfg.bot_channel_ids),
-                 self.cfg.llm_provider, self.cfg.llm_model)
+    @property
+    def paused(self) -> bool:
+        """The red button in /설정 was pressed: nothing is done until it is pressed again (it survives restarts)."""
+        return bool((getattr(self.data, "settings", None) or {}).get("paused"))
+
+    async def _apply_pause(self) -> None:
+        """Show the state in Discord (red dot + a note) and drop whatever was going on."""
+        if self.paused:
+            self.sessions.clear()  # no conversations, no goodbyes, nothing half-finished
         try:
-            await self.change_presence(activity=discord.CustomActivity(name=STATUS_TEXT))
+            if self.paused:
+                await self.change_presence(status=discord.Status.dnd, activity=discord.CustomActivity(name="중지됨"))
+            else:
+                await self.change_presence(status=discord.Status.online, activity=discord.CustomActivity(name=STATUS_TEXT))
         except Exception:
             log.exception("could not set status")
+
+    async def on_ready(self) -> None:
+        log.info("logged in as %s; places %s; model %s/%s%s", self.user, sorted(self.cfg.bot_channel_ids),
+                 self.cfg.llm_provider, self.cfg.llm_model, " (PAUSED)" if self.paused else "")
+        await self._apply_pause()
         if self.er_service is not None and not self._synced:
             asyncio.create_task(asyncio.to_thread(self.er_service.warm))
-        if not self._synced:
+        if not self._synced and not self.paused:
             await self._resume_conversations()
         if not self._synced:
             self._synced = True
@@ -310,7 +396,7 @@ class YunsooBot(discord.Client):
 
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
         kind = reaction_kind(str(payload.emoji))
-        if kind is None or payload.user_id == self.user.id:
+        if self.paused or kind is None or payload.user_id == self.user.id:
             return
         if not is_allowed(payload.channel_id, payload.guild_id, self.cfg.bot_channel_ids):
             return
@@ -370,6 +456,8 @@ class YunsooBot(discord.Client):
         return time.time() - self._target_seen.get(channel_id, float("-inf")) < REAL_ACTIVE_S
 
     async def on_message(self, message: discord.Message) -> None:
+        if self.paused:
+            return  # stopped: not even learning from what is said
         if message.content and not message.author.bot:
             message.content = fix_typing(message.content)  # everything below sees what they meant to type
         if message.author.id == self.cfg.target_user_id:
@@ -434,6 +522,8 @@ class YunsooBot(discord.Client):
     async def _send(self, channel, outcome: Outcome, quote: bool = True) -> list:
         """Post the outcome. Returns the text messages that went out (so the flow of the conversation can be watched)."""
         sent = []
+        if self.paused:
+            return sent  # stopped while this answer was being written: it is dropped
         files = getattr(outcome, "files", None)
         if files:
             await channel.send(files=[discord.File(io.BytesIO(data), filename=name) for name, data in files])
@@ -463,6 +553,9 @@ class YunsooBot(discord.Client):
     async def _tick(self) -> None:
         await self.wait_until_ready()
         while not self.is_closed():
+            if self.paused:
+                await asyncio.sleep(1.0)  # nothing to do while stopped
+                continue
             for channel_id, session in list(self.sessions.items()):
                 try:
                     await self._step(channel_id, session)
@@ -635,6 +728,49 @@ class YunsooBot(discord.Client):
                 return req, line
         return None
 
+    def _patch_request(self, history: list[ChatLine], channel_id: int):
+        """"이리 패치노트 보여줘" (maybe with a date) in the newest messages."""
+        if self.patchnotes is None:
+            return None
+        game_chat = self._game_chat(history, channel_id)
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            req = detect_patch_request(line.text, context_game=game_chat)
+            if req is not None:
+                self._er_at[channel_id] = time.time()
+                return req
+        return None
+
+    def _coupon_request(self, history: list[ChatLine], channel_id: int):
+        """"이리 지난 쿠폰 뭐였지": asking about coupons that already went out."""
+        if self.coupon_archive is None:
+            return None
+        game_chat = self._game_chat(history, channel_id)
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            req = detect_coupon_request(line.text, context_game=game_chat)
+            if req is not None:
+                self._er_at[channel_id] = time.time()
+                return req
+        return None
+
+    async def _answer_patch(self, req) -> Outcome:
+        try:
+            result = await asyncio.to_thread(self.patchnotes.lookup, req)
+        except NewsError as e:
+            log.warning("patch note lookup failed: %s", e)
+            return Outcome([self._rng.choice(("패치노트 못 불러옴. 사이트 터졌나", "지금 패치노트가 안 열림", "그 패치노트는 못 찾겠음"))], None, False)
+        intro = self._rng.choice(("ㅇㅇ 이거임", "이거 보셈", "가져옴")) if result.exact else "그 날짜 건 없고 제일 가까운 거 가져옴"
+        log.info("patch note %s (%s) sent, exact=%s", result.post.title, result.day, result.exact)
+        return Outcome([intro, *result.messages], None, False)
+
+    async def _answer_coupons(self, req) -> Outcome:
+        try:
+            messages = await asyncio.to_thread(coupon_answer, self.coupon_archive, req, self._rng)
+        except NewsError as e:
+            log.warning("coupon lookup failed: %s", e)
+            return Outcome([self._rng.choice(("쿠폰 못 불러옴. 사이트 터졌나", "지금 쿠폰 목록이 안 열림"))], None, False)
+        log.info("coupon question answered with %d message(s)", len(messages))
+        return Outcome(messages, None, False)
+
     def _er_context_targets(self, history: list[ChatLine], channel_id: int):
         """Whose stats the chat was on: the last player asked about a few minutes ago, else the player named in the latest lines."""
         last = self._er_last.get(channel_id)
@@ -706,6 +842,8 @@ class YunsooBot(discord.Client):
         teach_reply = await self._teach_nickname(channel_id, history)
         nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, history)
         er_request = self._er_request(history, channel_id)
+        patch_request = self._patch_request(history, channel_id)
+        coupon_request = None if patch_request is not None else self._coupon_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
         taught = None
         if teach_reply is not None:
@@ -714,6 +852,12 @@ class YunsooBot(discord.Client):
             outcome = nick_reply
         elif is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
+        elif patch_request is not None:
+            async with channel.typing():  # the official site answers in a second or two
+                outcome = await self._answer_patch(patch_request)
+        elif coupon_request is not None:
+            async with channel.typing():
+                outcome = await self._answer_coupons(coupon_request)
         elif er_request is not None:
             async with channel.typing():  # fetching from dak.gg and drawing the cards takes a few seconds
                 outcome = await self._answer_er(history, er_request, channel_id)
@@ -803,6 +947,10 @@ def main() -> None:
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id,
                                     data.people.id_map())
     bot.er_service = ErService(DakClient())
+    news = OfficialNews()  # one client (and one article cache) for the watcher, the coupon questions and the patch notes
+    bot.coupons = CouponWatcher(news, cfg.persona_dir / "coupons.json", gallery=DcGallery())
+    bot.coupon_archive = CouponArchive(news, history=bot.coupons.history)
+    bot.patchnotes = PatchNotes(news)
     bot._person_tokens = set(data.people.id_map())
     persona_mod.FRIEND_NAMES |= bot._person_tokens  # so an insult that names a friend is known to be about that friend
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
