@@ -10,7 +10,7 @@ from typing import Literal
 
 from bot.people import People
 from bot.settings import load_settings
-from bot.trigger import is_dismissal, is_invocation, strip_invocation
+from bot.trigger import is_called, is_dismissal, strip_invocation
 
 N_EXAMPLES = 8
 N_GIFS = 15
@@ -42,6 +42,7 @@ class ChatLine:
     new: bool = False  # arrived in the batch the bot is answering now
     session_start: bool = False  # the 하이 윤수 message that opened this conversation
     msg_id: int = 0
+    author_id: int = 0  # Discord user id (0 = unknown)
     to_bot: bool = False  # a Discord reply to the bot or a message naming it
     images: list[str] = field(default_factory=list)  # image/sticker/emoji/GIF-preview URLs the model can look at
 
@@ -332,7 +333,8 @@ def render_history(history: list[ChatLine]) -> str:
 
 
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
-                 farewell: bool = False, rng: random.Random | None = None) -> tuple[str, str]:
+                 farewell: bool = False, rng: random.Random | None = None,
+                 unprompted: bool = False) -> tuple[str, str]:
     rng = rng or random.Random()
     query = retrieval_query(history)
     parts = [RULES, *voice_head(data, rng)]
@@ -367,13 +369,19 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         if any(l.new and is_dismissal(l.text) for l in history):
             ask = ("친구가 너한테 꺼지라고 했다. 똑같이 '꺼져'라고만 하지 말고, 윤수답게 투덜대거나 쿨하게 퇴장하는 "
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
+    elif unprompted:
+        ask = ("아무도 너를 부르지 않았다. 윤수가 심심하거나 문득 떠올라서 채널에 혼자 툭 던지는 한마디를 해라 "
+               "(혼잣말, 감탄, 투덜거림, 게임·밥·잠 얘기, 최근 대화에 대한 딴지 등). 아무한테도 말 걸지 말고, "
+               "질문으로 끝내지 말고, 한 줄로 짧게(10자 안팎). 인사·설명·공손한 말 금지. 최근 대화와 무관해도 된다 (reply는 true). "
+               "'아 씨', '아오' 같은 감탄사로 시작하는 버릇은 버리고, 매번 다른 식으로 시작해라. "
+               "소재도 매번 달라야 한다 (게임 하자는 말로만 쏠리지 마라).")
     else:
         ask = "▶ 새 메시지에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
-        if any(l.new and is_invocation(l.text) for l in history):
+        if any(l.new and is_called(l.text) for l in history):
             ask = ("누가 '하이 윤수'처럼 너를 불렀다. 한 줄로 귀찮은 듯 툭 받아쳐라 (바로 작별하지 말 것). 이런 느낌: "
                    "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
                    "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)
-    if not farewell and is_flowing(history) and not any(l.new and is_invocation(l.text) for l in history):
+    if not farewell and is_flowing(history) and not any(l.new and is_called(l.text) for l in history):
         ask += ("\n이어지는 대화다: 네가 방금 말한 데 이어서 상대가 말했다. 흐름을 끊지 말고 그 말에 맞물려 한 번 더 받아줘라 "
                 "(reply는 true). 상대가 답한 내용에 반응하면서 네 쪽에서 하나 더 얹어라. 정말 의미 없는 말일 때만 넘어가라.")
     worn = overused_words(history)

@@ -10,6 +10,9 @@ command -v git >/dev/null && python3 -c "import ensurepip" >/dev/null 2>&1 || {
   apt-get install -y -qq git python3-venv
 }
 
+# Korean font for the Eternal Return stat cards (Pillow draws them on the server)
+[ -f /usr/share/fonts/truetype/nanum/NanumGothic.ttf ] || { apt-get update -qq; apt-get install -y -qq fonts-nanum; }
+
 mkdir -p "$APP"
 cd "$APP"
 if [ ! -d .git ]; then

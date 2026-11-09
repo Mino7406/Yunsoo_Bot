@@ -1,0 +1,101 @@
+"""Does this message really ask for Eternal Return stats, which view, and about whom?
+Strict on purpose: the game name AND a stats word must both be there. Anything vaguer is just chat."""
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from bot.trigger import strip_invocation
+
+BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
+
+_GAME_RE = re.compile(r"이터널\s?리턴|이터리|터널턴|이터(?![가-힣])|이리(?![가-힣])")
+_VIEWS: tuple[tuple[str, re.Pattern], ...] = (  # first match wins
+    ("playtime", re.compile(r"플탐|플레이\s?타임|얼마나\s?(?:했|함|한|하|쳤|해|박)|몇\s?시간|시간\s?(?:얼마|몇)")),
+    ("duo", re.compile(r"듀오|같이\s?(?:한|하|많이)|함께|누구\s?(?:랑|하고|와)|파티")),
+    ("characters", re.compile(r"모스트|실험체|캐릭(?:터)?\s?(?:뭐|뭘|많이|주로|잘)|뭐\s?(?:많이|주로)\s?(?:함|하|해|씀|쓰)")),
+    ("season", re.compile(r"티어|랭크|랭겜|승률|MMR|mmr|RP|평균\s?순위|시즌|등급")),
+    ("recent", re.compile(r"전적|최근|방금|성적|KDA|kda|딜량|판\s?(?:어때|결과|어땠)")),
+)
+_SELF_RE = re.compile(r"(?<![가-힣])(?:내|나의|나|제|저의|본인)(?![가-힣])")
+
+
+@dataclass(frozen=True)
+class ErPlayer:
+    discord_id: int
+    name: str
+    nicknames: list[str]
+    aliases: tuple[str, ...] = ()
+
+    def words(self) -> list[str]:
+        given = self.name[1:] if len(self.name) == 3 else ""
+        words = [self.name, *self.nicknames, *self.aliases]
+        if given and given != BOT_NAME_PART:
+            words.append(given)
+        return [w for w in words if len(w) >= 2]
+
+
+@dataclass
+class ErRequest:
+    view: str
+    targets: list[ErPlayer] = field(default_factory=list)
+    unresolved: bool = False  # asked about someone we have no Eternal Return nickname for
+
+
+class ErPlayers:
+    def __init__(self, players: list[ErPlayer], other_names: set[str]):
+        self._players = players
+        self._by_discord = {p.discord_id: p for p in players}
+        self._other_names = other_names
+
+    @classmethod
+    def from_rows(cls, rows: list[dict], people_names: list[str]) -> "ErPlayers":
+        players = [ErPlayer(int(r["discord_id"]), r["name"], list(r.get("nicknames", [])), tuple(r.get("aliases", [])))
+                   for r in rows if r.get("nicknames")]
+        mapped = {p.name for p in players}
+        others: set[str] = set()
+        for n in people_names:
+            if n in mapped:
+                continue
+            others.add(n)
+            if len(n) == 3 and n[1:] != BOT_NAME_PART:
+                others.add(n[1:])
+        return cls(players, others)
+
+    @classmethod
+    def load(cls, path: Path, people_names: list[str]) -> "ErPlayers":
+        rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        return cls.from_rows(rows, people_names)
+
+    def for_discord(self, discord_id: int) -> ErPlayer | None:
+        return self._by_discord.get(discord_id)
+
+    def mentioned(self, text: str) -> list[ErPlayer]:
+        return [p for p in self._players if any(w in text for w in p.words())]
+
+    def mentions_unmapped_person(self, text: str) -> bool:
+        return any(n in text for n in self._other_names)
+
+
+MAX_TARGETS = 2
+
+
+def detect_er_request(text: str, speaker_id: int, players: ErPlayers) -> ErRequest | None:
+    text = strip_invocation(text or "")
+    if not _GAME_RE.search(text):
+        return None
+    view = next((name for name, rx in _VIEWS if rx.search(text)), None)
+    if view is None:
+        return None
+    named = players.mentioned(text)
+    wants_self = bool(_SELF_RE.search(text))
+    if players.mentions_unmapped_person(text) and not named:
+        return ErRequest(view, [], unresolved=True)
+    targets = list(named)
+    if wants_self or not targets:
+        me = players.for_discord(speaker_id)
+        if me is None and not targets:
+            return ErRequest(view, [], unresolved=True)
+        if me is not None and me not in targets:
+            targets.insert(0, me)
+    return ErRequest(view, targets[:MAX_TARGETS])

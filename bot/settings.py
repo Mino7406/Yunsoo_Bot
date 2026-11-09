@@ -10,6 +10,7 @@ DEFAULTS = {
     "emoji_enabled": True,
     "reaction_enabled": True,
     "reaction_probability": 0.15,
+    "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
 }
 _CUSTOM_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
 

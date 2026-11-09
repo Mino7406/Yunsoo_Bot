@@ -3,24 +3,33 @@ import datetime
 import logging
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
-from bot.trigger import is_invocation, strip_invocation
+from bot.trigger import is_called, strip_invocation
+from bot.unprompted import EOM_LINES
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
 # instant reactions to a bare "하이 윤수" (user-specified feel), no LLM call
 GREETINGS = ("왜", "왜 이년아.", "왜 이씨1발아", "왜 날 부름", "뭐", "왜 불러 시1발", "ㅇ")
+# when an Eternal Return lookup can't be done (unknown nickname, site not answering...) 윤수 just doesn't feel like it:
+# never an error message, never a mention of the site
+ER_REFUSALS = ("싫음", "귀찮음", "니가 직접 봐라", "알아서 찾아봐라", "내가 왜", "나중에", "다음에", "안 함 ㅅㄱ", "ㅇㅇ 싫음",
+               "꺼져", "귀찮다 니가 봐", "ㅅㄱ")
+if TYPE_CHECKING:
+    from bot.er.service import ErResult
 log = logging.getLogger("yunsoo.responder")
 _URL_RE = re.compile(r"https?://\S+")
 
 
 def is_bare_invocation(texts: list[str]) -> bool:
     """True when the batch is just one '하이 윤수' with nothing else said."""
-    return len(texts) == 1 and is_invocation(texts[0]) and not strip_invocation(texts[0]).strip(" ~!.,?")
+    return len(texts) == 1 and is_called(texts[0]) and not strip_invocation(texts[0]).strip(" ~!.,?")
 
 
 def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str | None:
@@ -67,6 +76,7 @@ class Outcome:
     reply_to_id: int | None = None  # Discord message to reply to (ties the answer to one person)
     reaction: str | None = None     # emoji to react to that message with
     learn: str | None = None        # fact a friend taught/corrected, to store
+    files: list[tuple[str, bytes]] = field(default_factory=list)  # images to post (stat cards)
 
 
 class Responder:
@@ -78,9 +88,10 @@ class Responder:
         self._rng = rng or random.Random()
         self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0}
 
-    def _call(self, history: list[ChatLine], farewell: bool) -> LLMReply | None:
+    def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
-        system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng)
+        system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
+                                      unprompted=unprompted)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         for attempt in range(2):
             self.stats["calls"] += 1
@@ -215,6 +226,64 @@ class Responder:
         if ans.source:
             msgs.append(f"출처: <{ans.source}>")
         return Outcome(msgs, None, False)
+
+    def er_refusal(self) -> Outcome:
+        return Outcome([self._rng.choice(ER_REFUSALS)], None, False)
+
+    def answer_er(self, history: list[ChatLine], subjects: list[tuple[str, "ErResult"]]) -> Outcome:
+        """Eternal Return stat cards are posted as images; this adds 윤수's take on them (tease the bad, grudgingly
+        credit the good). The cards go out even when the commentary can't be written."""
+        files = [f for _, r in subjects for f in r.files]
+        head = (
+            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 이터널 리턴 전적을 보여달라고 해서 "
+            "전적 이미지는 이미 올렸다. 아래 [전적 자료]를 보고 윤수답게 한마디 평가해라.\n"
+            "- 이미지에 숫자가 다 나와 있다. 숫자를 줄줄 읊지 말고 눈에 띄는 것 1~2개만 콕 집어서 말해라.\n"
+            "- 못했으면 놀려라 (승률·순위가 낮다, 데스가 많다, KDA·딜량이 낮다). 윤수식 딴지와 욕을 섞되 친구 사이 장난 수준으로.\n"
+            "- 잘했으면 칭찬하되 윤수답게 무심하게 인정해라 (\"ㅅㅂ 잘하네\", \"인정\"). 오버해서 띄워주지 마라.\n"
+            "- 플레이타임이면: 많이 했으면 한심하다는 듯, 적으면 요즘 안 하네 식으로.\n"
+            "- 조회 대상이 질문한 사람과 다른 친구면 그 친구를 놀리거나 칭찬해라 (이름을 불러도 된다).\n"
+            "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운·존댓말 금지. 자료에 없는 건 지어내지 마라.\n"
+            '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
+        facts = "\n\n".join(f"[{label} / 닉네임 {r.nickname}]\n{r.facts}" for label, r in subjects)
+        system = "\n\n".join([head, *voice_head(self._data, self._rng),
+                              *voice_tail(self._data, self._index, retrieval_query(history))])
+        prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[전적 자료]\n{facts}\n\n▶ 윤수로서 평가 한마디 해라."
+        self.stats["calls"] += 1
+        try:
+            r = self._provider.generate(system, prompt)
+        except LLMRateLimited:
+            self.stats["rate_limited"] += 1
+            return Outcome([QUOTA_MESSAGE], None, True, files=files)
+        except (LLMBlocked, LLMUnavailable) as e:
+            log.warning("ER commentary failed, cards only: %s", e)
+            return Outcome([], None, False, files=files)
+        messages = []
+        if r.reply:
+            messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+        return Outcome(messages[:2], None, False, files=files)
+
+    def unprompted(self, kind: str, history: list[ChatLine]) -> Outcome:
+        """Something to drop into the channel unasked. Anything that can't be done falls back to a duck or an 엄."""
+        s = self._data.settings
+        if kind == "duck" and s.get("emoji_enabled", True):
+            return Outcome([_DUCK], None, False)
+        if kind == "gif" and s.get("gif_enabled") and self._data.gifs:
+            gifs = list(self._data.gifs.values())
+            pick = self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]
+            return Outcome([], pick["url"], False)
+        if kind == "line":
+            try:
+                r = self._call(history, farewell=False, unprompted=True)
+            except LLMRateLimited:
+                self.stats["rate_limited"] += 1
+                r = None
+            if r is not None and r.reply:
+                messages, _ = self._clean_messages(r.messages)
+                if messages:
+                    return Outcome(messages[:2], None, False)
+            if s.get("emoji_enabled", True):
+                return Outcome([_DUCK], None, False)
+        return Outcome([self._rng.choice(EOM_LINES)], None, False)
 
     def greet(self) -> Outcome:
         return Outcome([self._rng.choice(GREETINGS)], None, False)

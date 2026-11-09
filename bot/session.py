@@ -23,6 +23,7 @@ class ChannelSession:
         self._pending: list[int] = []
         self._last_msg = 0.0
         self._deadline = 0.0
+        self._quiet_end = False  # opened by the bot's own unprompted post and nobody has answered yet
         self._direct = False  # someone spoke to the bot itself: answer without the usual gap
         self._immediate = False  # the call that opens a session is answered without waiting
         self.start_id: int | None = None  # message that opened the current session
@@ -34,6 +35,7 @@ class ChannelSession:
         now = self._clock()
         if direct:
             self._direct = True
+        self._quiet_end = False  # a person said something: this is a real conversation now
         self._immediate = not self.active and invoked
         if self._immediate:
             self.start_id = msg_id
@@ -70,6 +72,20 @@ class ChannelSession:
             self._first_pending = self._first_pending if self._pending else self._clock()
             self._pending = list(ids) + self._pending
 
+    def open_unprompted(self, timeout_range: tuple[float, float] = (180.0, 300.0)) -> None:
+        """The bot just said something unasked. Stay open briefly so a reply gets a real answer; if nobody bites,
+        the session closes silently (ends_quietly) instead of saying goodbye to nobody."""
+        self.active = True
+        self.start_id = None
+        self._pending = []
+        self._immediate = False
+        self._direct = False
+        self._quiet_end = True
+        self._deadline = self._clock() + self._rng.uniform(*timeout_range)
+
+    def ends_quietly(self) -> bool:
+        return self._quiet_end
+
     def is_expired(self) -> bool:
         return self.active and self._clock() >= self._deadline
 
@@ -78,6 +94,7 @@ class ChannelSession:
         self._pending = []
         self._immediate = False
         self._direct = False
+        self._quiet_end = False
 
     def mark_replied(self) -> None:
         self._last_reply = self._clock()

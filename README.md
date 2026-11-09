@@ -44,3 +44,19 @@ ssh yunsoo-vps 'bash -s' < deploy/install.sh
 
 코드만 바뀌었으면 push 후 마지막 줄만 다시 실행. 로그: `ssh yunsoo-vps 'journalctl -u yunsoo-bot -f'`.
 서버에서 배운 내용은 서버의 `persona_data/learned.jsonl`, `disliked.json`에 쌓인다 — 로컬에서 `persona_data/`를 다시 올릴 때 덮어쓰지 않게 주의.
+
+## 이터널 리턴 전적 (dak.gg)
+
+`하이 윤수` 대화 중에 "이리 내 전적 어때", "이터리 티어 몇임", "이리 얼마나 했지", "이리 모스트 뭐임", "이리 듀오 누구랑 많이 함"처럼
+**게임 이름 + 조회 표현**이 같이 있으면 dak.gg(`er.dakgg.io`, 키 없음)에서 가져와 이미지 카드로 올리고 윤수 말투로 한마디 한다.
+조회가 안 되거나 닉네임을 모르면 에러 말투 없이 귀찮다는 듯 거절한다.
+
+- 닉네임 연결: `persona_data/er_players.json` (깃에 안 올라감)
+  `[{"discord_id": 123, "name": "김성준", "nicknames": ["좝살떡"], "aliases": ["성준"]}]`
+- 카드 한글 폰트: 서버는 `fonts-nanum` (deploy/install.sh 가 설치), 윈도우는 맑은 고딕.
+- 비공식 API라 dak.gg 가 바꾸면 멈출 수 있음. 이미지·이름 데이터는 `cache/er/` 에 캐시.
+
+## 먼저 말 걸기
+
+호출 없이도 평균 2~3시간에 한 번(새벽 1~9시 제외) 🦆 / 엄 / GIF / 한마디를 던지고, 3~5분 동안 누가 받으면 이어서 대화한다.
+아무도 안 받으면 작별 인사 없이 조용히 닫힌다. 끄려면 `persona_data/settings.json` 에 `"unprompted_enabled": false`.

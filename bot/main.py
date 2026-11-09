@@ -1,5 +1,6 @@
 """Discord entry point: python -m bot.main"""
 import asyncio
+import io
 import logging
 import os
 import random
@@ -19,7 +20,12 @@ from bot.session import ChannelSession
 from bot.settings import save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
-from bot.trigger import is_dismissal, is_invocation, mentions_bot, strip_invocation
+from bot.unprompted import UnpromptedSchedule, choose_kind
+from bot.er.client import DakClient, ErError
+from bot.er.intent import ErPlayers, detect_er_request
+from bot.er.render import RenderError
+from bot.er.service import ErService
+from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
 from config import load_config
 from persona.build import _slug as gif_slug, load_blocklist
 from persona.sources import TENOR_RE
@@ -92,6 +98,7 @@ def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
 
 _BYE_RE = re.compile(r"ㅂㅂ|ㅃㅃ|ㅃㅇ|자러|간다|ㅅㄱ|꺼진다")
 RESUME_WINDOW_S = 600
+REAL_ACTIVE_S = 300  # real 윤수 spoke this recently -> "윤수야" is probably for him, not the bot
 
 
 def resume_plan(msgs: list[tuple[int, int, str, float]], bot_id: int, now: float,
@@ -105,7 +112,7 @@ def resume_plan(msgs: list[tuple[int, int, str, float]], bot_id: int, now: float
     if now - last_bot[3] > window_s or _BYE_RE.search(last_bot[2]):
         return None
     pending = [m[0] for m in msgs if m[3] > last_bot[3] and m[1] != bot_id]
-    start = next((m[0] for m in reversed(msgs) if m[1] != bot_id and m[3] <= last_bot[3] and is_invocation(m[2])), None)
+    start = next((m[0] for m in reversed(msgs) if m[1] != bot_id and m[3] <= last_bot[3] and is_called(m[2])), None)
     return start, pending
 
 
@@ -173,6 +180,10 @@ class YunsooBot(discord.Client):
         self._rng = random.Random()
         self.tree = app_commands.CommandTree(self)
         self._synced = False
+        self._unprompted: UnpromptedSchedule | None = None
+        self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
+        self.er_service: ErService | None = None
+        self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
 
     async def setup_hook(self) -> None:
         self.tree.add_command(self._settings_command())
@@ -274,14 +285,20 @@ class YunsooBot(discord.Client):
         except Exception:
             log.exception("reaction handling failed")
 
+    def _real_yunsoo_active(self, channel_id: int) -> bool:
+        """The real 윤수 spoke here a few minutes ago, so a bare "윤수야" is most likely meant for him."""
+        return time.time() - self._target_seen.get(channel_id, float("-inf")) < REAL_ACTIVE_S
+
     async def on_message(self, message: discord.Message) -> None:
+        if message.author.id == self.cfg.target_user_id:
+            self._target_seen[message.channel.id] = time.time()
         if message.author.id == self.cfg.target_user_id and message.guild is not None:
             asyncio.create_task(self._learn_from_target(message))
         guild_id = message.guild.id if message.guild else None
         if message.author.bot or not is_allowed(message.channel.id, guild_id, self.cfg.bot_channel_ids):
             return
         session = self.sessions.get(message.channel.id)
-        invoked = is_invocation(message.content)
+        invoked = is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
         if session is None:
             if not invoked:
                 return
@@ -322,6 +339,7 @@ class YunsooBot(discord.Client):
             line.new = m.id in new_ids
             line.session_start = m.id == start_id
             line.msg_id = m.id
+            line.author_id = m.author.id
             ref = m.reference.message_id if m.reference else None
             line.to_bot = m.author.id != self.user.id and (
                 ref in bot_msg_ids or self.user in m.mentions or mentions_bot(m.content or ""))
@@ -329,6 +347,9 @@ class YunsooBot(discord.Client):
         return lines
 
     async def _send(self, channel, outcome: Outcome, quote: bool = True) -> None:
+        files = getattr(outcome, "files", None)
+        if files:
+            await channel.send(files=[discord.File(io.BytesIO(data), filename=name) for name, data in files])
         usable = self._usable_emoji_ids()
         texts = [t for t in (strip_unusable_emojis(m, usable) for m in outcome.messages) if t]
         target = channel.get_partial_message(outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else None
@@ -359,11 +380,82 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("tick failed in channel %s", channel_id)
                     session.end()
+            try:
+                await self._maybe_unprompted()
+            except Exception:
+                log.exception("unprompted post failed")
             await asyncio.sleep(TICK_S)
+
+    async def _maybe_unprompted(self) -> None:
+        """Every couple of hours (never at night) drop a duck / 엄 / GIF / one-liner into a channel, then stay open
+        a few minutes in case somebody answers."""
+        if not self.data.settings.get("unprompted_enabled", True):
+            return
+        now = time.time()
+        if self._unprompted is None:
+            self._unprompted = UnpromptedSchedule(self._rng, now)
+            log.info("next unprompted post at %s", time.strftime("%H:%M", time.localtime(self._unprompted.next_at)))
+        if not self._unprompted.due(now):
+            return
+        self._unprompted.done(now)
+        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids))
+                    if c is not None and hasattr(c, "history")]
+        if not channels:
+            return
+        channel = self._rng.choice(channels)
+        session = self.sessions.get(channel.id)
+        if session is not None and session.active:
+            return  # already in a conversation here
+        last = [m async for m in channel.history(limit=1)]
+        if last and last[0].author.id == self.user.id:
+            return  # don't stack bot messages on top of each other
+        kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs))
+        history = await self._history(channel)
+        outcome = await asyncio.to_thread(self.responder.unprompted, kind, history)
+        await self._send(channel, outcome)
+        session = self.make_session()
+        session.open_unprompted()
+        session.mark_replied()
+        self.sessions[channel.id] = session
+        log.info("unprompted %s in %s: %s %s", kind, channel.id, outcome.messages, outcome.gif or "")
+
+    def _er_request(self, history: list[ChatLine]):
+        """An explicit Eternal Return stats request in the newest messages (None = just chat)."""
+        if self.er_players is None or self.er_service is None:
+            return None
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            req = detect_er_request(line.text, line.author_id, self.er_players)
+            if req is not None:
+                return req, line
+        return None
+
+    async def _answer_er(self, history: list[ChatLine], found) -> Outcome:
+        """Look the player(s) up, post the cards, add 윤수's take. Anything that goes wrong is just a shrug."""
+        req, line = found
+        if req.unresolved or not req.targets:
+            log.info("ER request without a known player: %s", line.text[:40])
+            return self.responder.er_refusal()
+        subjects = []
+        for target in req.targets:
+            try:
+                result = await asyncio.to_thread(self.er_service.lookup, req.view, target.nicknames[0])
+                subjects.append((target.name, result))
+            except (ErError, RenderError) as e:
+                log.warning("ER %s lookup for %s failed: %s", req.view, target.nicknames[0], e)
+            except Exception:
+                log.exception("ER %s lookup for %s crashed", req.view, target.nicknames[0])
+        if not subjects:
+            return self.responder.er_refusal()
+        log.info("ER %s for %s", req.view, [r.nickname for _, r in subjects])
+        return await asyncio.to_thread(self.responder.answer_er, history, subjects)
 
     async def _step(self, channel_id: int, session: ChannelSession) -> None:
         channel = self.get_channel(channel_id)
         if channel is None:
+            return
+        if session.is_expired() and session.ends_quietly():
+            session.end()  # an unprompted post nobody answered: no goodbye to nobody
+            log.info("unprompted conversation closed quietly in %s", channel_id)
             return
         if session.is_expired():
             outcome = await asyncio.to_thread(self.responder.farewell,
@@ -386,8 +478,12 @@ class YunsooBot(discord.Client):
             session.end()
             log.info("session ended (dismissed) in %s", channel_id)
             return
+        er_request = self._er_request(history)
         if is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
+        elif er_request is not None:
+            async with channel.typing():  # fetching from dak.gg and drawing the cards takes a few seconds
+                outcome = await self._answer_er(history, er_request)
         elif question is not None:
             started = time.monotonic()
             async with channel.typing():  # web search takes a few seconds
@@ -413,7 +509,7 @@ class YunsooBot(discord.Client):
                 log.info("learned a fact: %s", outcome.learn)
         quote = needs_reply_quote(history, outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else False
         await self._send(channel, outcome, quote)
-        if outcome.messages or outcome.gif:
+        if outcome.messages or outcome.gif or getattr(outcome, "files", None):
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:
             session.end()
@@ -433,6 +529,8 @@ def main() -> None:
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
     bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
     bot.facts = FactStore(cfg.persona_dir / "facts.json")
+    bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names())
+    bot.er_service = ErService(DakClient())
     bot.run(cfg.discord_token, log_handler=None)
 
 

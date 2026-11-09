@@ -3,3 +3,4 @@ python-dotenv>=1.0
 google-genai>=1.0
 anthropic>=2.0
 pytest>=8
+Pillow>=10

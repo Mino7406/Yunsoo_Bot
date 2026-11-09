@@ -169,3 +169,139 @@ def test_is_direct_to_bot():
     assert is_direct_to_bot(reply, bot) and is_direct_to_bot(mention, bot)
     assert not is_direct_to_bot(other, bot) and not is_direct_to_bot(plain, bot)
     assert not is_direct_to_bot(NS(content="그냥"), bot)   # nothing attached at all
+
+
+def _unprompted_bot(last_author_id):
+    import asyncio
+    import random
+    from types import SimpleNamespace as NS
+    from bot.llm import LLMReply
+    from bot.main import YunsooBot
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from bot.session import ChannelSession
+    from bot.unprompted import UnpromptedSchedule
+    from config import load_config
+    from tests.test_persona import data
+    from tests.test_responder import Fake
+
+    sent = []
+
+    class Typing:
+        async def __aenter__(self): return None
+        async def __aexit__(self, *a): return False
+
+    async def send(text, **kw):
+        sent.append(text)
+
+    async def history(limit=1):
+        for m in [NS(id=1, author=NS(id=last_author_id, bot=False, display_name="철수", name="철수"), content="점심 뭐냐", attachments=[], stickers=[],
+                     embeds=[], reference=None, mentions=[], created_at=NS(timestamp=lambda: 0.0))][:limit]:
+            yield m
+
+    channel = NS(id=5, typing=lambda: Typing(), send=send, history=history, get_partial_message=lambda i: None)
+    d = data()
+    d.settings.update(emoji_enabled=True, gif_enabled=False, unprompted_enabled=True)
+    responder = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["배고픔"], None)), rng=random.Random(0))
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), responder, lambda: ChannelSession(), data=d, store=None)
+    bot._connection.user = NS(id=7, mentioned_in=lambda m: False)
+    bot.get_channel = lambda i: channel if i == 5 else None
+    bot.get_emoji = lambda i: None
+    bot._unprompted = UnpromptedSchedule(random.Random(0), now=0.0)
+    bot._unprompted.next_at = 0.0          # due now
+    bot._unprompted.due = lambda now: True
+    bot._rng = random.Random(3)
+    return bot, sent, asyncio
+
+
+def test_unprompted_post_is_sent_and_opens_a_quiet_session():
+    bot, sent, asyncio = _unprompted_bot(last_author_id=2)
+    asyncio.run(bot._maybe_unprompted())
+    assert len(sent) == 1
+    s = bot.sessions[5]
+    assert s.active and s.ends_quietly()
+
+
+def test_unprompted_does_not_stack_on_its_own_message():
+    bot, sent, asyncio = _unprompted_bot(last_author_id=7)
+    asyncio.run(bot._maybe_unprompted())
+    assert sent == [] and 5 not in bot.sessions
+
+
+def test_unprompted_skips_a_channel_already_in_conversation():
+    bot, sent, asyncio = _unprompted_bot(last_author_id=2)
+    from bot.session import ChannelSession
+    s = bot.sessions[5] = ChannelSession()
+    s.on_human_message(9, invoked=True)
+    asyncio.run(bot._maybe_unprompted())
+    assert sent == []
+
+
+def _er_bot(speaker_id=2, sent=None, lookup=None):
+    import random
+    from types import SimpleNamespace as NS
+    from bot.er.intent import ErPlayers
+    from bot.er.service import ErResult
+    from bot.llm import LLMReply
+    from bot.main import YunsooBot
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from bot.session import ChannelSession
+    from config import load_config
+    from tests.test_persona import data
+    from tests.test_responder import Fake
+
+    d = data()
+    responder = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["ㅅㅂ 잘하네"], None)), rng=random.Random(0))
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), responder, lambda: ChannelSession(), data=d, store=None)
+    bot.er_players = ErPlayers.from_rows([{"discord_id": 2, "name": "김성준", "nicknames": ["좝살떡"]}], people_names=["김민호"])
+
+    class Svc:
+        calls = []
+        def lookup(self, view, nick):
+            Svc.calls.append((view, nick))
+            if lookup is not None:
+                raise lookup
+            return ErResult(view, nick, [("er_recent.png", b"PNG")], f"{nick} 최근 20판: 승률 60%")
+    bot.er_service = Svc()
+    return bot, Svc, speaker_id
+
+
+def _er_history(text, author_id):
+    from bot.persona import ChatLine
+    return [ChatLine("김성준", text, "human", new=True, msg_id=1, author_id=author_id)]
+
+
+def test_er_request_found_in_new_messages_only():
+    bot, _, _ = _er_bot()
+    assert bot._er_request(_er_history("이리 내 전적 어때", 2)) is not None
+    assert bot._er_request(_er_history("이리 와", 2)) is None
+    old = _er_history("이리 내 전적 어때", 2)
+    old[0].new = False
+    assert bot._er_request(old) is None
+    bot.er_service = None
+    assert bot._er_request(_er_history("이리 내 전적 어때", 2)) is None      # feature off
+
+
+def test_er_answer_looks_up_the_speakers_nickname_and_attaches_cards():
+    import asyncio
+    bot, Svc, _ = _er_bot()
+    h = _er_history("이리 내 전적 어때", 2)
+    out = asyncio.run(bot._answer_er(h, bot._er_request(h)))
+    assert Svc.calls == [("recent", "좝살떡")]
+    assert out.files == [("er_recent.png", b"PNG")] and out.messages == ["ㅅㅂ 잘하네"]
+
+
+def test_er_failure_or_unknown_player_is_a_shrug():
+    import asyncio
+    from bot.er.client import ErError
+    from bot.responder import ER_REFUSALS
+    bot, _, _ = _er_bot(lookup=ErError("unavailable", "down"))
+    h = _er_history("이리 내 전적 어때", 2)
+    out = asyncio.run(bot._answer_er(h, bot._er_request(h)))
+    assert out.files == [] and out.messages[0] in ER_REFUSALS
+    bot, Svc, _ = _er_bot()
+    Svc.calls.clear()
+    h = _er_history("이리 내 전적 어때", 777)          # speaker has no Eternal Return nickname on file
+    out = asyncio.run(bot._answer_er(h, bot._er_request(h)))
+    assert Svc.calls == [] and out.messages[0] in ER_REFUSALS

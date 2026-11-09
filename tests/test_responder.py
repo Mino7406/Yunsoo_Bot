@@ -1,6 +1,6 @@
 import random
 
-from bot.llm import LLMBlocked, LLMRateLimited, LLMReply
+from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable
 from bot.persona import ChatLine, ExampleIndex
 from bot.responder import QUOTA_MESSAGE, Responder
 from tests.test_persona import data
@@ -340,3 +340,44 @@ def test_game_answer_drops_quoted_english_but_keeps_names():
     assert _plain_chat_line("아비게일은 버프임Abigail is underperforming across most metrics. 확인해라") == "아비게일은 버프임 확인해라"
     assert _plain_chat_line("다음은 Warframe: Tau (December 2026)임") == "다음은 Warframe: Tau (December 2026)임"
     assert _plain_chat_line("Icebind 같이 들어옴") == "Icebind 같이 들어옴"
+
+
+def _er_result(view="recent", nick="좝살떡", facts="좝살떡 최근 20판: 승률 60%, 평균 1.4등", files=(("er_recent.png", b"PNG"),)):
+    from bot.er.service import ErResult
+    return ErResult(view, nick, list(files), facts)
+
+
+def test_er_answer_attaches_the_cards_and_comments_in_voice():
+    p = Fake(LLMReply(True, ["ㅅㅂ 이건 좀 잘하네", "근데 데스 9번은 뭐냐"], None))
+    out = responder(p).answer_er(_game_history(), [("김성준", _er_result())])
+    assert out.files == [("er_recent.png", b"PNG")]
+    assert out.messages == ["ㅅㅂ 이건 좀 잘하네", "근데 데스 9번은 뭐냐"]
+    prompt = p.prompts[0]
+    assert "좝살떡 최근 20판: 승률 60%" in prompt and "김성준" in prompt and "윤수봇(너): 왜" in prompt
+
+
+def test_er_answer_is_two_lines_at_most_and_plain():
+    p = Fake(LLMReply(True, ["- **잘하네** https://dak.gg/x", "근데 좀 거슬림 🦆", "세번째"], None))
+    out = responder(p).answer_er(_game_history(), [("김성준", _er_result())])
+    assert out.messages == ["잘하네", "근데 좀 거슬림"][:2]
+
+
+def test_er_answer_without_commentary_when_model_fails_still_sends_cards():
+    out = responder(Fake(LLMUnavailable("x"))).answer_er(_game_history(), [("김성준", _er_result())])
+    assert out.files and out.messages == []
+    out = responder(Fake(LLMReply(False, [], None))).answer_er(_game_history(), [("김성준", _er_result())])
+    assert out.files and out.messages == []
+
+
+def test_er_answer_quota():
+    out = responder(Fake(LLMRateLimited("q"))).answer_er(_game_history(), [("김성준", _er_result())])
+    assert out.messages == [QUOTA_MESSAGE] and out.files and out.end_session
+
+
+def test_er_refusal_is_a_plain_shrug_never_an_error_message():
+    from bot.responder import ER_REFUSALS
+    outs = {responder(Fake()).er_refusal().messages[0] for _ in range(1)}
+    assert outs <= set(ER_REFUSALS)
+    bad = ("dak", "에러", "오류", "안 열", "서버", "실패", "닉네임")
+    assert not any(b in r for r in ER_REFUSALS for b in bad)
+    assert responder(Fake()).er_refusal().files == []

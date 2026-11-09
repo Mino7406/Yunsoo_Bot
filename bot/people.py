@@ -29,6 +29,9 @@ class People:
         p = self._by_id.get(discord_id)
         return p.name if p else fallback
 
+    def names(self) -> list[str]:
+        return [p.name for p in self._by_id.values()]
+
     def roster_text(self) -> str:
         lines = []
         for p in self._by_id.values():
