@@ -7,6 +7,7 @@ import random
 import re
 import sys
 import time
+from pathlib import Path
 from collections.abc import Callable
 
 import discord
@@ -25,7 +26,7 @@ from bot.flow import FlowTracker
 from bot.ime import ImeFixer
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
-from bot.er.intent import ErPlayers, ErRequest, detect_er_request
+from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer
 from bot.er.render import RenderError
 from bot.er.service import ErService
@@ -102,6 +103,7 @@ def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
 
 _BYE_RE = re.compile(r"ㅂㅂ|ㅃㅃ|ㅃㅇ|자러|간다|ㅅㄱ|꺼진다")
 RESUME_WINDOW_S = 600
+ER_CONTEXT_S = 600  # a stats follow-up without the game name still counts this long after the last one
 REAL_ACTIVE_S = 300  # real 윤수 spoke this recently -> "윤수야" is probably for him, not the bot
 
 
@@ -135,7 +137,7 @@ def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
     for l in lines:
         if l.kind == "bot":
             continue
-        if is_dismissal(l.text) or detect_info_question(strip_invocation(l.text)) is not None:
+        if is_dismissal(l.text, l.to_bot) or detect_info_question(strip_invocation(l.text)) is not None:
             return True
         if er_players is not None and detect_er_request(l.text, l.author_id, er_players) is not None:
             return True
@@ -178,9 +180,13 @@ def fix_typing(text: str) -> str:
     return _IME.fix(text) if _IME is not None and text else text
 
 
+def _is_gif(attachment) -> bool:
+    return (getattr(attachment, "content_type", "") or "") == "image/gif" or (getattr(attachment, "filename", "") or "").lower().endswith(".gif")
+
+
 def _message_text(m: discord.Message) -> str:
     parts = [fix_typing(m.content)] if m.content else []
-    parts += ["[사진/파일]" for _ in m.attachments]
+    parts += ["[GIF]" if _is_gif(a) else "[사진/파일]" for a in m.attachments]
     parts += [f"[스티커:{s.name}]" for s in m.stickers]
     return " ".join(parts) or "[임베드]"
 
@@ -211,6 +217,7 @@ class YunsooBot(discord.Client):
         self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
         self._friend_tracker = FriendChatTracker()  # spots exchanges between friends themselves
         self.friends: FriendChatStore | None = None  # where those exchanges are kept (reference only)
+        self._er_at: dict[int, float] = {}  # channel -> when Eternal Return stats were last asked for
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
 
     async def setup_hook(self) -> None:
@@ -381,7 +388,7 @@ class YunsooBot(discord.Client):
                 if urls and describe is not None:
                     self._captions[m.id] = [await asyncio.to_thread(describe, u) for u in urls]
             if m.id in self._captions:
-                text = with_captions("" if text in ("[사진/파일]", "[임베드]") else text, self._captions[m.id])
+                text = with_captions("" if text in ("[사진/파일]", "[GIF]", "[임베드]") else text, self._captions[m.id])
             line = to_chat_line(m.author.id, self._name(m.author), text, self.user.id, self.cfg.target_user_id)
             line.new = m.id in new_ids
             line.session_start = m.id == start_id
@@ -496,7 +503,7 @@ class YunsooBot(discord.Client):
         if target.discord_id == asker_line.author_id:
             return f"{target.name} (질문한 본인)"
         if target.discord_id == self.cfg.target_user_id:
-            return f"{target.name} (너의 본체: 네가 흉내 내는 진짜 윤수)"
+            return f"{target.name} (이건 바로 너 자신의 전적이다: 남 얘기가 아니라 네가 한 판들이다)"
         return target.name
 
     async def _nickname_followup(self, channel_id: int, history: list[ChatLine]) -> Outcome | None:
@@ -535,13 +542,20 @@ class YunsooBot(discord.Client):
             return self.responder.er_nick_unknown()
         return None
 
-    def _er_request(self, history: list[ChatLine]):
+    def _game_chat(self, history: list[ChatLine], channel_id: int) -> bool:
+        """Has this chat just been about Eternal Return? Then "어제자 니 전적도 보여줘" needs no game name."""
+        if time.time() - self._er_at.get(channel_id, float("-inf")) < ER_CONTEXT_S:
+            return True
+        return any(_GAME_WORD_RE.search(l.text) for l in history[-8:] if l.kind != "bot")
+
+    def _er_request(self, history: list[ChatLine], channel_id: int = 0):
         """An explicit Eternal Return stats request in the newest messages (None = just chat)."""
         if self.er_players is None or self.er_service is None:
             return None
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            req = detect_er_request(line.text, line.author_id, self.er_players)
+            req = detect_er_request(line.text, line.author_id, self.er_players, context_game=self._game_chat(history, channel_id))
             if req is not None:
+                self._er_at[channel_id] = time.time()
                 return req, line
         return None
 
@@ -557,7 +571,7 @@ class YunsooBot(discord.Client):
         subjects = []
         for target in req.targets:
             try:
-                result = await asyncio.to_thread(self.er_service.lookup, req.view, target.nicknames[0])
+                result = await asyncio.to_thread(self.er_service.lookup, req.view, target.nicknames[0], req.day)
                 subjects.append((self._er_label(target, line), result))
             except (ErError, RenderError) as e:
                 log.warning("ER %s lookup for %s failed: %s", req.view, target.nicknames[0], e)
@@ -589,7 +603,7 @@ class YunsooBot(discord.Client):
         history = await self._history(channel, frozenset(batch), session.start_id)
         new_texts = [l.text for l in history if l.new]
         question = detect_info_question(" ".join(strip_invocation(t) for t in new_texts))
-        if any(is_dismissal(t) for t in new_texts):
+        if any(is_dismissal(l.text, l.to_bot) for l in history if l.new and l.kind != "bot"):
             # "이제 꺼져": say bye in 윤수's voice and leave the conversation
             async with channel.typing():
                 outcome = await asyncio.to_thread(self.responder.farewell, history)
@@ -598,7 +612,7 @@ class YunsooBot(discord.Client):
             log.info("session ended (dismissed) in %s", channel_id)
             return
         nick_reply = await self._nickname_followup(channel_id, history)
-        er_request = self._er_request(history)
+        er_request = self._er_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
         if nick_reply is not None:
             outcome = nick_reply
@@ -643,6 +657,15 @@ class YunsooBot(discord.Client):
         log.info("replied %d msg(s), gif=%s; stats %s", len(outcome.messages), bool(outcome.gif), self.responder.stats)
 
 
+def _examples_signature(path: Path) -> str:
+    """Changes whenever examples.jsonl does, so a stale search index is never reused."""
+    try:
+        st = path.stat()
+        return f"{st.st_size}:{st.st_mtime_ns}"
+    except OSError:
+        return "none"
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -650,7 +673,8 @@ def main() -> None:
     if not cfg.discord_token:
         sys.exit(".env 에 DISCORD_TOKEN 을 넣어 주세요.")
     data = PersonaData.load(cfg.persona_dir)
-    index = ExampleIndex(data.examples)
+    sig = _examples_signature(cfg.persona_dir / "examples.jsonl")
+    index = ExampleIndex.cached(data.examples, data.n_base_examples, Path("cache") / "example_index.pkl", sig)
     responder = Responder(data, index, make_provider(cfg))
     store = LearnedStore(cfg.persona_dir / "learned.jsonl", index, load_blocklist())
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
@@ -660,7 +684,7 @@ def main() -> None:
     bot.er_service = ErService(DakClient())
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
     global _IME
-    _IME = ImeFixer.from_examples(data.examples)
+    _IME = ImeFixer.cached(data.examples[:data.n_base_examples], Path("cache") / "ime.pkl", sig)
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())
     data.friend_chats = bot.friends.snippets
     bot.run(cfg.discord_token, log_handler=None)

@@ -16,7 +16,7 @@ from persona.sources import TENOR_RE
 LIKE_EMOJI = frozenset({"👍", "🦆", "😂", "🤣", "💯", "👏"})
 DISLIKE_EMOJI = frozenset({"👎"})
 MAX_DISLIKED = 50
-_MARKER_PREFIXES = ("[사진/파일]", "[스티커:", "[임베드]", "[첨부:")
+_MARKER_PREFIXES = ("[사진/파일]", "[GIF]", "[스티커:", "[임베드]", "[첨부:")
 
 
 def reaction_kind(emoji: str) -> Literal["like", "dislike"] | None:

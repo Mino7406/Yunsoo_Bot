@@ -7,6 +7,7 @@ from bot.er.client import DakClient, ErError
 from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary)
 
 PLAYTIME_DAYS = 7
+DAYS = {"today": (0, "오늘"), "yesterday": (1, "어제"), "2days": (2, "그제")}  # key -> (days back, label)
 
 
 class ErAssets:
@@ -71,24 +72,38 @@ class ErService:
             raise
         return name.strip() or None
 
-    def lookup(self, view: str, nickname: str) -> ErResult:
+    def lookup(self, view: str, nickname: str, day: str | None = None) -> ErResult:
         """Raises ErError (notfound / unavailable) or render.RenderError; the caller turns that into a shrug."""
+        if view == "recent":
+            return self._recent(nickname, day)
         return getattr(self, f"_{view}")(nickname)
 
     # --- views --------------------------------------------------------------------------------------------------
-    def _recent(self, nick: str) -> ErResult:
-        matches = [parse_match(m) for m in self._c.matches(nick, 1).get("matches", [])]
-        summary = match_summary(matches)
+    def _recent(self, nick: str, day: str | None = None) -> ErResult:
+        now = self._now()
         names = self._assets.char_name
-        png = render.render_recent(nick, matches, summary, self._assets, self._now())
-        lines = [f"{nick} 최근 {summary.n}판: 승률 {summary.win_rate * 100:.0f}% ({summary.wins}승), 평균 {summary.avg_rank:.1f}등, "
+        if day:
+            offset, label = DAYS[day]
+            target = (now - timedelta(days=offset)).date()
+            since = datetime.combine(target, datetime.min.time(), KST).strftime("%Y-%m-%dT%H:%M:%S.000%z")
+            matches = [m for m in map(parse_match, self._c.matches_since(nick, since))
+                       if m.started is not None and m.started.astimezone(KST).date() == target]
+            if not matches:
+                return ErResult("recent", nick, [], f"{nick}: {label}는 한 판도 안 했음 (기록 없음)")
+            period, limit = label, 8
+        else:
+            matches = [parse_match(m) for m in self._c.matches(nick, 1).get("matches", [])]
+            period, limit = "최근", 5
+        summary = match_summary(matches)
+        png = render.render_recent(nick, matches, summary, self._assets, now, period=period, limit=limit)
+        lines = [f"{nick} {period} {summary.n}판: 승률 {summary.win_rate * 100:.0f}% ({summary.wins}승), 평균 {summary.avg_rank:.1f}등, "
                  f"평균 KDA {summary.avg_kda:.2f}, 평균 딜량 {summary.avg_damage:,.0f}"]
-        for m in matches[:5]:
+        for m in matches[:limit]:
             lines.append(f"- {m.mode_name} {_winloss(m)} {m.rank}등 {names(m.character_id)} "
                          f"TK/K/A {m.tk}/{m.k}/{m.a} 데스 {m.deaths} 딜량 {m.damage:,} KDA {m.kda:.2f}")
         if matches:
             worst = max(matches[:20], key=lambda m: m.deaths)
-            lines.append(f"최근 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")
+            lines.append(f"{period} 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")
         return ErResult("recent", nick, [("er_recent.png", png)], "\n".join(lines))
 
     def _season(self, nick: str) -> ErResult:

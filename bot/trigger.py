@@ -24,27 +24,58 @@ def strip_invocation(text: str) -> str:
 _DISMISS_RE = re.compile(r"꺼1?져(?!\s*있)|꺼지셈|ㄲㅈ|이제\s*가라|저리\s*가")
 
 
-def is_dismissal(text: str) -> bool:
-    return bool(_DISMISS_RE.search(text))
+# more polite or roundabout ways ("윤수씨 잠깐 나가있어", "좀 빠져", "조용히 해"). Between friends these words are everyday talk,
+# so they only count when the message is addressed to the bot (its name used as a call, or a reply to it).
+_DISMISS_BROAD_RE = re.compile(
+    r"나가\s?(?:있어|있으|있자|있을래|라|줘|주세요|봐|요)|나가\s?있|빠져(?!\s?있)|빠지(?:라|셈|렴|세요|줘)|조용히\s?(?:해|하셈|좀|하라)|"
+    r"입\s?닥|닥쳐|그만\s?(?:해|하셈|하라|하자)|비켜|사라져|좀\s?나가|(?:저리|좀|잠깐)\s?가\s?있")
+
+
+def is_dismissal(text: str, addressed: bool = False) -> bool:
+    """Being sent away. "꺼져" and friends always count; the wider wording only when it is said to the bot."""
+    text = text or ""
+    if _DISMISS_RE.search(text):
+        return True
+    return bool(_DISMISS_BROAD_RE.search(text)) and (addressed or is_called(text))
 
 
 _NAME_RE = re.compile("|".join(NICKNAMES))
 
 
+_REAL_REF_RE = re.compile(r"(?:진짜|찐|본체|원본)\s?(?:우\s?|엄\s?)?윤수|윤수\s?본체")
+_REAL_BEFORE_RE = re.compile(r"(?:진짜|찐|본체|원본)\s?(?:우\s?|엄\s?)?$")
+_ABOUT_AFTER_RE = re.compile(r"(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나|처럼|보다|만|까지|부터|라고|라는)")
+
+
+def refers_to_real(text: str) -> bool:
+    """"진짜 윤수씨", "본체 윤수": the real person, not the bot."""
+    return bool(_REAL_REF_RE.search(text or ""))
+
+
 def mentions_bot(text: str) -> bool:
-    """Any of the bot's names in the message ("윤수 안뇽") — during a conversation that means it's talking to the bot."""
-    return bool(_NAME_RE.search(text or ""))
+    """The bot's name used to speak to it ("윤수 안뇽", "윤수씨 경빈이잖아"). A name that is only talked about ("윤수가 어제",
+    "윤수한테 물어봐", "진짜 윤수씨 말로") is not a call."""
+    text = text or ""
+    if is_called(text):
+        return True
+    for m in _NAME_RE.finditer(text):
+        if _REAL_BEFORE_RE.search(text[max(0, m.start() - 6):m.start()]):
+            continue
+        if _ABOUT_AFTER_RE.match(text[m.end():]):
+            continue
+        return True
+    return False
 
 
 # --- being called without "하이": the way a person notices "아, 날 부르는구나" -------------------------------------
 _ALL = "|".join(NICKNAMES)
 _FILLER = r"(?:야|아|저기|혹시|ㅇㅇ|안녕|안뇽|ㅎㅇ|헬로|굿모닝|굿밤|하이)"
 # name (+ 야/아) + calling punctuation, then a word boundary ("윤수정" is another name, not a call)
-_CALL_START_RE = re.compile(rf"^\s*(?P<filler>(?:{_FILLER}[\s~!.,]*)*)(?P<name>{_ALL})(?P<voc>[야아]?)(?P<punct>[~!?.,]*)(?=\s|$)")
-_CALL_END_RE = re.compile(rf"\S\s+(?P<name>{_ALL})(?P<voc>[야아]?)[~!?.,]*\s*$")
+_CALL_START_RE = re.compile(rf"^\s*(?P<filler>(?:{_FILLER}[\s~!.,]*)*)(?P<name>{_ALL})(?P<voc>(?:씨|님|형|누나)?[야아]?)(?P<punct>[~!?.,]*)(?=\s|$)")
+_CALL_END_RE = re.compile(rf"\S\s+(?P<name>{_ALL})(?P<voc>(?:씨|님|형|누나)?[야아]?)[~!?.,]*\s*$")
 # attached particles / titles mean the name is being talked ABOUT ("윤수가", "윤수한테", "윤수봇이")
 _ABOUT_RE = re.compile(rf"(?:{_ALL})(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나|처럼|보다|만|까지|부터|라고|라는)")
-_ASKING_RE = re.compile(r"뭐|왜|어디|언제|누구|어케|어떻게|있냐|없냐|자냐|하냐|했냐|이냐|냐\??$|니\??$|\?|봐봐|봐라|와봐|알려|말해|해봐|ㄱ$|ㄱㄱ|하셈|보셈|좀")
+_ASKING_RE = re.compile(r"뭐|왜|어디|언제|누구|어케|어떻게|있냐|없냐|자냐|하냐|했냐|이냐|냐\??$|니\??$|\?|봐봐|봐라|와봐|알려|말해|해봐|ㄱ$|ㄱㄱ|하셈|보셈|좀|그만|빠져|비켜|나가|조용히|닥쳐|사라져")
 _PAST_RE = re.compile(r"어제|아까|저번|그때|예전|옛날|전에|했었|하더라|더라|했는데|하던")
 _DIRECT_MAX_REST = 14  # "윤수 뭐함" is to the bot; a long sentence after the name is usually about him
 _BOT_NAME_RE = re.compile(r"윤수봇(?![가-힣])(?!(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나))")

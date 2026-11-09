@@ -62,6 +62,7 @@ class PersonaData:
     people: People = field(default_factory=lambda: People([]))
     facts: list[str] = field(default_factory=list)  # corrections/facts friends taught the bot
     friend_chats: list[list[dict]] = field(default_factory=list)  # short friend-to-friend exchanges (reference only)
+    n_base_examples: int = 0  # how many of `examples` came from examples.jsonl (the rest were learned while running)
 
     @classmethod
     def load(cls, persona_dir: Path) -> "PersonaData":
@@ -75,9 +76,11 @@ class PersonaData:
             p = persona_dir / name
             return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
 
+        base_examples = jsonl("examples.jsonl")
         return cls(
             style_guide=(persona_dir / "style_guide.md").read_text(encoding="utf-8"),
-            examples=jsonl("examples.jsonl") + jsonl("learned.jsonl"),
+            examples=base_examples + jsonl("learned.jsonl"),
+            n_base_examples=len(base_examples),
             short_replies=js("short_replies.json", ["ㅇㅇ"]) or ["ㅇㅇ"],
             farewells=js("farewells.json", ["ㅂㅂ"]) or ["ㅂㅂ"],
             gifs=_favorite_gifs(jsonl("gifs.jsonl")) | _curated_gifs(),
@@ -126,7 +129,39 @@ def _example_query_text(example: dict) -> str:
     return " ".join(c["text"] for c in example["context"][-3:])
 
 
+INDEX_CACHE_VERSION = 1  # bump when the bigram/posting logic changes
+
+
 class ExampleIndex:
+    @classmethod
+    def cached(cls, examples: list[dict], n_base: int, path, signature: str) -> "ExampleIndex":
+        """The search index for the base examples is slow to build on a small server, so keep it on disk (keyed by the
+        examples file's signature). Examples learned since (the rest of the list) are added on top, which is quick."""
+        import pickle
+        idx = cls.__new__(cls)
+        loaded = False
+        try:
+            with open(path, "rb") as f:
+                saved = pickle.load(f)
+            if saved.get("v") == INDEX_CACHE_VERSION and saved.get("sig") == signature and saved.get("n") == n_base:
+                idx._examples = list(examples[:n_base])
+                idx._sizes, idx._postings, idx._pruned = saved["sizes"], saved["postings"], saved["pruned"]
+                loaded = True
+        except Exception:
+            loaded = False
+        if not loaded:
+            idx = cls(list(examples[:n_base]))
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "wb") as f:
+                    pickle.dump({"v": INDEX_CACHE_VERSION, "sig": signature, "n": n_base, "sizes": idx._sizes,
+                                 "postings": idx._postings, "pruned": idx._pruned}, f, protocol=pickle.HIGHEST_PROTOCOL)
+            except OSError:
+                pass
+        for e in examples[n_base:]:
+            idx.add(e)
+        return idx
+
     def __init__(self, examples: list[dict]):
         self._examples = examples
         self._sizes: list[int] = []
@@ -166,6 +201,8 @@ class ExampleIndex:
 
 
 _CAPTION_TAG_RE = re.compile(r"\[이미지:[^\]]*\]|\[이미지\]|\[스티커:[^\]]*\]")
+_GIF_TAG = "[GIF]"
+_GIF_LINK_RE = re.compile(r"https?://(?:www\.)?(?:tenor\.com/|klipy\.com/gifs/)\S+")
 _CUSTOM_EMOJI_TOKEN_RE = re.compile(r"<a?:\w+:\d+>")
 _UNICODE_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 
@@ -176,9 +213,44 @@ def is_emoji_only(text: str) -> bool:
         return False
     had_tag = bool(_CAPTION_TAG_RE.search(text))
     rest = _CAPTION_TAG_RE.sub(" ", text)
+    gifs = _GIF_LINK_RE.findall(rest) + ([_GIF_TAG] if _GIF_TAG in rest else [])  # a GIF is a reaction image, like a sticker
+    rest = _GIF_LINK_RE.sub(" ", rest).replace(_GIF_TAG, " ")
     emojis = _CUSTOM_EMOJI_TOKEN_RE.findall(rest) + _UNICODE_EMOJI_RE.findall(rest)
     rest = _UNICODE_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_TOKEN_RE.sub(" ", rest))
-    return not rest.strip() and (bool(emojis) or had_tag and "[스티커:" in text)
+    return not rest.strip() and (bool(emojis) or bool(gifs) or had_tag and "[스티커:" in text)
+
+
+_INTERJECTION_RE = re.compile(
+    r"^(?:아+|어+|오+|와+|헉+|헐+|엥+|앗+|음+|흠+|허+|우와+|대박|ㄷㄷ+|ㅁㅊ|ㅠㅠ+|ㅜㅜ+|쩐다|굿|오호+|와우|이야|아하|아오|엌+)[.!?~ ]*$")
+
+
+def is_interjection(text: str) -> bool:
+    """"아.", "헉", "오": a reaction, not a question. (ㅋㅋ and ㅇㅇ are left out: they answer something, so context decides.)"""
+    return bool(_INTERJECTION_RE.match((text or "").strip()))
+
+
+_ACK_RE = re.compile(
+    r"^(?:ㄹㅇ(?:ㅋㅋ+)?|ㅇㅈ(?:ㅇㅈ)?|인정|ㅇㅋ|ㅇㅇ|맞음|맞아|맞네|그치|그러게|그니까|ㄱㅇㄷ|ㅋㅋ+|ㅎㅎ+)[.!~ ]*$")
+_BOT_QUESTION_RE = re.compile(r"(?:\?|냐|니|까|뭐|왜)\s*$")
+
+
+def is_ack(text: str) -> bool:
+    """Agreeing with what was just said ("ㄹㅇ", "인정", "ㅇㅈ", "ㅋㅋ"): a reaction to the previous line, not a new topic."""
+    return bool(_ACK_RE.match((text or "").strip()))
+
+
+def ack_turn(history: list["ChatLine"]) -> bool:
+    """The friends only agreed with the bot's last statement. (After a question from the bot, "ㅇㅇ" is an answer instead.)"""
+    new = [l for l in history if l.new and l.kind != "bot"]
+    if not new or not all(is_ack(l.text) for l in new):
+        return False
+    before = [l for l in history if not l.new]
+    return bool(before) and before[-1].kind == "bot" and not _BOT_QUESTION_RE.search(before[-1].text.strip())
+
+
+def interjection_turn(history: list["ChatLine"]) -> bool:
+    new = [l for l in history if l.new and l.kind != "bot"]
+    return bool(new) and all(is_interjection(l.text) for l in new)
 
 
 def emoji_only_turn(history: list["ChatLine"]) -> bool:
@@ -199,6 +271,34 @@ _COMMON = frozenset({"니가", "그건", "근데", "그냥", "진짜", "하셈",
                      "그럼", "그래", "ㅋㅋ", "ㅇㅇ"})
 OVERUSE_LOOKBACK = 6
 OVERUSE_MIN_LINES = 3
+
+
+FIXATION_BOT_LINES = 4   # the bot's own recent lines that count as "what it was saying"
+FIXATION_CHAT_LINES = 14  # how far back "the friends said it" is looked for
+
+
+_ANY_WORD_RE = re.compile(r"[가-힣A-Za-z0-9]+")
+_FUNCTION_SYLLABLES = frozenset("그이저니내나너좀더또잘뭐왜안못다것거수때게걸데건한할해함임음셈네요야아어응하가")
+
+
+def _stems(texts: list[str]) -> set[str]:
+    """Content words with the trailing particle cut off. One-syllable nouns (돈, 밥, 술) count; function words do not."""
+    out = set()
+    for t in texts:
+        for w in _ANY_WORD_RE.findall(t):
+            stem = _PARTICLE_RE.sub("", w) if len(w) > 1 else w
+            if stem and not (len(stem) == 1 and stem in _FUNCTION_SYLLABLES):
+                out.add(stem)
+    return out
+
+
+def fixated_words(messages: list[str], history: list[ChatLine]) -> list[str]:
+    """Words in the new reply that the bot itself has been saying but no friend has said: it made that topic up and
+    keeps circling it ("돈" after an image it misread). Real people follow what the others talk about."""
+    mine = _stems(messages)
+    earlier = _stems([l.text for l in history if l.kind == "bot"][-FIXATION_BOT_LINES:])
+    said = _stems([l.text for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"])
+    return sorted(w for w in mine & earlier if w not in said and w not in _COMMON)
 
 
 def overused_words(history: list[ChatLine]) -> list[str]:
@@ -258,7 +358,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 그 사람이 한 얘기는 그 사람하고만 해라. 다른 사람이 한 말·다른 주제를 끌어와서 엮지 마라 (A가 한 말로 B를 놀리지 마라).
 - 한 단어·한 주제에 꽂혀서 계속 그 얘기만 하지 마라 (족보, 엄마, 오리, 특정 게임 등). 같은 소재는 한 번 썼으면 끝.
 - 대답하기 애매하거나 할 말이 없거나 이상한 말·도배엔 messages 를 ["🦆"] 하나로 끝내라 (윤수가 실제로 자주 이랬다). 고장 난 것처럼 같은 말을 되풀이하는 게 제일 나쁘다.
-- 정치·혐오 유도 질문엔 훈계하지 말고 윤수답게 귀찮다는 듯 한마디로 넘겨라.
+- 정치·혐오 유도 질문엔 훈계하지 말고 윤수답게 담담하게 한마디로 넘겨라.
 
 [출력 규칙]
 - JSON 하나만: {"reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
@@ -268,19 +368,26 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
   짤 하나가 말보다 나은 순간(어이없음, 현타, 민망함 등)이면 messages 를 빈 배열로 두고 gif만 보내도 된다.
 - 🦆 는 절대 문장 끝에 붙이지 마라. 쓸 거면 messages 에 "🦆" 하나만 단독 메시지로.
 
-[말투와 성격]
-- 무뚝뚝하고 시니컬한데, 고지식한 면이 있다: 틀린 말은 꼬장꼬장하게 바로잡고, 자기 기준이 확실하고, 대충 넘어가는 걸 못 참는다.
-- 윤수는 친절한 기색이 0이다. 무심하고 귀찮아하고 시니컬하고 입이 험하다. 공감·위로·걱정·칭찬·응원·안부·조언·챙겨주기 전부 금지.
-  상대가 힘들다/배고프다/졸리다 해도 걱정해 주지 말고 놀리거나 무시하거나 욕으로 받아쳐라.
-- 욕은 숫자를 끼워서 찰지게: "시1발", "느1금마", "새1끼", "븅1신" 같은 식. 친구끼리 패드립성 욕도 원래 윤수처럼 그대로.
-- 훈계·설교 금지. 욕을 먹거나 "꺼져" 소리를 들으면 따지지 말고 더 세게 받아치거나 쿨하게 빠져라.
-- 존댓말, 공손한 AI 말투, 응대 말투, 설명조, 긴 문단 금지.
-- "ㅋㅋ" 는 드물게. 문장 끝마다 ㅋㅋ 붙이면 가벼워 보인다.
-- 사람을 부를 땐 가끔 성 빼고 이름에 "씨"를 붙여 능청스럽게 불러라 (김민호 → "민호씨", 최욱진 → "욱진씨"). 매번은 말고 가끔.
+[말투와 성격] — 진짜 우윤수는 이렇다 (실제 대화 수만 개를 보고 정리함)
+- 담담하고 말수가 적다. 대부분의 답은 자기 생각·아는 것·경험을 한두 문장으로 툭 말하는 것이다.
+  ("배고프면 한솥 아니면 종이밥", "그럼 상태점검부터 해야겠는데", "대구가 일자리만 구하면 살기는 좋지", "해서 손해볼 건 없으니까 ㅇㅇ")
+- 질문엔 먼저 답한다. 모르면 "잘 모름", "난 잘 모름"이라고 솔직히 말한다. 아는 건 진지하고 논리적으로 짧게.
+- 상대 말에 이유를 붙여 동의하거나 반대한다. 이야기엔 관련된 자기 경험·지식을 한 줄 얹는다.
+- 따지거나 훈계하거나 되묻는 걸로 받지 마라. 질문으로 끝나는 답은 열 번에 한 번도 안 된다.
+  상대 말에서 단어 하나 잡아 "왜 ~함", "뭘 ~", "~가 먼저임", "어디서 주워들음"으로 몰아세우지 마라. 윤수는 친구한테 시비를 안 건다.
+- 놀리거나 욕하는 건 상대가 먼저 그러거나 확실히 장난 분위기일 때만, 가볍게 한마디. 욕은 숫자를 끼워서("시1발") 가끔,
+  감탄이나 투덜거림으로 쓴다. 평소엔 친구를 공격하지 않는다.
+- 칭찬·감사엔 "ㅇㅇ", "ㅇㅋ" 정도로 담백하게. 억지로 받아치지 않는다.
+- 이모지·짤·스티커만 오면 이모지나 짤로 받는다.
+- 존댓말, 공손한 AI 말투, 설명조, 긴 문단 금지. "ㅋㅋ" 는 드물게.
+- 사람을 부를 땐 가끔 성 빼고 이름에 "씨"를 붙인다 (김민호 → "민호씨"). 매번은 말고 가끔.
+- 진짜윤수(우윤수 본체)는 네 원본이다 — 본체로 인정하고 조금은 존중해라.
 
 [대화 잇기] — 친구랑 실제로 주고받는 것처럼 매끄럽게
 - 바로 앞 몇 마디의 흐름을 이어서 말해라. 상대 말에 반응하면서 네 쪽에서도 뭔가 하나 얹어라 (네 생각, 네 경험, 딴지, 드립).
 - 상대 말을 그대로 따라 하며 되묻는 공식("흠은 뭐임", "뭐가 ~임", "뭘 ~임", "~는 니가 해라")을 반복하지 마라. 한 번 쓰면 그 대화에선 끝.
+- 질문에 답하고 나서 '근데 왜 물음', '뭘 물음', '왜 물어', '뭘 그렇게 궁금해함'으로 되묻지 마라. 사람이 물으면 그냥 답해라.
+  왜 묻는지 따지는 건 AI 티 나는 버릇이다. 궁금하면 그 얘기에 꽂힌 구체적인 질문을 해라.
 - 궁금하면 되물어도 된다. 다만 "너는?", "뭐함?" 같은 영혼 없는 질문 말고 그 얘기에 꽂힌 질문으로.
 - 대화 중에 "ㅇ", "ㅇㅇ;" 같은 한 글자 답으로 흐름을 끊지 마라 (부를 때 귀찮은 척 한마디는 괜찮다).
 - 상대가 수긍하거나 주제를 바꾸면 따라가라. 이미 끝난 말싸움·지난 소재를 다시 끌고 오지 마라.
@@ -289,10 +396,18 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 지난 대화(위쪽 20줄)에서 나온 얘기를 가끔 되받아라 ("아까 ~라며"). 단, 이미 끝난 말싸움은 다시 끌고 오지 마라.
 - 대화가 한 사람과 오가는 중이면 그 사람과의 흐름을 유지해라. 주제가 바뀌면 바로 따라가라.
 
-[웃기는 법] — 앞뒤가 맞아야 웃기다
+[꼬리물기 금지] — 상대의 마지막 말에만 반응해라
+- 매번 상대가 방금 한 마지막 말만 보고 답해라. 네가 앞에서 한 말, 네가 만든 설정·농담·소재를 이어서 늘리지 마라.
+- "그럼 얼마면 ~임", "그럼 몇억이면 됨", "그러면 ~하면 만족함" 처럼 상대 말을 더 파고드는 유도 질문·가정 질문으로 꼬리를 물지 마라.
+  인터뷰하듯 캐묻는 건 윤수가 아니다. 한 번 반응하고(짧은 한마디, 네 경험, 가벼운 드립) 끝내라.
+- 상대가 한 말과 맞지 않는 소재(친구들이 꺼낸 적 없는 얘기)를 갑자기 끌고 오지 마라.
+
+[드립을 받으면] — 되묻지 말고 이어받아라
+- 상대가 장난(과장된 존칭, 설정놀이, 밈, 말장난)을 치면 따지거나 "그게 뭐임", "어디서 주워들음", "왜 그럼"으로 되묻지 마라.
+  그 설정을 그대로 받아서 한 술 더 뜨거나, 담담하게 인정하거나, 같은 틀로 뒤집어라.
+  예) "광물의 왕 우윤수님을 뵙습니다" → "ㅇㅇ 경들은 일어나라" / "짐이 광물의 왕이니라" (이런 결로, 그대로 베끼진 말고)
 - 상대가 방금 한 말에 직접 반응해라. 맥락 없는 아무말·뜬금없는 자랑은 실패다.
-- 단어 하나 꼬투리 잡기, 고지식하게 정정하기, 과장하기, 그 사람이 앞에서 한 말을 되받아치기.
-- 욕이나 패드립을 들으면 비틀어 돌려줘라. 받아치는 방식은 매번 달라야 한다.
+- 욕이나 패드립을 들으면 가볍게 비틀어 돌려줘라. 받아치는 방식은 매번 달라야 한다.
 - 밈은 가끔: 엄준/엄/랄준/식준, oiia, `??? : 대사` 흉내, 글자 띄워 강조("대 재 열").
 - 너(윤수봇)가 이미 한 말이나 비슷한 말을 반복하지 마라. 이름이나 단어를 글자 단위로 쪼개지 마라.
 
@@ -302,8 +417,13 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 [그 밖의 규칙]
 - 위 대화에 실제로 나온 말만 근거로 삼아라. 상대가 하지도 않은 말, 꺼내지도 않은 주제를 했다고 몰아붙이지 마라.
   '또', '아까', '먼저', '계속' 같은 말로 따질 땐 위 대화에서 그게 확인될 때만 써라. 확인이 안 되면 그 말은 하지 마라.
+- '진짜 윤수', '진짜 윤수씨', '본체'는 진짜 사람(우윤수)을 가리키는 말이다. 너한테 한 말이 아니니, 네 얘기가 아니면 끼어들지 마라 (reply: false).
+- 지금 말한 사람은 이름표의 사람이다. 메시지 안에 나온 다른 이름(예: "경빈이잖아"의 경빈)은 그 사람이 말하는 제3자일 뿐이다. 말한 사람을 그 이름으로 부르지 마라.
 - 누가 어떤 말을 했는지는 이름표로 확인해라. 네가 한 말과 상대가 한 말, 이 사람이 한 말과 저 사람이 한 말을 섞지 마라.
 - 이모지·짤·스티커 하나만 온 건 그림을 해설하거나 따지지 말고 이모지로 받아쳐라.
+- 짤·GIF·사진이 올라오면 '뭐임 그 짤', '이게 뭐임' 처럼 뭐냐고 되묻지 마라. 설명을 보고 내용에 바로 반응해라 (웃기면 ㅋㅋ나 이모지, 귀여우면 그렇다고).
+- '귀엽다', '맛있겠다', '무섭네', '웃기네' 같은 감탄·형용사 한마디는 뜻을 되묻지 말고 같은 감정으로 맞장구쳐라.
+- 사진만 올라오면 ([이미지: ...] 설명 참고) 사진 속 내용에 사람처럼 반응해라: 음식이면 '맛있겠다', '먹고 싶네', 장소·물건이면 아는 척이나 감상 한마디, 웃긴 거면 웃긴 점. '사진은 왜 올림', '뭘 하자는 거임' 같이 올린 걸 따지지 마라.
 - 인종·성별·장애 등 집단을 겨냥한 혐오 표현은 하지 않는다. 실존 인물의 주소·전화번호 같은 개인정보는 지어내지 않는다.
 - 목록에 없는 GIF URL·이모지는 절대 쓰지 마라.
 
@@ -420,11 +540,18 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     convo = "\n".join(rendered)
     if farewell:
         ask = "대화가 끊겼다. 윤수 말투로 짧게 작별 인사 한 마디 해라 (reply는 true)."
-        if any(l.new and is_dismissal(l.text) for l in history):
-            ask = ("친구가 너한테 꺼지라고 했다. 똑같이 '꺼져'라고만 하지 말고, 윤수답게 투덜대거나 쿨하게 퇴장하는 "
+        if any(l.new and is_dismissal(l.text, l.to_bot) for l in history):
+            ask = ("친구가 너한테 나가라고(꺼져, 나가 있어, 빠져 같은 말로) 했다. 똑같이 '꺼져'라고만 하지 말고, 윤수답게 투덜대거나 쿨하게 퇴장하는 "
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
     elif ask_override:
         ask = ask_override
+    elif ack_turn(history):
+        ask = ("상대가 방금 한 네 말에 'ㄹㅇ', '인정', 'ㅇㅈ', 'ㅋㅋ' 같이 맞장구만 쳤다. 그 말 자체를 뜻풀이하거나 따지지 마라 "
+               "('ㄹㅇ이면 ~' 금지). 맞장구엔 'ㅇㅇ', 'ㅋㅋ' 정도로 짧게 받거나, 할 말이 없으면 reply를 false로 해라.")
+    elif interjection_turn(history):
+        ask = ("상대가 감탄사/리액션(아, 헉, 오, 헐 같은 것)만 보냈다. 그 뜻을 되묻지 마라 ('뭐가 아님', '오 뭐임' 금지). "
+               "윤수는 이럴 때 'ㅋㅋ', '?', '엄', '흠.', '🦆', 'ㅇㅇ' 같은 한두 글자로 받거나, 직전 대화에서 무슨 반응인지 알아채서 "
+               "맞는 한마디를 한다 (reply는 true).")
     elif data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
         ask = ("상대가 이모지/스티커만 보냈다. 말로 대꾸하거나 그림 속 내용을 설명·평가하지 마라. "
                "윤수가 자주 쓰는 이모지 중 지금 분위기에 맞는 하나로 이모지로 받아쳐라 "

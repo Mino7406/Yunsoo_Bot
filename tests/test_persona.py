@@ -134,7 +134,7 @@ def test_prompt_lists_disliked_replies():
 def test_prompt_has_humor_rules_and_no_copyable_stock_lines():
     d = data()
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "뭐해", "human", new=True)])
-    assert "[웃기는 법]" in system
+    assert "[드립을 받으면]" in system
     for stock in ("숨쉼", "또 짐?", "니가 꺼져"):
         assert stock not in system   # the bot copied these verbatim every time
 
@@ -160,13 +160,23 @@ def test_prompt_knows_game_slang():
 def test_farewell_prompt_when_dismissed():
     d = data()
     _, prompt = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "이제 꺼져", "human", new=True)], farewell=True)
-    assert "꺼지라고" in prompt
+    assert "나가라고" in prompt and "꺼져" in prompt
+
+
+def test_farewell_prompt_for_a_polite_order_to_leave():
+    d = data()
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "윤수씨 잠깐 나가있어", "human", new=True)], farewell=True)
+    assert "나가라고" in prompt                                  # recognised as being sent away
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "잠깐 나가있어", "human", new=True, to_bot=True)], farewell=True)
+    assert "나가라고" in prompt                                  # a reply to the bot counts as said to it
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "잠깐 나가있어", "human", new=True)], farewell=True)
+    assert "나가라고" not in prompt                              # between friends it does not
 
 
 def test_rules_require_coherent_comebacks():
     d = data()
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("민호", "느금마", "human", new=True)])
-    assert "앞뒤" in system and "패드립" in system
+    assert "직접 반응" in system and "패드립" in system
 
 
 def test_no_concrete_comeback_line_to_copy():

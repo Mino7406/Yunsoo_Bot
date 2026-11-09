@@ -258,7 +258,7 @@ def _er_bot(speaker_id=2, sent=None, lookup=None):
 
     class Svc:
         calls = []
-        def lookup(self, view, nick):
+        def lookup(self, view, nick, day=None):
             Svc.calls.append((view, nick))
             if lookup is not None:
                 raise lookup
@@ -430,7 +430,7 @@ def _reg_bot(tmp_path, found=("미노닉",), unavailable=False):
     path = tmp_path / "er_players.json"
     path.write_text(json.dumps([{"discord_id": 1, "name": "우윤수", "nicknames": ["땝쭁쭁"]}], ensure_ascii=False), encoding="utf-8")
     d = data()
-    provider = Fake(LLMReply(True, ["안 하면서 전적은 왜 물음"], None), LLMReply(True, ["평가 한마디"], None))
+    provider = Fake(LLMReply(True, ["안 하면서 전적은 왜 봄"], None), LLMReply(True, ["평가 한마디"], None))
     bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), Responder(d, ExampleIndex(d.examples), provider, rng=random.Random(0)),
                     lambda: ChannelSession(), data=d, store=None)
     bot.er_players = ErPlayers.load(path, people_names=["김민호"], persona_id=1)
@@ -442,7 +442,7 @@ def _reg_bot(tmp_path, found=("미노닉",), unavailable=False):
             if unavailable:
                 raise ErError("unavailable", "down")
             return nick if nick in found else None
-        def lookup(self, view, nick):
+        def lookup(self, view, nick, day=None):
             Svc.looked_up.append((view, nick))
             return ErResult(view, nick, [("er_recent.png", b"PNG")], f"{nick} 최근 20판")
     bot.er_service = Svc()
@@ -492,7 +492,7 @@ def test_saying_they_do_not_play_gets_a_comeback(tmp_path):
     bot, Svc, _ = _reg_bot(tmp_path)
     bot.registrar.ask(5, 5, "recent")
     out = asyncio.run(bot._nickname_followup(5, _say("나 사실 이리 안함")))
-    assert out.messages == ["안 하면서 전적은 왜 물음"] and out.files == []
+    assert out.messages == ["안 하면서 전적은 왜 봄"] and out.files == []
     assert bot.registrar.pending(5, 5) is None and Svc.looked_up == []
     assert "안 한다" in bot.responder._provider.prompts[0] or "안 하" in bot.responder._provider.prompts[0]
 
@@ -539,4 +539,4 @@ def test_the_comment_knows_whether_the_stats_are_the_askers_or_the_bots_original
     h = _say("이리 니 전적 어때", author=77)
     h[0].author_id = 77
     asyncio.run(bot._answer_er(h, bot._er_request(h), 5))
-    assert "너의 본체" in prompts[-1]
+    assert "너 자신의 전적" in prompts[-1]

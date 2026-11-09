@@ -66,3 +66,17 @@ def test_the_prompt_forbids_inventing_what_people_said():
     d = data()
     system, _ = build_prompt(d, ExampleIndex(d.examples), hist("ㅋㅋ"))
     assert "하지도 않은 말" in system and "'또'" in system
+
+
+def test_a_gif_only_message_is_also_answered_with_an_emoji():
+    assert is_emoji_only("https://tenor.com/view/furret-pokemon-cute-gif-17963577")
+    assert is_emoji_only("https://klipy.com/gifs/bangboo-zenless")
+    assert is_emoji_only("https://klipy.com/gifs/eternal-return-irem <:cat:1>")
+    assert not is_emoji_only("이거 봐 https://tenor.com/view/furret-pokemon-cute-gif-17963577")
+    assert not is_emoji_only("https://example.com/article")           # an ordinary link is not a GIF
+
+
+def test_a_gif_gets_an_emoji_back():
+    r = responder(LLMReply(True, ["귀여운 고양이네 ㅋㅋ"], None, reaction="💀"))
+    out = r.respond(hist("https://tenor.com/view/furret-pokemon-cute-gif-17963577"))
+    assert out.messages == ["💀"]

@@ -110,12 +110,13 @@ def _header(d: ImageDraw.ImageDraw, width: int, title: str, sub: str, height: in
     d.text((24, 48), sub, font=font(14), fill="#aab2c0")
 
 
-def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime) -> bytes:
-    rows = matches[:5]
+def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime,
+                  period: str = "최근", limit: int = 5) -> bytes:
+    rows = matches[:limit]
     width, head, row_h = 840, 78, 108
     img = Image.new("RGB", (width, head + max(1, len(rows)) * row_h + 12), BG)
     d = ImageDraw.Draw(img)
-    sub = (f"최근 {summary.n}판 · 승률 {_pct(summary.win_rate)} · 평균 {summary.avg_rank:.1f}등 · 평균 KDA {summary.avg_kda:.2f}"
+    sub = (f"{period} {summary.n}판 · 승률 {_pct(summary.win_rate)} · 평균 {summary.avg_rank:.1f}등 · 평균 KDA {summary.avg_kda:.2f}"
            if summary.n else "최근 전적이 없음")
     _header(d, width, name, sub, head)
     for i, m in enumerate(rows):

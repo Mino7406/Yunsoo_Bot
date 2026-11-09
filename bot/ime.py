@@ -107,6 +107,29 @@ class ImeFixer:
                 self._pairs.update(zip(word, word[1:]))
 
     @classmethod
+    def cached(cls, examples: list[dict], path, signature: str) -> "ImeFixer":
+        """Counting syllables over every example takes a few seconds even on a fast PC: keep the counts on disk."""
+        import pickle
+        try:
+            with open(path, "rb") as f:
+                saved = pickle.load(f)
+            if saved.get("v") == 1 and saved.get("sig") == signature:
+                fixer = cls([])
+                fixer._syllables, fixer._pairs, fixer._words = saved["syllables"], saved["pairs"], saved["words"]
+                return fixer
+        except Exception:
+            pass
+        fixer = cls.from_examples(examples)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "wb") as f:
+                pickle.dump({"v": 1, "sig": signature, "syllables": fixer._syllables, "pairs": fixer._pairs,
+                             "words": fixer._words}, f, protocol=pickle.HIGHEST_PROTOCOL)
+        except OSError:
+            pass
+        return fixer
+
+    @classmethod
     def from_examples(cls, examples: list[dict]) -> "ImeFixer":
         return cls([text for e in examples for text in [c["text"] for c in e.get("context", [])] + list(e.get("reply", []))])
 

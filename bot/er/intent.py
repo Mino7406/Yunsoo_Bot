@@ -18,6 +18,13 @@ _VIEWS: tuple[tuple[str, re.Pattern], ...] = (  # first match wins
     ("season", re.compile(r"티어|랭크|랭겜|승률|MMR|mmr|RP|평균\s?순위|시즌|등급")),
     ("recent", re.compile(r"전적|최근|방금|성적|KDA|kda|딜량|판\s?(?:어때|결과|어땠)")),
 )
+# without the game name (a follow-up in a game chat) only the unmistakable stats words count
+_STRONG_STATS_RE = re.compile(r"전적|티어|랭크|랭겜|플탐|플레이\s?타임|모스트|듀오|승률")
+_DAYS: tuple[tuple[str, re.Pattern], ...] = (
+    ("2days", re.compile(r"그제|그저께")),
+    ("yesterday", re.compile(r"어제|어젯")),
+    ("today", re.compile(r"오늘")),
+)
 _SELF_RE = re.compile(r"(?<![가-힣])(?:내|나의|나|제|저의|본인)(?![가-힣])")
 # "you" is the bot, and the bot is 우윤수: "윤수 너 이리 전적 어때" asks about HIS stats
 _YOU_RE = re.compile(r"(?<![가-힣])(?:너|니|네|넌|너의)(?![가-힣])|니가|네가|너가")
@@ -43,6 +50,7 @@ class ErPlayer:
 class ErRequest:
     view: str
     targets: list[ErPlayer] = field(default_factory=list)
+    day: str | None = None  # "today" / "yesterday" / "2days": the games of that day only
     unresolved: bool = False  # asked about someone we have no Eternal Return nickname for
     needs_speaker_nick: bool = False  # ...and that someone is the asker themself (so we can simply ask them)
 
@@ -86,6 +94,10 @@ class ErPlayers:
         """The real person the bot imitates (it speaks as him, so "you" means his stats)."""
         return self._by_discord.get(self._persona_id) if self._persona_id is not None else None
 
+    def nickname_mentioned(self, text: str) -> bool:
+        """A player's Eternal Return nickname is itself proof that the talk is about the game."""
+        return any(n in text for p in self._players for n in p.nicknames if len(n) >= 2)
+
     def mentioned(self, text: str) -> list[ErPlayer]:
         return [p for p in self._players if any(w in text for w in p.words())]
 
@@ -96,31 +108,33 @@ class ErPlayers:
 MAX_TARGETS = 2
 
 
-def detect_er_request(text: str, speaker_id: int, players: ErPlayers) -> ErRequest | None:
+def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_game: bool = False) -> ErRequest | None:
     text = strip_invocation(text or "")
-    if not _GAME_RE.search(text):
+    named_game = bool(_GAME_RE.search(text)) or players.nickname_mentioned(text)
+    if not named_game and not (context_game and _STRONG_STATS_RE.search(text)):
         return None
     view = next((name for name, rx in _VIEWS if rx.search(text)), None)
     if view is None:
         return None
+    day = next((name for name, rx in _DAYS if rx.search(text)), None)
     corr = _CORRECTION_RE.search(text)
     focus = text[corr.end():] if corr else text  # after "말고" only the corrected request counts
     named = players.mentioned(focus)
     asks_you = bool(_YOU_RE.search(focus))
     wants_self = bool(_SELF_RE.search(focus))
     if not named and players.mentions_unmapped_person(focus):
-        return ErRequest(view, [], unresolved=True)
+        return ErRequest(view, [], day=day, unresolved=True)
     targets = list(named)
     if asks_you:
         persona = players.persona()
         if persona is None and not targets:
-            return ErRequest(view, [], unresolved=True)
+            return ErRequest(view, [], day=day, unresolved=True)
         if persona is not None and persona not in targets:
             targets.append(persona)
     if wants_self or not targets:
         me = players.for_discord(speaker_id)
         if me is None and not targets:
-            return ErRequest(view, [], unresolved=True, needs_speaker_nick=True)
+            return ErRequest(view, [], day=day, unresolved=True, needs_speaker_nick=True)
         if me is not None and me not in targets:
             targets.insert(0, me)
-    return ErRequest(view, targets[:MAX_TARGETS])
+    return ErRequest(view, targets[:MAX_TARGETS], day=day)

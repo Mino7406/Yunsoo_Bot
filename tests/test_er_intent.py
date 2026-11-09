@@ -128,3 +128,40 @@ def test_the_real_yunsoo_asking_about_himself_gets_his_own_stats():
                  "내 이리 얼마나 했냐", "이리 내 모스트 뭐냐"):
         r = detect_er_request(text, 339993938679169024, p)
         assert [(x.name, x.nicknames[0]) for x in r.targets] == [("우윤수", "땝쭁쭁")] and not r.unresolved, text
+
+
+def req(text, speaker=99, context_game=False):
+    return detect_er_request(text, speaker, players(), context_game=context_game)
+
+
+def test_a_follow_up_without_the_game_name_works_when_the_chat_was_about_it():
+    r = req("어제자 니 전적도 보여줘", context_game=True)
+    assert [p.name for p in r.targets] == ["우윤수"] and r.view == "recent" and r.day == "yesterday"
+    assert req("어제자 니 전적도 보여줘") is None                      # no game context: just talk
+    assert req("내 전적 보여줘") is None
+
+
+def test_a_players_nickname_is_enough_to_know_it_is_about_the_game():
+    r = req("땝쭁쭁 어제 전적")
+    assert [p.name for p in r.targets] == ["우윤수"] and r.day == "yesterday"
+    assert [p.name for p in req("좝살떡 전적 어때").targets] == ["김성준"]
+    assert [p.name for p in req("좝살떡 티어").targets] == ["김성준"]
+
+
+def test_weak_stat_words_alone_are_not_enough_even_in_a_game_chat():
+    assert req("최근 어때", context_game=True) is None
+    assert req("성적 어때", context_game=True) is None
+    assert req("티어 몇임", context_game=True).view == "season"
+
+
+def test_which_day_is_asked_for():
+    assert req("이리 오늘 전적").day == "today"
+    assert req("이리 어제 전적").day == "yesterday"
+    assert req("이리 어제자 전적").day == "yesterday"
+    assert req("이리 그제 전적").day == "2days"
+    assert req("이리 전적").day is None
+
+
+def test_an_unknown_asker_in_a_follow_up_is_asked_for_a_nickname():
+    r = req("어제 내 전적도 보여줘", speaker=777, context_game=True)
+    assert r.needs_speaker_nick

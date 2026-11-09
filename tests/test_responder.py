@@ -381,3 +381,30 @@ def test_er_refusal_is_a_plain_shrug_never_an_error_message():
     bad = ("dak", "에러", "오류", "안 열", "서버", "실패", "닉네임")
     assert not any(b in r for r in ER_REFUSALS for b in bad)
     assert responder(Fake()).er_refusal().files == []
+
+
+def test_the_why_are_you_asking_tail_is_cut_but_the_answer_stays():
+    r = responder(Fake(LLMReply(True, ["딜 넣는 맛이 있지 근데 뭘 물음", "원딜이 제일 재밌음 왜 물어?", "ㅇㅇ 맞음 뭘 그렇게 궁금해함"], None)))
+    out = r.respond(HIST)
+    assert out.messages == ["딜 넣는 맛이 있지", "원딜이 제일 재밌음", "ㅇㅇ 맞음"]
+
+
+def test_a_reply_that_is_only_that_formula_is_dropped_when_there_is_something_else():
+    r = responder(Fake(LLMReply(True, ["원딜임", "근데 왜 물음"], None)))
+    assert r.respond(HIST).messages == ["원딜임"]
+    assert responder(Fake(LLMReply(True, ["왜 물음"], None), LLMReply(True, ["ㅇㅇ"], None))).respond(HIST).messages == ["ㅇㅇ"]   # never silent: redone
+
+
+def test_ordinary_questions_back_are_left_alone():
+    r = responder(Fake(LLMReply(True, ["너는 뭐 좋아함", "이 캐릭 왜 이렇게 약해졌냐"], None)))
+    assert r.respond(HIST).messages == ["너는 뭐 좋아함", "이 캐릭 왜 이렇게 약해졌냐"]
+
+
+def test_the_prompt_bans_asking_why_they_ask():
+    from bot.persona import RULES
+    assert "왜 물음" in RULES and "뭘 물음" in RULES
+
+
+def test_the_er_comebacks_do_not_use_the_asking_formula():
+    from bot.responder import ER_DENIAL_FALLBACK
+    assert not any("물음" in x or "물어" in x for x in ER_DENIAL_FALLBACK)

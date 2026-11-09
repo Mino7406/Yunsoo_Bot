@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+from bot.persona import (ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
-from bot.trigger import is_called, strip_invocation
+from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 ER_ASK_NICK = ("니 이리 닉 뭐임", "닉네임 뭔데", "닉 뭐임 알아야 보지", "니 닉이 뭐임 말해봐")
 ER_NICK_UNKNOWN = ("그런 닉 없는데", "그런 닉 없다는데 제대로 쳐봐", "오타 아님? 없다는데")
 ER_NICK_GIVEUP = ("됐다 그냥 안 봄", "몰라 알아서 봐라", "귀찮다 그만")
-ER_DENIAL_FALLBACK = ("안 하면서 전적은 왜 물음", "이리 안 하는 새끼가 전적은 왜 궁금한데", "ㅋㅋ 그럼 말을 말지")
+ER_DENIAL_FALLBACK = ("안 하면서 전적은 왜 봄", "이리 안 하는 새끼가 전적은 왜 보려고 함", "ㅋㅋ 그럼 말을 말지")
 ER_DENIAL_ASK = ("방금 친구가 이터널 리턴 전적을 보고 싶다고 해서 닉네임을 물었는데, 이리 안 한다거나 계정이 없다는 식으로 답했다. "
                  "윤수답게 그 말에 맞춰 반박하거나 받아쳐라 (안 하면서 왜 전적을 물었냐고 따지기, 거짓말 같다고 의심하기, "
                  "안 하는 게 낫다고 비꼬기 등). 상대가 한 말 안에서만 받아쳐라. 한 줄, 짧게 (reply는 true).")
@@ -51,6 +51,28 @@ def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str | Non
 
 
 _ENGLISH_QUOTE_RE = re.compile(r"(?:[A-Za-z'’-]+[ ]+){3,}[A-Za-z'’-]+[.,!?]*")  # 5+ English words in a row = a quoted patch note
+_ASKING_WHY_RE = re.compile(
+    r"[\s,]*(?:근데|그런데|아니)?\s*(?:왜|뭘|뭐)\s*(?:그렇게\s*)?(?:물음|물어봄|물어보냐|물어봐|물어|묻냐|묻는데|궁금해함|궁금함|궁금해|궁금하냐)[?!~ㅋ\s]*$")
+# replies that pick a fight or turn the question around instead of answering ("어제자는 왜 찾음", "먼저 까고 얘기하셈")
+_CHALLENGE_RE = re.compile(
+    r"(?:왜|뭘|어디서|누가)[^?]{0,8}?(?:찾|물음|묻|물어|궁금|주워|던지|하자는|어쩌라|난리|시비)"
+    r"|뭘\s?하자는|뭐\s?하자는|어쩌라는|뭔\s?소리|무슨\s?소리|뭐라는"
+    r"|뭐임\s?(?:그|이)\s?(?:짤|사진|이미지|gif|GIF|거)|뭔\s?짤|무슨\s?짤|뭔\s?사진"
+    r"|먼저\s.{0,14}(?:하셈|해라|까고|ㄱ|까라)|니가\s?먼저|너부터|니부터|주워들"
+    r"|^그(?:럼|러면)\s.{0,24}(?:면|이면|라면)\s.{0,16}$")  # "그럼 얼마면 거지 탈출임": digging further into what they said
+_INTERJ_QUESTION_RE = re.compile(r"뭐|왜|뭔|어떻|\?")
+SHORT_REACTIONS = (("ㅋㅋ", 11), ("?", 6), ("엄", 6), ("엄준", 5), ("흠.", 5), ("ㅇㅇ", 4), ("뭣", 4), ("🦆", 4))
+_QUESTION_END_RE = re.compile(r"(?:\?|냐|니|ㅇ까|임\?|함\?)\s*$")
+RETRY_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 답은 상대 말을 따지거나 되묻는 식이라 어색했다. 되묻지 말고 이렇게 해라: "
+             "요청이면 들어주고, 질문이면 답하고(모르면 '잘 모름'), 드립이면 이어받아 한 술 더 뜨고, 이야기면 네 생각이나 경험을 한 줄 얹어라. "
+             "상대를 몰아세우거나 시비 걸지 마라.")
+
+
+def is_deflecting(messages: list[str]) -> bool:
+    """A reply that challenges the person instead of answering ("왜 찾음", "먼저 ~하셈")."""
+    return bool(messages) and bool(_CHALLENGE_RE.search(messages[-1].strip()))
+
+
 _BULLET_RE = re.compile(r"^\s*(?:[-*•>]|\d+[.)])\s+")
 _LOOKUP_TALK_RE = re.compile(r"^(?:검색\s?해\s?보니|찾아\s?보니|확인\s?해\s?보니|검색\s?결과)[,:]?\s*")
 
@@ -147,6 +169,7 @@ class Responder:
         emoji_on = self._data.settings.get("emoji_enabled", True)
         found_url = None
         out: list[str] = []
+        dropped_formula = None
         for m in raw:
             for url in _URL_RE.findall(m):
                 found_url = found_url or url
@@ -157,8 +180,17 @@ class Responder:
                 m = " ".join(_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_RE.sub(" ", m)).split())
             if _TRAILING_KK_RE.search(m) and _TRAILING_KK_RE.sub("", m) and self._rng.random() < DROP_TRAILING_KK:
                 m = _TRAILING_KK_RE.sub("", m)
+            cut = _ASKING_WHY_RE.sub("", m).strip()
+            if cut != m:  # "딜 넣는 맛이 있지 근데 뭘 물음": keep the answer, lose the why-are-you-asking
+                if cut:
+                    m = cut
+                else:
+                    dropped_formula = m
+                    continue
             if m:
                 out.append(m)
+        if not out and dropped_formula:
+            out.append(dropped_formula)  # never leave it with nothing to say
         return out[:MAX_REPLY_MESSAGES], found_url
 
     @staticmethod
@@ -171,6 +203,9 @@ class Responder:
         return pick[0].msg_id if pick else None
 
     def respond(self, history: list[ChatLine]) -> Outcome:
+        new = [l for l in history if l.new and l.kind != "bot"]
+        if new and all(refers_to_real(l.text) and not l.to_bot and not is_called(l.text) for l in new):
+            return Outcome([], None, False)  # people talking about the real 윤수, not to the bot
         try:
             r = self._call(history, farewell=False)
         except LLMRateLimited:
@@ -189,9 +224,48 @@ class Responder:
         if self._data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
             return self._emoji_answer(r, history)
         messages, url_in_text = self._clean_messages(r.messages)
+        if ack_turn(history) and not self._is_short_reaction(messages):
+            return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
+        if interjection_turn(history) and not self._is_short_reaction(messages):
+            return Outcome([self._short_reaction()], None, False, self._reply_target(r, history), None, r.learn)
+        stuck = fixated_words(messages, history)
+        if is_deflecting(messages) or self._question_chain(messages, history) or stuck:
+            retry = self._try_again(history, stuck)   # once; answer the person instead of questioning or circling
+            if retry is not None and retry.reply:
+                r = retry
+                messages, url_in_text = self._clean_messages(r.messages)
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
         return Outcome(messages, self._gif(gif_url, history), False,
                        self._reply_target(r, history), self._reaction(r.reaction), r.learn)
+
+    @staticmethod
+    def _question_chain(messages: list[str], history: list[ChatLine]) -> bool:
+        """The bot asked a question and, after the friend's answer, is asking another: a real person moves on."""
+        if not messages or not _QUESTION_END_RE.search(messages[-1].strip()):
+            return False
+        last_bot = next((l for l in reversed(history) if l.kind == "bot"), None)
+        return last_bot is not None and bool(_QUESTION_END_RE.search(last_bot.text.strip()))
+
+    def _try_again(self, history: list[ChatLine], stuck: list[str] | None = None) -> LLMReply | None:
+        ask = RETRY_ASK
+        if stuck:
+            ask = (f"▶ 새 메시지에 윤수로서 답해라. 단, 너 혼자 꺼낸 얘기({', '.join(stuck)})에 계속 꽂혀 있다. 친구들은 그 얘기를 한 적이 없다. "
+                   "그 얘기는 완전히 접고, 상대가 방금 한 말에만 반응해라.")
+        try:
+            return self._call(history, farewell=False, ask=ask)
+        except LLMRateLimited:
+            return None
+
+    @staticmethod
+    def _is_short_reaction(messages: list[str]) -> bool:
+        """A reply that suits an interjection: a couple of characters, or a comment that is not a question about its meaning."""
+        text = " ".join(messages).strip()
+        return bool(text) and len(text) <= 14 and not _INTERJ_QUESTION_RE.search(text)
+
+    def _short_reaction(self) -> str:
+        """What the real 윤수 sends back to a bare "헉" or "오", weighted by how often he did (counted from the chat logs)."""
+        pool = [(t, w) for t, w in SHORT_REACTIONS if self._data.settings.get("emoji_enabled", True) or t != _DUCK]
+        return self._rng.choices([t for t, _ in pool], weights=[w for _, w in pool])[0]
 
     def _emoji_answer(self, r: LLMReply, history: list[ChatLine]) -> Outcome:
         """A friend sent just an emoji or sticker: answer with one of 윤수's emojis, never with a comment about the picture."""
@@ -284,8 +358,10 @@ class Responder:
             "- 잘했으면 칭찬하되 윤수답게 무심하게 인정해라 (\"ㅅㅂ 잘하네\", \"인정\"). 오버해서 띄워주지 마라.\n"
             "- 플레이타임이면: 많이 했으면 한심하다는 듯, 적으면 요즘 안 하네 식으로.\n"
             "- 조회 대상이 질문한 사람과 다른 친구면 그 친구를 놀리거나 칭찬해라 (이름을 불러도 된다).\n"
-            "- [전적 자료]의 이름 옆 설명: '질문한 본인'이면 그 사람에게 직접 말하듯, '너의 본체'면 네 본체의 전적이니 "
-            "남 얘기가 아니라 내 얘기 하듯(투덜대거나 쑥스러운 자랑) 말해라.\n"
+            "- [전적 자료]의 이름 옆 설명: '질문한 본인'이면 그 사람에게 직접 말하듯 해라.\n"
+            "- '너 자신의 전적'이면 그건 바로 네(윤수) 전적이다. 남의 전적을 심사하듯 평가('인정해줌', '잘하네', '나쁘진 않네')하지 말고, "
+            "네가 한 판을 말하듯 1인칭(나, 내가)으로 말해라. 잘했으면 쑥스럽게 으스대고, 못했으면 변명하거나 투덜대라. "
+            "닉네임이 남의 이름처럼 보여도 네 계정이다.\n"
             "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운·존댓말 금지. 자료에 없는 건 지어내지 마라.\n"
             '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         facts = "\n\n".join(f"[{label} / 닉네임 {r.nickname}]\n{r.facts}" for label, r in subjects)

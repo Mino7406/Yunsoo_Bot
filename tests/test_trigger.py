@@ -73,3 +73,61 @@ def test_strip_removes_the_calling_part():
     assert _strip("윤수야~") == ""
     assert _strip("하이 윤수 밥먹냐") == "밥먹냐"
     assert _strip("점심 뭐먹지 윤수야") == "점심 뭐먹지 윤수야"   # trailing call stays; nothing to strip
+
+
+@_pytest.mark.parametrize("text", ["윤수씨 뭐해", "윤수님 뭐하세요", "윤수형 뭐함", "엄윤수씨 안녕", "야 윤수씨", "윤수씨~ 점심 뭐먹냐", "윤수씨"])
+def test_calling_with_a_title_is_still_calling(text):
+    assert is_called(text), text
+
+
+@_pytest.mark.parametrize("text", ["윤수씨가 어제 롤함", "윤수님이 왔다", "윤수형은 안 왔냐", "윤수씨한테 물어봐"])
+def test_a_title_followed_by_a_particle_is_talk_about_him(text):
+    assert not is_called(text), text
+
+
+def test_titled_call_with_the_real_yunsoo_around_is_his_not_the_bots():
+    assert not is_called("윤수씨 뭐해", real_active=True)
+    assert _strip("윤수씨 뭐해") == "뭐해" and _strip("엄윤수님 안녕") == "안녕"
+
+
+from bot.trigger import is_dismissal as _dismissed
+
+
+@_pytest.mark.parametrize("text", [
+    "윤수씨 잠깐 나가있어", "윤수야 좀 빠져", "윤수봇 조용히 해", "윤수 그만해", "윤수씨 나가줘", "윤수 비켜", "윤수님 잠깐 나가 있어줘",
+    "윤수야 사라져", "하이 윤수 잠깐 나가있어", "야 윤수봇 닥쳐", "윤수씨 이제 그만하셈",
+    "꺼져", "이제 꺼져", "윤수 저리 가", "ㄲㅈ",                                      # the old ones keep working, addressed or not
+])
+def test_being_sent_away_in_many_words_when_it_is_said_to_the_bot(text):
+    assert _dismissed(text), text
+
+
+@_pytest.mark.parametrize("text", [
+    "잠깐 나가있어", "야 그만해 ㅋㅋ", "조용히 해라 좀", "비켜봐", "윤수가 어제 나가있었음", "윤수한테 나가라고 해", "나가자 밥먹으러",
+    "점심 뭐먹냐", "윤수 어제 롤 하더라", "꺼져 있네",
+])
+def test_the_same_words_between_friends_are_not_a_dismissal(text):
+    assert not _dismissed(text), text
+
+
+def test_a_reply_to_the_bot_without_its_name_counts_when_flagged_as_addressed():
+    assert _dismissed("잠깐 나가있어", addressed=True)
+    assert _dismissed("야 그만해", addressed=True)
+    assert not _dismissed("점심 뭐먹냐", addressed=True)
+
+
+from bot.trigger import mentions_bot as _mentions, refers_to_real as _real
+
+
+@_pytest.mark.parametrize("text, expected", [
+    ("윤수 안뇽", True), ("하이 윤수", True), ("윤수씨 경빈이잖아", True), ("윤수야 뭐해", True), ("야 우윤수", True),
+    ("진짜 윤수씨 말로 직접 전하래", False), ("진짜윤수 왔네", False), ("진짜 우윤수한테 말해", False),
+    ("윤수가 어제 롤함", False), ("윤수한테 물어봐", False), ("본체 윤수는 자는 중", False), ("업뎃중", False),
+])
+def test_a_name_inside_a_sentence_is_not_always_a_call(text, expected):
+    assert _mentions(text) is expected, text
+
+
+def test_the_real_person_is_recognised_in_a_message():
+    assert _real("진짜 윤수씨 말로 직접 전하래") and _real("본체 윤수") and _real("진짜우윤수")
+    assert not _real("윤수야 뭐해") and not _real("진짜 웃기네")

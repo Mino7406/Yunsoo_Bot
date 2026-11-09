@@ -68,7 +68,7 @@ class FlowTracker:
 
     def _verdict(self, ex: Exchange) -> str | None:
         talk = [f for f in ex.follows if f.text.strip()]
-        if any(is_dismissal(f.text) for f in talk):
+        if any(is_dismissal(f.text, f.direct) for f in talk):
             return None
         if any(f.direct and _CONFUSED_RE.search(f.text) and not _LAUGH_RE.search(f.text) for f in talk):
             return "confused"
