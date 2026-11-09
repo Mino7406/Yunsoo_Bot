@@ -26,6 +26,7 @@ def settings_embed(s: dict) -> discord.Embed:
     e.add_field(name="GIF", value=f"{_onoff(s['gif_enabled'])} · {round(s['gif_probability'] * 100)}%")
     e.add_field(name="이모지 반응", value=f"{_onoff(s['reaction_enabled'])} · {round(s['reaction_probability'] * 100)}%")
     e.add_field(name="답장에 이모지", value=_onoff(s["emoji_enabled"]))
+    e.add_field(name="스티커", value=f"{_onoff(s.get('sticker_enabled', True))} · {round(float(s.get('sticker_probability', 0.15)) * 100)}%")
     return e
 
 
@@ -61,6 +62,8 @@ class SettingsView(discord.ui.View):
         for btn, on in ((self.gif_btn, settings["gif_enabled"]), (self.reaction_btn, settings["reaction_enabled"]),
                         (self.emoji_btn, settings["emoji_enabled"])):
             btn.style = discord.ButtonStyle.success if on else discord.ButtonStyle.secondary
+        self.sticker_btn.label = f"스티커 {_onoff(settings.get('sticker_enabled', True))}"
+        self.sticker_btn.style = discord.ButtonStyle.success if settings.get("sticker_enabled", True) else discord.ButtonStyle.secondary
         paused = bool(settings.get("paused"))
         self.pause_btn.label = "윤수봇 재개" if paused else "윤수봇 중지"
         self.pause_btn.style = discord.ButtonStyle.success if paused else discord.ButtonStyle.danger  # danger = red
@@ -91,6 +94,10 @@ class SettingsView(discord.ui.View):
     @discord.ui.button(label="확률 바꾸기", style=discord.ButtonStyle.primary)
     async def percent_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.send_modal(PercentModal(self._settings, self._save))
+
+    @discord.ui.button(label="스티커", row=1)
+    async def sticker_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await self._toggle(interaction, sticker=not self._settings.get("sticker_enabled", True))
 
     @discord.ui.button(label="윤수봇 중지", style=discord.ButtonStyle.danger, row=1)
     async def pause_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

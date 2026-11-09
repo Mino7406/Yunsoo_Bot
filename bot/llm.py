@@ -24,6 +24,7 @@ class LLMReply:
     reaction: str | None = None  # emoji to react to that message with
     learn: str | None = None     # a fact a friend just taught/corrected, to remember
     situation: str | None = None  # the model's own one-line read of who is talking about what (kept for the log)
+    sticker: str | None = None    # name of a server sticker to send (like an emoji, now and then)
 
 
 @dataclass
@@ -70,11 +71,13 @@ def parse_reply(raw: str | None) -> LLMReply:
     reaction = reaction if isinstance(reaction, str) else None
     learn = str(data.get("learn") or "").strip() or None
     situation = str(data.get("situation") or "").strip() or None
+    sticker = data.get("sticker")
+    sticker = sticker.strip() or None if isinstance(sticker, str) else None
     if not data.get("reply"):  # no words, but it may still react to the message or learn a correction
-        return LLMReply(False, [], None, reply_to, reaction, learn, situation)
+        return LLMReply(False, [], None, reply_to, reaction, learn, situation, sticker)
     msgs = [str(m).strip() for m in data.get("messages") or [] if str(m).strip()]
     gif = data.get("gif") or None
-    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn, situation)
+    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn, situation, sticker)
 
 
 def _name(value) -> str:
@@ -156,9 +159,10 @@ class ClaudeProvider:
             "messages": {"type": "array", "items": {"type": "string"}},
             "gif": {"type": "string"},
             "reaction": {"type": "string"},
+            "sticker": {"type": "string"},
             "learn": {"type": "string"},
         },
-        "required": ["situation", "reply", "reply_to", "messages", "gif", "reaction", "learn"],
+        "required": ["situation", "reply", "reply_to", "messages", "gif", "reaction", "learn", "sticker"],
         "additionalProperties": False,
     }
 

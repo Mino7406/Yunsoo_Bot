@@ -265,6 +265,7 @@ class YunsooBot(discord.Client):
         self._game_next: dict[str, float] = {}              # game -> when its patch list is read next
         self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
         self.learned_memes: LearnedMemes | None = None      # memes and slang picked up from those galleries
+        self._stickers: dict[int, dict[str, object]] = {}   # guild id -> {sticker name: sticker}: what it can send, per server
         self.fact_state: factlearn.State | None = None      # where the chat-reading fact learner stopped
         self.fact_pending: factlearn.Pending | None = None  # facts it found that a person still has to approve
         self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
@@ -493,6 +494,7 @@ class YunsooBot(discord.Client):
         log.info("logged in as %s; places %s; model %s/%s%s", self.user, sorted(self.cfg.bot_channel_ids),
                  self.cfg.llm_provider, self.cfg.llm_model, " (PAUSED)" if self.paused else "")
         await self._apply_pause()
+        await self._load_stickers()
         if self.er_service is not None and not self._synced:
             asyncio.create_task(asyncio.to_thread(self.er_service.warm))
         if not self._synced and not self.paused:
@@ -507,6 +509,25 @@ class YunsooBot(discord.Client):
                         log.info("slash commands synced to %s", guild.name)
                     except Exception:
                         log.exception("command sync failed for %s", guild.name)
+
+    async def _load_stickers(self) -> None:
+        """The stickers of the server(s) the bot talks in: their names go into the prompt, the objects are what gets sent. A sticker
+        can only be sent in its own server."""
+        names: list[str] = []
+        for guild in self.guilds:
+            if not (guild.id in self.cfg.bot_channel_ids or any(c.id in self.cfg.bot_channel_ids for c in guild.channels)):
+                continue
+            try:
+                found = await guild.fetch_stickers()
+            except Exception:
+                log.warning("could not read the stickers of %s", guild.name, exc_info=True)
+                continue
+            self._stickers[guild.id] = {s.name: s for s in found}
+            for s in found:
+                if s.name not in names:
+                    names.append(s.name)
+            log.info("stickers of %s: %d", guild.name, len(found))
+        self.data.sticker_names = names[:40]
 
     async def _resume_conversations(self) -> None:
         """After a restart, pick up conversations that were going on, so it doesn't feel cut off."""
@@ -696,6 +717,18 @@ class YunsooBot(discord.Client):
                 sent.append(await channel.send(text))
         if outcome.gif:
             await channel.send(outcome.gif)
+        sticker_name = getattr(outcome, "sticker", None)
+        if sticker_name:
+            sticker = self._stickers.get(getattr(getattr(channel, "guild", None), "id", None), {}).get(sticker_name)
+            if sticker is not None:
+                try:
+                    if target is not None and quote and not texts:  # a sticker as the whole answer ties itself to the message it answers
+                        await channel.send(stickers=[sticker], reference=target, mention_author=False)
+                    else:
+                        await channel.send(stickers=[sticker])
+                    log.info("sent sticker %s", sticker_name)
+                except Exception:
+                    log.warning("could not send sticker %s", sticker_name, exc_info=True)
         self._friend_tracker.observe(channel.id, 0, "", "", time.time(), is_bot=True)  # the bot spoke: not friends-only talk now
         reaction = getattr(outcome, "reaction", None)
         if reaction and target is not None and strip_unusable_emojis(reaction, usable):
@@ -789,11 +822,13 @@ class YunsooBot(discord.Client):
             return
         self._unprompted.done(now)
         channel = self._rng.choice(ready)
-        kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs), avoid_kind=recent.last_kind())  # not the same kind twice running
+        kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs), avoid_kind=recent.last_kind(),
+                           has_stickers=bool(self._stickers.get(channel.guild.id))
+                           if getattr(channel, "guild", None) is not None else False)  # not the same kind twice running
         history = await self._history(channel)
         outcome = await asyncio.to_thread(self.responder.unprompted, kind, history, recent.texts(), recent.gifs())
         await self._send(channel, outcome)
-        recent.add(kind, outcome.messages, outcome.gif, at=now)
+        recent.add(kind, outcome.messages, outcome.gif or (f"sticker:{outcome.sticker}" if outcome.sticker else None), at=now)
         session = self.make_session()
         session.open_unprompted()
         session.mark_replied()
@@ -1292,7 +1327,7 @@ class YunsooBot(discord.Client):
             asyncio.create_task(self._learn_correction(history))  # after the reply, so it never slows the answer
         if plain_chat and sent and not outcome.end_session:
             self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time())
-        if outcome.messages or outcome.gif or getattr(outcome, "files", None):
+        if outcome.messages or outcome.gif or getattr(outcome, "files", None) or getattr(outcome, "sticker", None):
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:
             session.end()

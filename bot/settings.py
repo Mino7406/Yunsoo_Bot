@@ -13,6 +13,9 @@ DEFAULTS = {
     "gif_reply_probability": 0.5,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
     "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
+    "sticker_enabled": True,         # the server's own stickers, used now and then like emojis
+    "sticker_probability": 0.15,     # chance a sticker the model picked is really sent
+    "sticker_reply_probability": 0.5,  # ...and when a friend sent only a sticker
     "fact_learning_enabled": True,   # read the chat every few hours and keep what friends said about themselves (with proof)
     "meme_learning_enabled": False,  # the daily gallery meme pass (off: a small model guesses wrong meanings; new ones wait for approval)
     "paused": False,  # the red button in /설정: everything stops (replies, learning, unprompted posts, coupon alerts)
@@ -41,8 +44,10 @@ def _pct(value: float) -> float:
 
 def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | None = None,
                   reaction: bool | None = None, reaction_percent: float | None = None,
-                  emoji: bool | None = None, paused: bool | None = None) -> dict:
+                  emoji: bool | None = None, paused: bool | None = None, sticker: bool | None = None) -> dict:
     s = dict(settings)
+    if sticker is not None:
+        s["sticker_enabled"] = sticker
     if paused is not None:
         s["paused"] = paused
     if gif is not None:

@@ -65,6 +65,7 @@ class PersonaData:
     emojis: list[dict] = field(default_factory=list)  # 윤수's frequent emojis [{"emoji", "count"}]
     people: People = field(default_factory=lambda: People([]))
     facts: list[str] = field(default_factory=list)  # corrections/facts friends taught the bot
+    sticker_names: list[str] = field(default_factory=list)  # the server's own stickers the bot may send (filled in once it is logged in)
     friend_chats: list[list[dict]] = field(default_factory=list)  # short friend-to-friend exchanges (reference only)
     steam: dict | None = None  # the real 윤수's public Steam record (play time per game)
     n_base_examples: int = 0  # how many of `examples` came from examples.jsonl (the rest were learned while running)
@@ -680,6 +681,10 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[이모지] 이모지는 쓰지 마라.")
     cut = len(parts)
     parts += voice_flex(data, rng)
+    if data.settings.get("sticker_enabled", True) and data.sticker_names and not farewell:
+        parts.append("[서버 스티커 — 이모지처럼 아주 가끔] sticker 칸에 아래 이름 중 하나를 그대로 넣으면 그 스티커가 전송된다 "
+                     "(스티커를 보내면 말은 보내지 않는다). 이름이 곧 뜻이다. 상황에 딱 맞고 웃길 때만 쓰고, 보통은 빈 문자열로 둬라. "
+                     "친구가 스티커만 보냈을 땐 스티커로 받아도 좋다.\n" + ", ".join(data.sticker_names))
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
         gifs = "\n".join(f"- {g['url']} ({g['slug']})" + (f" — 쓰는 상황: {gif_situation(g)}" if gif_situation(g) else "")
                          for g in _gif_candidates(data, query))

@@ -20,7 +20,7 @@ def chat_is_alive(humans_since_bot: int, newest_human_age_s: float | None) -> bo
     return humans_since_bot >= MIN_HUMAN_SINCE and newest_human_age_s is not None and newest_human_age_s <= ACTIVE_WITHIN_S
 FIRST_DELAY_S = (30 * 60, 120 * 60)  # after a restart, don't pop up right away
 QUIET_HOURS = (1, 9)                # 01:00~09:00 KST: nobody gets pinged
-KIND_WEIGHTS = {"duck": 0.35, "eom": 0.25, "gif": 0.20, "line": 0.20}
+KIND_WEIGHTS = {"duck": 0.30, "eom": 0.22, "gif": 0.18, "line": 0.18, "sticker": 0.12}
 EOM_LINES = ("엄", "엄준", "엄준식", "랄준", "식준", "엄준엄")
 
 
@@ -54,13 +54,15 @@ class UnpromptedSchedule:
         self.next_at = self._fit(now + self._rng.uniform(*self._interval))
 
 
-def choose_kind(rng: random.Random, settings: dict, has_gifs: bool, avoid_kind: str | None = None) -> str:
-    """duck / eom / gif / line, minus whatever the /설정 switches or the data rule out, and not the same kind as last time."""
+def choose_kind(rng: random.Random, settings: dict, has_gifs: bool, avoid_kind: str | None = None, has_stickers: bool = False) -> str:
+    """duck / eom / gif / line / sticker, minus whatever the /설정 switches or the data rule out, and not the same kind as last time."""
     kinds = dict(KIND_WEIGHTS)
     if not settings.get("emoji_enabled", True):
         del kinds["duck"]
     if not (settings.get("gif_enabled") and has_gifs):
         del kinds["gif"]
+    if not (settings.get("sticker_enabled", True) and has_stickers):
+        del kinds["sticker"]
     if avoid_kind in kinds and len(kinds) > 1:
         del kinds[avoid_kind]
     return rng.choices(list(kinds), weights=list(kinds.values()))[0]

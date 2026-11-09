@@ -202,6 +202,16 @@ class Outcome:
     reaction: str | None = None     # emoji to react to that message with
     learn: str | None = None        # fact a friend taught/corrected, to store
     files: list[tuple[str, bytes]] = field(default_factory=list)  # images to post (stat cards)
+    sticker: str | None = None      # name of a server sticker to send instead of words
+
+
+_STICKER_ONLY_RE = re.compile(r"^\s*(?:\[스티커:[^\]]+\]\s*)+$")
+
+
+def sticker_only_turn(history: list[ChatLine]) -> bool:
+    """What the friends just sent is only stickers (no words): the natural answer is a sticker too."""
+    new = [l for l in history if l.new and l.kind != "bot"]
+    return bool(new) and all(_STICKER_ONLY_RE.match(l.text or "") for l in new)
 
 
 class Responder:
@@ -278,6 +288,21 @@ class Responder:
             return _DUCK
         return valid
 
+    def _sticker(self, name: str | None, history: list[ChatLine]) -> str | None:
+        """Probability-gated, like the reactions: a sticker the model picked (and that really exists on the server) goes out now
+        and then, much more readily as the answer to a friend's sticker. Sent instead of words."""
+        s = self._data.settings
+        names = list(getattr(self._data, "sticker_names", []) or [])
+        if not s.get("sticker_enabled", True) or not names:
+            return None
+        if sticker_only_turn(history):
+            if self._rng.random() >= float(s.get("sticker_reply_probability", 0.5)):
+                return None
+            return name if name in names else self._rng.choice(names)  # the model has no pick: any one answers a sticker
+        if name not in names or self._rng.random() >= float(s.get("sticker_probability", 0.15)):
+            return None
+        return name
+
     def _clean_messages(self, raw: list[str]) -> tuple[list[str], str | None]:
         """Drop links (returned for the GIF check), keep 🦆 only as its own message, honour the emoji switch,
         cut some trailing ㅋㅋ, at most two messages."""
@@ -334,8 +359,15 @@ class Responder:
             if aimed and self._data.settings.get("emoji_enabled", True):
                 # said to the bot but nothing worth saying back: 윤수's lone 🦆 instead of silence
                 return Outcome([_DUCK], None, False, self._reply_target(r, history), None, r.learn)
+            sticker = self._sticker(r.sticker, history)
+            if sticker:
+                return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
+        if sticker_only_turn(history):  # a friend sent only a sticker (which also looks like "only an emoji" to the check below): sticker first
+            sticker = self._sticker(r.sticker, history)
+            if sticker:
+                return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
         if self._data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
             return self._emoji_answer(r, history)
         messages, url_in_text = self._clean_messages(r.messages)
@@ -369,6 +401,9 @@ class Responder:
         messages = thin_out_names(messages, history)
         if len(messages) > 1 and self._rng.random() < float(self._data.settings.get("burst_trim", 0.0)):
             messages = messages[:1]  # he sends ~1.5 lines a time; a made-up second line is where the nonsense creeps in
+        sticker = self._sticker(r.sticker, history)
+        if sticker:  # a sticker says it: it replaces the words (and the GIF and the reaction), like a friend would send one
+            return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
         return Outcome(messages, self._gif(gif_url, history), False,
                        self._reply_target(r, history), self._reaction(r.reaction), r.learn)
@@ -681,6 +716,9 @@ class Responder:
         recent = list(avoid_texts or [])
         if kind == "duck" and s.get("emoji_enabled", True):
             return Outcome([_DUCK], None, False)
+        if kind == "sticker" and s.get("sticker_enabled", True) and getattr(self._data, "sticker_names", None):
+            names = [n for n in self._data.sticker_names if f"sticker:{n}" not in (avoid_gifs or set())] or list(self._data.sticker_names)
+            return Outcome([], None, False, sticker=self._rng.choice(names))
         if kind == "gif" and s.get("gif_enabled") and self._data.gifs:
             gifs = [g for g in self._data.gifs.values() if g["url"] not in (avoid_gifs or set())] or list(self._data.gifs.values())
             pick = self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]
