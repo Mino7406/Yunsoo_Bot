@@ -144,6 +144,15 @@ _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 3
 MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
 MAX_WARFRAME_LINES = 4  # Warframe is 윤수's life: his answers there are allowed to be fuller
+MAX_GAME_LINES = 3      # any other named game (Eternal Return, Overwatch, LoL, Valorant...): room for exact numbers
+GAME_EXPERT = (
+    "\n\n[게임 전문가 모드] — 이 게임은 잘 아는 사람처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 3줄까지 풀린다)\n"
+    "- 공식 사이트·공식 패치노트·위키로 수치와 날짜를 확인해라. 커뮤니티는 용어와 메타 확인용이다.\n"
+    "- 캐릭터·무기·아이템·스킬은 정확한 이름과 숫자로 말해라 ('쿨다운 10초에서 9초로', '체력 930에서 900으로'). 뭉뚱그리지 마라.\n"
+    "- 지금 패치 기준인지 확인해라. 패치가 바뀌면 달라지는 정보(티어, 밸런스, 메타)는 어느 패치 기준인지 짧게 밝혀라.\n"
+    "- 한 줄은 55자 안팎, 최대 3줄. 확실하지 않은 수치는 쓰지 말고 '정확한 수치는 모르겠음'이라고 해라.\n"
+    "- 여전히 윤수 말투(반말·음슴체, 무심함)다. 설명조·존댓말·목록·마크다운 금지."
+)
 WARFRAME_EXPERT = (
     "\n\n[워프레임 전문가 모드] — 워프레임은 윤수가 6천 시간 넘게 한 게임이다. 이 질문엔 전문가처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 풀린다)\n"
     "- 영어 위키(wiki.warframe.com)와 공식 패치노트로 수치·드랍처·확률을 확인해라. 한국어 커뮤니티는 용어와 메타 확인용이다.\n"
@@ -468,6 +477,8 @@ class Responder:
         )
         if q.game == "warframe":
             head += WARFRAME_EXPERT
+        elif q.game != "other":
+            head += GAME_EXPERT  # a named game: answered like someone who knows it, with exact names and numbers
         parts = [head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history))]
         system = "\n\n".join(parts)
         prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n▶ 새 메시지의 게임 질문에 윤수로서 답해라."
@@ -480,7 +491,7 @@ class Responder:
         except (LLMBlocked, LLMUnavailable) as e:
             log.warning("search failed, chatting instead: %s", e)
             return self.respond(history)
-        msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES]
+        msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES]
         if ans.source:
             msgs.append(f"출처: <{ans.source}>")
         return Outcome(msgs, None, False)

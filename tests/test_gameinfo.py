@@ -38,3 +38,30 @@ def test_other_games_only_when_asked_to_search():
 def test_korean_community_sources_first():
     for g in GAMES.values():
         assert g.domains[:2] == ("namu.wiki", "gall.dcinside.com")
+
+
+def test_lol_and_valorant_questions_are_game_questions():
+    from bot.gameinfo import detect_info_question
+    assert detect_info_question("롤 이번 패치 뭐 바뀜").game == "lol"
+    assert detect_info_question("칼바람 챔프 추천해줘").game == "lol"
+    assert detect_info_question("발로란트 요원 티어 알려줘").game == "valorant"
+    assert detect_info_question("발로 메타 뭐임").game == "valorant"
+    assert detect_info_question("롤은 요즘 메타 뭐임").game == "lol"         # with a particle
+    assert detect_info_question("롤케이크 레시피 알려줘") is None            # an ordinary word that starts with 롤
+    assert detect_info_question("발로 차는 법 알려줘") is None
+
+
+def test_every_named_game_gets_the_expert_brief_and_three_lines():
+    import random
+    from bot.gameinfo import detect_info_question
+    from bot.llm import SearchAnswer
+    from tests.test_responder import FakeSearch, _game_history, responder
+    raw = ["하나", "둘", "셋", "넷"]
+    for text, game in (("롤 이번 패치 뭐 바뀜", "lol"), ("옵치 이번 업뎃 뭐임", "overwatch"), ("이리 이번 업뎃 뭐임", "eternal_return")):
+        p = FakeSearch(search=SearchAnswer(raw, None))
+        out = responder(p).answer_game(_game_history(), detect_info_question(text))
+        assert out.messages == raw[:3], game
+        assert "게임 전문가 모드" in p.last_system and "워프레임 전문가 모드" not in p.last_system
+    p = FakeSearch(search=SearchAnswer(raw, None))
+    assert responder(p).answer_game(_game_history(), detect_info_question("이번 업뎃 검색해줘")).messages == raw[:2]  # no game: as before
+    assert "전문가 모드" not in p.last_system

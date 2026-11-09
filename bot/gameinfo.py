@@ -23,7 +23,14 @@ GAMES: dict[str, Game] = {
     "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch", "메르시", "경쟁전", "겐지",
                                                  "트레이서", "라인하르트", "키리코", "솔져", "소전", "엠레", "시에라"),
                       ("namu.wiki", "gall.dcinside.com", "overwatch.blizzard.com")),
+    "lol": Game("리그 오브 레전드 (League of Legends)", ("롤", "리그오브레전드", "리그 오브 레전드", "칼바람", "소환사의 협곡",
+                                                       "롤체", "롤토체스", "lol", "league of legends"),
+                ("namu.wiki", "gall.dcinside.com", "op.gg", "www.leagueoflegends.com", "lol.fandom.com")),
+    "valorant": Game("발로란트 (VALORANT)", ("발로란트", "발로", "valorant", "스파이크 설치"),
+                     ("namu.wiki", "gall.dcinside.com", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
 }
+# short nicknames that are also the start of ordinary words ("롤케이크", "발로차다"): only the word itself or with a particle
+_STRICT_SHORT = {"롤", "발로"}
 
 # words that make it a request for information rather than chat ("옵치 하자" is not, "옵치 메타 알려줘" is)
 _INFO_RE = re.compile(
@@ -43,6 +50,10 @@ class InfoQuestion:
 def _mentions(text: str, keyword: str) -> bool:
     if re.fullmatch(r"[a-z ]+", keyword):
         return keyword in text.lower()
+    if keyword == "발로" and re.search(r"발로\s?(?:차|찼|밟|걷어|때리|뻥|굴|밀)", text):
+        return False  # "발로 차다": with the foot
+    if keyword in _STRICT_SHORT:
+        return re.search(r"(?:^|\s)" + re.escape(keyword) + r"(?![가-힣])|(?:^|\s)" + re.escape(keyword) + r"(?=[이은는을를도에의과와랑])", text) is not None
     # short Korean nicknames ("이리", "이터", "워프", "와프", "옵치") must start a word
     return re.search(r"(?:^|\s)" + re.escape(keyword), text) is not None
 
