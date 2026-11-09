@@ -1,4 +1,7 @@
 """Discord entry point: python -m bot.main"""
+import gc
+
+gc.disable()  # start-up builds millions of objects; on a slow CPU the garbage collector would double the time
 import asyncio
 import io
 import logging
@@ -6,6 +9,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from collections.abc import Callable
@@ -15,15 +19,17 @@ from discord import app_commands
 
 from bot.learning import FactStore, LearnedStore, reaction_kind
 from bot.llm import make_provider
-from bot.persona import ChatLine, ExampleIndex, PersonaData
+from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.settings import save_settings
 from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
 from bot.unprompted import UnpromptedSchedule, choose_kind
+from bot.engage import should_answer
 from bot.flow import FlowTracker
 from bot.ime import ImeFixer
+from bot.learning import looks_like_correction
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
@@ -321,6 +327,16 @@ class YunsooBot(discord.Client):
                     log.info("learned a liked reply: %s", message.content)
         except Exception:
             log.exception("reaction handling failed")
+
+    async def _learn_correction(self, history: list[ChatLine]) -> None:
+        """A friend put the bot right: keep the corrected fact so it is not repeated."""
+        try:
+            fact = await asyncio.to_thread(self.responder.extract_fact, history)
+            if fact and await asyncio.to_thread(self.facts.add, fact):
+                self.data.facts = self.facts.facts
+                log.info("learned a correction: %s", fact)
+        except Exception:
+            log.exception("learning a correction failed")
 
     async def _watch_friends(self, message) -> None:
         """Friends talking to each other (not to the bot) leaves a short snippet to learn the vibe from, a little at a time."""
@@ -629,7 +645,11 @@ class YunsooBot(discord.Client):
         else:
             plain_chat = True
             started = time.monotonic()
-            outcome = await asyncio.to_thread(self.responder.respond, history)
+            if should_answer(history, self._rng):
+                outcome = await asyncio.to_thread(self.responder.respond, history)
+            else:
+                outcome = Outcome([], None, False)  # friends talking among themselves: a real person stays out of it
+                log.info("staying out of a conversation between friends")
             late = session.take_pending()
             if late:
                 # someone kept talking while the reply was being written: answer the latest state once,
@@ -640,7 +660,10 @@ class YunsooBot(discord.Client):
                     session.requeue(late)  # the next tick handles it properly: says bye, looks up stats, searches
                 else:
                     history = fresh
-                    outcome = await asyncio.to_thread(self.responder.respond, history)
+                    if should_answer(history, self._rng):
+                        outcome = await asyncio.to_thread(self.responder.respond, history)
+                    else:
+                        outcome = Outcome([], None, False)
             log.info("LLM took %.1fs (late msgs: %d)", time.monotonic() - started, len(late))
         if getattr(outcome, "learn", None) and self.facts is not None:
             if await asyncio.to_thread(self.facts.add, outcome.learn):
@@ -648,6 +671,9 @@ class YunsooBot(discord.Client):
                 log.info("learned a fact: %s", outcome.learn)
         quote = needs_reply_quote(history, outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else False
         sent = await self._send(channel, outcome, quote)
+        if (plain_chat and self.facts is not None and not getattr(outcome, "learn", None)
+                and any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) and looks_like_correction(l.text) for l in history)):
+            asyncio.create_task(self._learn_correction(history))  # after the reply, so it never slows the answer
         if plain_chat and sent and not outcome.end_session:
             self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time())
         if outcome.messages or outcome.gif or getattr(outcome, "files", None):
@@ -655,6 +681,17 @@ class YunsooBot(discord.Client):
         if outcome.end_session:
             session.end()
         log.info("replied %d msg(s), gif=%s; stats %s", len(outcome.messages), bool(outcome.gif), self.responder.stats)
+
+
+def _load_helpers(responder: Responder, data: PersonaData, sig: str) -> None:
+    """The typo fixer and the per-interjection reaction book: ready within seconds of login, so they are not waited for."""
+    global _IME
+    try:
+        _IME = ImeFixer.cached(data.examples[:data.n_base_examples], Path("cache") / "ime.pkl", sig)
+        responder.reaction_book = build_reaction_book(data.examples)
+        log.info("typo fixer and reaction book ready")
+    except Exception:
+        log.exception("could not load the typo fixer / reaction book")
 
 
 def _examples_signature(path: Path) -> str:
@@ -683,10 +720,11 @@ def main() -> None:
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id)
     bot.er_service = ErService(DakClient())
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
-    global _IME
-    _IME = ImeFixer.cached(data.examples[:data.n_base_examples], Path("cache") / "ime.pkl", sig)
+    threading.Thread(target=_load_helpers, args=(responder, data, sig), daemon=True).start()  # needed a little later, not at login
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())
     data.friend_chats = bot.friends.snippets
+    gc.freeze()  # what was loaded stays; the collector no longer has to walk it on every pass
+    gc.enable()
     bot.run(cfg.discord_token, log_handler=None)
 
 

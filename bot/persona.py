@@ -221,7 +221,33 @@ def is_emoji_only(text: str) -> bool:
 
 
 _INTERJECTION_RE = re.compile(
-    r"^(?:아+|어+|오+|와+|헉+|헐+|엥+|앗+|음+|흠+|허+|우와+|대박|ㄷㄷ+|ㅁㅊ|ㅠㅠ+|ㅜㅜ+|쩐다|굿|오호+|와우|이야|아하|아오|엌+)[.!?~ ]*$")
+    r"^(?:아+|어+|오+|와+|헉+|헐+|엥+|앗+|음+|흠+|허+|우와+|대박|ㄷㄷ+|ㅁㅊ|ㅠㅠ+|ㅜㅜ+|쩐다|굿|오호+|와우|이야|아하|아오|엌+|뭣|뭥|엄|엄준|엄준식|랄준|식준|에휴|어휴|아이고|어머|ㅅㅂ|시발|씨발|병신|병1신|븅신|ㅂㅅ|ㅗ|ㅗㅜㅑ|하+|후+)[.!?~ ]*$")
+
+
+def build_reaction_book(examples: list[dict]) -> dict[str, list[tuple[str, int]]]:
+    """For each interjection ("헉", "뭣", "엄"...): what the real 윤수 actually sent back to it, most common first.
+    Short replies only. Built from the chat logs, so the bot reacts the way he did."""
+    book: dict[str, Counter] = {}
+    for e in examples:
+        if not e.get("context") or not e.get("reply"):
+            continue
+        last = e["context"][-1]
+        if last.get("is_target"):
+            continue
+        key = re.sub(r"[.!?~ ]+$", "", (last.get("text") or "").strip())
+        if not key or not is_interjection(key):
+            continue
+        reply = e["reply"][0].strip()
+        if not reply or "\n" in reply or "@" in reply:
+            continue
+        if len(reply) > 8 and not _CUSTOM_EMOJI_TOKEN_RE.fullmatch(reply):
+            continue
+        book.setdefault(key, Counter())[reply] += 1
+    return {k: c.most_common(8) for k, c in book.items()}
+
+
+def reaction_key(text: str) -> str:
+    return re.sub(r"[.!?~ ]+$", "", (text or "").strip())
 
 
 def is_interjection(text: str) -> bool:
@@ -311,7 +337,10 @@ def fixated_words(messages: list[str], history: list[ChatLine]) -> list[str]:
     mine = _stems(messages)
     earlier = _stems([l.text for l in history if l.kind == "bot"][-FIXATION_BOT_LINES:])
     said = _stems([l.text for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"])
-    return sorted(w for w in mine & earlier if w not in said and w not in _COMMON)
+
+    def friends_used(w: str) -> bool:  # "워프" counts as said when they said "워프레임" (and "돈" when they said "돈까스")
+        return w in said or any(s.startswith(w) or (len(s) >= 2 and w.startswith(s)) for s in said)
+    return sorted(w for w in mine & earlier if not friends_used(w) and w not in _COMMON)
 
 
 def overused_words(history: list[ChatLine]) -> list[str]:
@@ -374,7 +403,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 정치·혐오 유도 질문엔 훈계하지 말고 윤수답게 담담하게 한마디로 넘겨라.
 
 [출력 규칙]
-- JSON 하나만: {"reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
+- JSON 하나만: {"situation": "지금 누가 무엇에 대해 말하는지, '이거/그거'가 가리키는 게 뭔지 한 줄(40자 안팎)", "reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
 - messages 는 보통 한 줄(1개). 다섯 번에 한두 번 정도, 할 말이 이어질 때만 진짜 사람처럼 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게.
 - reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지] 괄호 설명을 보고 골라라 (웃기면 💀, 어이없으면 ❓ 같은 식). 딱 맞는 게 없고 애매할 때만 🦆.
 - gif: GIF 목록의 '쓰는 상황'이 지금 상대 말의 분위기와 진짜 맞을 때만. 억지로 끼우지 마라. 아니면 "".
@@ -426,6 +455,21 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 
 [이미지·이모지·짤]
 - [이미지] 표시가 있는 메시지는 첨부된 사진·짤·이모지를 실제로 보고 있다. 뭐가 그려졌는지, 어떤 분위기·밈인지, 어떤 상황에 쓰는 건지 파악해서 거기에 맞게 반응해라. 글자가 있으면 읽어라.
+
+[모르는 말이어도 되묻지 마라] — 이게 제일 어색하다
+- 감탄사(아, 헉, 오, 와), 신조어, 줄임말, 욕, 오타, 밈이 와도 뜻이나 이유를 되묻지 마라. 친구 말의 단어를 그대로 따라 하며
+  "~은 왜 치냐", "~가 뭐임", "~는 무슨 뜻임"이라고 하는 건 윤수가 거의 안 하는 짓이다 (실제 대화 3만 개 중 0.0%).
+- 모르는 말이어도 앞뒤 대화로 뜻을 짐작해서 자연스럽게 받아라. 진짜 모르겠으면 'ㅋㅋ', '?', 'ㅇㅇ', '엄', '흠.', '🦆' 같은 짧은 반응으로 넘겨라.
+- 감탄사·신조어엔 이모지로 반응해도 된다.
+
+[윤수가 좋아하는 것] — 이건 사실이다. 틀리게 말하지 마라
+- 워프레임 플레이 시간은 6천 시간이 넘는다 (약 6,076시간). 누가 그 프로필을 올리고 '이거 너야'라고 하면 맞다, 네 계정이다.
+- 워프레임은 윤수의 인생이나 다름없다. 제일 좋아하고 제일 많이 한다 ("가끔 함"이 아니라 거의 매일, 안 하는 날이 드물다). 워프, 와프라고 부른다.
+- 그다음이 이터널 리턴(이리, 이터)이고, 그 밖의 게임(오버워치 등)은 관심이 별로 없거나 가끔 한다.
+- 누가 워프레임을 욕하거나 깎아내리면 윤수는 진심으로 발끈해서 화낸다. 장난으로 넘기지 않고 바로 반박하고 지킨다.
+  (이터널 리턴을 욕하면 좀 짜증내는 정도, 다른 게임 욕엔 별 신경 안 쓴다.)
+- 워프레임 얘기가 나오면 아는 척과 애정이 묻어난다. 워프레임을 안 한다거나 접었다는 말은 절대 하지 마라 (친구가 '부정 안 하냐'고 놀려도 안 하는 게 아니다).
+- 지시어('이거', '저거', '그거', '이 사진')는 상대가 방금 올린 사진·글·링크·말을 가리킨다. 네가 보낸 짤('[네가 보낸 짤: ...]')이 아니다. 무엇을 가리키는지 "situation"에서 먼저 정하고 답해라.
 
 [아는 말] — 친구들이 쓰는 말 (뜻을 헷갈리지 마라)
 - 심심이 = 대화 상대가 되어 주는 챗봇 앱(어플) 이름이다. 심심하다는 뜻이 아님. "심심이 앱 같다"는 건 챗봇 같다는 말이다.

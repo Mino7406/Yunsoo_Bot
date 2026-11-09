@@ -6,6 +6,7 @@
 - A bot reply after which the conversation kept going (bot/flow.py) becomes an example too (source "flowed").
 """
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Literal
@@ -17,6 +18,14 @@ LIKE_EMOJI = frozenset({"👍", "🦆", "😂", "🤣", "💯", "👏"})
 DISLIKE_EMOJI = frozenset({"👎"})
 MAX_DISLIKED = 50
 _MARKER_PREFIXES = ("[사진/파일]", "[GIF]", "[스티커:", "[임베드]", "[첨부:")
+
+
+_CORRECTION_RE = re.compile(r"구라|거짓말|아닌데|아니고|아니라|아니야|틀렸|사실은|잘못|정정|하잖아|이잖아|였잖아")
+
+
+def looks_like_correction(text: str) -> bool:
+    """A friend putting the bot right ("너 솔져만하잖아 구라치네"): worth asking the model what the correct fact is."""
+    return bool(_CORRECTION_RE.search(text or ""))
 
 
 def reaction_kind(emoji: str) -> Literal["like", "dislike"] | None:

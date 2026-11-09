@@ -265,3 +265,83 @@ def test_to_an_agreement_only_a_couple_of_characters_are_allowed():
     for fine in ("ㅇㅇ", "ㅋㅋ", "ㅇㅈ", "인정"):
         r, _ = responder(LLMReply(True, [fine], None))
         assert r.respond(h).messages == [fine], fine
+
+
+def test_the_rules_say_warframe_is_his_life_and_defending_it_is_not_optional():
+    assert "워프레임은 윤수의 인생" in RULES and "발끈" in RULES and "가끔 함" in RULES
+    assert "이터널 리턴" in RULES.split("[윤수가 좋아하는 것]")[1].split("[아는 말]")[0]       # second place
+
+
+from bot.responder import denies_warframe
+from bot.llm import parse_reply, ClaudeProvider
+
+
+def test_saying_he_does_not_play_warframe_is_recognised_as_wrong():
+    for text in ("부정할 게 없음 ㅇㅇ 나 워프 안 함", "워프는 요즘 안 해", "워프레임 접음", "나 워프 안해", "와프 그만 함", "난 워프레임 못 해",
+                 "워프레임 질림"):
+        assert denies_warframe([text]), text
+    for text in ("워프 하러 감", "워프는 매일 함", "워프레임 안 하는 놈들이 문제임", "이터리는 안 함", "워프레임 욕하지 마라", "오버워치는 가끔 함"):
+        assert not denies_warframe([text]), text
+
+
+def test_a_reply_denying_warframe_is_redone_with_the_fact_stated():
+    r, _ = responder(LLMReply(True, ["부정할 게 없음 ㅇㅇ 나 워프 안 함"], None), LLMReply(True, ["ㅇㅇ 워프는 매일 함"], None))
+    out = r.respond(hist(("철수", "크아악 윤수봇 왜 부정안해", "human", True)))
+    assert out.messages == ["ㅇㅇ 워프는 매일 함"]
+    assert "워프레임" in r._provider.prompts[1] and "거의 매일" in r._provider.prompts[1]
+
+
+def test_if_it_still_denies_the_denying_line_is_dropped():
+    r, _ = responder(LLMReply(True, ["워프 안 함"], None), LLMReply(True, ["ㅇㅇ 워프 접음", "근데 이리는 함"], None))
+    out = r.respond(hist(("철수", "워프 하냐", "human", True)))
+    assert out.messages == ["근데 이리는 함"]
+    r, _ = responder(LLMReply(True, ["워프 안 함"], None), LLMReply(True, ["워프레임 접었음"], None))
+    out = r.respond(hist(("철수", "워프 하냐", "human", True)))
+    assert out.messages and not denies_warframe(out.messages)                    # never goes out, even when it keeps insisting
+
+
+def test_the_model_first_writes_down_what_is_going_on():
+    reply = parse_reply('{"situation": "민호가 올린 워프 프로필을 가리키며 이거 너야 라고 함", "reply": true, "reply_to": 3, '
+                        '"messages": ["ㅇㅇ 내 계정임"], "gif": "", "reaction": "", "learn": ""}')
+    assert reply.situation.startswith("민호가") and reply.messages == ["ㅇㅇ 내 계정임"]
+    quiet = parse_reply('{"situation": "자기들끼리 얘기", "reply": false, "reply_to": 0, "messages": [], "gif": "", "reaction": "", "learn": ""}')
+    assert quiet.situation == "자기들끼리 얘기" and not quiet.reply
+    assert parse_reply('{"reply": true, "messages": ["ㅇㅇ"]}').situation is None             # older / other models without it still work
+    props = list(ClaudeProvider.SCHEMA["properties"])
+    assert props[0] == "situation" and "situation" in ClaudeProvider.SCHEMA["required"]       # written first, so it is thought through first
+
+
+def test_the_rules_ask_for_the_situation_and_say_what_this_and_that_point_to():
+    assert '"situation"' in RULES and "지시어" in RULES and "6,076" in RULES
+    assert "네가 보낸 짤" in RULES
+
+
+def test_a_longer_word_the_friends_used_is_not_a_fixation():
+    # "워프" in the reply, "워프레임" in the friends' (captioned) message: the same topic, not something the bot made up
+    h = [ChatLine("철수", "[이미지: 워프레임 프로필 카드 6,076시간]", "human", msg_id=1),
+         ChatLine("윤수봇", "6076시간이면 워프가 집임", "bot", msg_id=2),
+         ChatLine("철수", "이거 너야", "human", new=True, msg_id=3)]
+    assert fixated_words(["ㅇㅇ 내 계정임", "워프는 거의 매일 함"], h) == []
+    h2 = [ChatLine("윤수봇", "오리가 돈 들고 뭐 하자는 거임", "bot", msg_id=1), ChatLine("철수", "돈까스 먹고 싶다", "human", new=True, msg_id=2)]
+    assert fixated_words(["니가 돈 던지셈"], h2) == []                       # "돈까스" starts with "돈": the friend is on that word too
+
+
+def test_an_interjection_gets_only_a_very_short_answer():
+    h = [ChatLine("윤수봇", "왜", "bot", msg_id=1), ChatLine("철수", "뭣", "human", new=True, msg_id=2, to_bot=True)]
+    r, _ = responder(LLMReply(True, ["뭣", "먼저 시비 건 건 너임"], None))
+    out = r.respond(h)
+    assert len("".join(out.messages)) <= 8 or out.reaction
+
+
+def test_the_second_line_of_a_reply_can_be_trimmed_by_a_setting():
+    h = hist(("철수", "이거 너야", "human", True))
+    r, d = responder(LLMReply(True, ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"], None))
+    assert r.respond(h).messages == ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"]           # off unless the setting says so
+    r, d = responder(LLMReply(True, ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"], None))
+    d.settings["burst_trim"] = 1.0
+    assert r.respond(h).messages == ["ㅇㅇ 내 계정임"]
+    r, d = responder(LLMReply(True, ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"], None))
+    d.settings["burst_trim"] = 0.0
+    assert len(r.respond(h).messages) == 2
+    from bot.settings import DEFAULTS
+    assert 0 < DEFAULTS["burst_trim"] < 1                                  # on by default for the real bot

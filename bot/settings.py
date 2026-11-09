@@ -10,6 +10,7 @@ DEFAULTS = {
     "emoji_enabled": True,
     "reaction_enabled": True,
     "reaction_probability": 0.15,
+    "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
 }
 _CUSTOM_ID_RE = re.compile(r"<a?:\w+:(\d+)>")

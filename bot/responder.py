@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+from bot.persona import (_PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -63,12 +63,44 @@ _CHALLENGE_RE = re.compile(
     r"|꺼냈(?:잖|으니|는데|거든)|꺼낸\s?건\s?(?:니|너)|니가\s?꺼낸|책임\s?(?:지셈|져라|지라)|똑바로\s?(?:해라|하셈)|말\s?걸었으면"
     r"|^그(?:럼|러면)\s.{0,24}(?:면|이면|라면)\s.{0,16}$")  # "그럼 얼마면 거지 탈출임": digging further into what they said
 ACK_MAX_CHARS = 5  # to a bare "ㄹㅇ" only "ㅇㅇ"-sized replies: anything longer invents things
-_INTERJ_QUESTION_RE = re.compile(r"뭐|왜|뭔|어떻|\?")
+_INTERJ_QUESTION_RE = re.compile(r"뭐|왜|뭔|무슨|뭘|어디|어떻|\?")
 SHORT_REACTIONS = (("ㅋㅋ", 11), ("?", 6), ("엄", 6), ("엄준", 5), ("흠.", 5), ("ㅇㅇ", 4), ("뭣", 4), ("🦆", 4))
 _QUESTION_END_RE = re.compile(r"(?:\?|냐|니|ㅇ까|임\?|함\?)\s*$")
 RETRY_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 답은 상대 말을 따지거나 되묻는 식이라 어색했다. 되묻지 말고 이렇게 해라: "
              "요청이면 들어주고, 질문이면 답하고(모르면 '잘 모름'), 드립이면 이어받아 한 술 더 뜨고, 이야기면 네 생각이나 경험을 한 줄 얹어라. "
              "상대를 몰아세우거나 시비 걸지 마라.")
+
+
+_INTERROGATIVE_RE = re.compile(r"뭐|뭔|왜|무슨|어떻게|뭘")
+_QUESTIONISH_END_RE = re.compile(r"(?:냐|임|음|데|함|니|까|\?)\s*[?!ㅋ]*$")
+
+
+def is_echo_question(messages: list[str], history: list[ChatLine]) -> bool:
+    """Repeating a word the friend just said back as a question about it ("뭣은 왜 치냐", "심심이는 무슨 뜻임").
+    The real 윤수 almost never did that (2 of 33,000 replies), so it reads as not understanding."""
+    if not messages:
+        return False
+    text = messages[-1].strip()
+    first = re.match(r"[가-힣A-Za-z0-9]+", text)
+    if not first or not _INTERROGATIVE_RE.search(text) or not _QUESTIONISH_END_RE.search(text):
+        return False
+    said = {w for l in history if l.new and l.kind != "bot" for w in re.findall(r"[가-힣A-Za-z0-9]+", l.text)}
+    token = first.group(0)
+    base = _PARTICLE_RE.sub("", token) if len(token) > 1 else token  # "심심이는" -> "심심이", "뭣은" -> "뭣"
+    # the reply opens with a word they just said (with or without a particle on it)
+    return any(w == token or w == base or (len(w) >= 2 and token.startswith(w)) for w in said)
+
+
+_NO_WARFRAME_RE = re.compile(
+    r"(?:워프(?:레임)?|와프)\s?(?:는|도|를|은|가|이)?\s?(?:(?:요즘|이제|지금|요새|진짜|걍|그냥|완전|이젠)\s?)?(?:안\s?함|안\s?해|안\s?하(?![는던])|안\s?한(?!\s?(?:사람|놈|애|새끼|인간|건|게))|접음|접었|접을|그만\s?(?:함|했)|끊었|끊음|질림|질렸|손\s?놓)"
+    r"|(?:나|난|내가|저는)\s?(?:요즘\s?)?(?:워프(?:레임)?|와프)\s?(?:안|못)")
+FACT_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 답은 사실과 달랐다. 윤수는 워프레임을 거의 매일 하는 사람이다 (인생이나 다름없다). "
+            "워프레임을 안 한다거나 접었다고 하지 마라. 놀려도 부정하지 말고 인정하거나 오히려 으스대라.")
+
+
+def denies_warframe(messages: list[str]) -> bool:
+    """Saying he does not play Warframe: wrong about the thing he cares about most."""
+    return any(_NO_WARFRAME_RE.search(m) for m in messages)
 
 
 def is_deflecting(messages: list[str]) -> bool:
@@ -118,7 +150,8 @@ class Responder:
         self._index = index
         self._provider = provider
         self._rng = rng or random.Random()
-        self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0}
+        self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0, "redone": 0}
+        self.reaction_book: dict[str, list[tuple[str, int]]] = {}  # interjection -> what 윤수 really sent back (filled at startup)
 
     def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
               ask: str | None = None) -> LLMReply | None:
@@ -227,16 +260,30 @@ class Responder:
         if self._data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
             return self._emoji_answer(r, history)
         messages, url_in_text = self._clean_messages(r.messages)
+        if r.situation:
+            log.info("situation: %s", r.situation[:80])
         if ack_turn(history) and len("".join(messages).strip()) > ACK_MAX_CHARS:
             return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
         if interjection_turn(history) and not self._is_short_reaction(messages):
-            return Outcome([self._short_reaction()], None, False, self._reply_target(r, history), None, r.learn)
+            return self._reaction_outcome(self._short_reaction(history), r, history)
         stuck = fixated_words(messages, history)
-        if is_deflecting(messages) or self._question_chain(messages, history) or stuck:
-            retry = self._try_again(history, stuck)   # once; answer the person instead of questioning or circling
+        echo = is_echo_question(messages, history)
+        wrong_fact = denies_warframe(messages)
+        reason = ("wrong-fact" if wrong_fact else "challenge" if is_deflecting(messages)
+                  else "question-chain" if self._question_chain(messages, history) else "fixated" if stuck else "echo" if echo else None)
+        if reason:
+            self.stats["redone"] += 1
+            log.info("redoing the reply (%s): %s", reason, messages)
+            retry = self._try_again(history, stuck, echo, wrong_fact)   # once; answer the person instead of questioning or circling
             if retry is not None and retry.reply:
                 r = retry
                 messages, url_in_text = self._clean_messages(r.messages)
+                if echo and is_echo_question(messages, history) and self._short_turn(history):
+                    return self._reaction_outcome(self._short_reaction(history), r, history)   # he almost never echoes a word back
+        if denies_warframe(messages):  # it insisted: the wrong line never goes out
+            messages = [m for m in messages if not denies_warframe([m])] or [self._short_reaction(history)]
+        if len(messages) > 1 and self._rng.random() < float(self._data.settings.get("burst_trim", 0.0)):
+            messages = messages[:1]  # he sends ~1.5 lines a time; a made-up second line is where the nonsense creeps in
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
         return Outcome(messages, self._gif(gif_url, history), False,
                        self._reply_target(r, history), self._reaction(r.reaction), r.learn)
@@ -249,8 +296,13 @@ class Responder:
         last_bot = next((l for l in reversed(history) if l.kind == "bot"), None)
         return last_bot is not None and bool(_QUESTION_END_RE.search(last_bot.text.strip()))
 
-    def _try_again(self, history: list[ChatLine], stuck: list[str] | None = None) -> LLMReply | None:
-        ask = RETRY_ASK
+    def _try_again(self, history: list[ChatLine], stuck: list[str] | None = None, echo: bool = False,
+                   wrong_fact: bool = False) -> LLMReply | None:
+        ask = FACT_ASK if wrong_fact else RETRY_ASK
+        if echo:
+            ask = (RETRY_ASK + " 특히 상대 말의 단어를 따라 하며 뜻이나 이유를 되묻는 식이었다. 따라 하며 되묻지 마라. "
+                   "모르는 말(신조어·줄임말·감탄사·욕)이어도 앞뒤 대화로 짐작해서 자연스럽게 받거나, "
+                   "'ㅋㅋ', '?', 'ㅇㅇ', '엄', '🦆' 같은 짧은 반응으로 넘겨라.")
         if stuck:
             ask = (f"▶ 새 메시지에 윤수로서 답해라. 단, 너 혼자 꺼낸 얘기({', '.join(stuck)})에 계속 꽂혀 있다. 친구들은 그 얘기를 한 적이 없다. "
                    "그 얘기는 완전히 접고, 상대가 방금 한 말에만 반응해라.")
@@ -263,12 +315,51 @@ class Responder:
     def _is_short_reaction(messages: list[str]) -> bool:
         """A reply that suits an interjection: a couple of characters, or a comment that is not a question about its meaning."""
         text = " ".join(messages).strip()
-        return bool(text) and len(text) <= 14 and not _INTERJ_QUESTION_RE.search(text)
+        limit = 12 if len(messages) == 1 else 8  # one short comment may stay; a second line is where the filler starts
+        return bool(text) and len(text) <= limit and not _INTERJ_QUESTION_RE.search(text)
 
-    def _short_reaction(self) -> str:
-        """What the real 윤수 sends back to a bare "헉" or "오", weighted by how often he did (counted from the chat logs)."""
-        pool = [(t, w) for t, w in SHORT_REACTIONS if self._data.settings.get("emoji_enabled", True) or t != _DUCK]
+    @staticmethod
+    def _is_emoji(text: str) -> bool:
+        return bool(_CUSTOM_EMOJI_RE.search(text) or _EMOJI_RE.search(text))
+
+    @staticmethod
+    def _short_turn(history: list[ChatLine]) -> bool:
+        """What they just said is a few characters: a reaction rather than something to discuss."""
+        new = [l.text.strip() for l in history if l.new and l.kind != "bot"]
+        return bool(new) and sum(len(t) for t in new) <= 8
+
+    def _short_reaction(self, history: list[ChatLine] | None = None) -> str:
+        """What the real 윤수 sends back to a bare "헉" or "오". For a word with enough examples it is exactly what he sent
+        to that word (counted from the chat logs); otherwise the general mix."""
+        emoji_ok = self._data.settings.get("emoji_enabled", True)
+        new = [l for l in (history or []) if l.new and l.kind != "bot"]
+        book = self.reaction_book.get(reaction_key(new[-1].text)) if new else None
+        if book and sum(c for _, c in book) >= 5:
+            pool = [(t, c) for t, c in book if emoji_ok or not self._is_emoji(t)]
+            if pool:
+                return self._rng.choices([t for t, _ in pool], weights=[c for _, c in pool])[0]
+        pool = [(t, w) for t, w in SHORT_REACTIONS if emoji_ok or t != _DUCK]
         return self._rng.choices([t for t, _ in pool], weights=[w for _, w in pool])[0]
+
+    def _reaction_outcome(self, pick: str, r: LLMReply, history: list[ChatLine]) -> Outcome:
+        """Send the reaction as a message, or (for an emoji, about half the time) put it on their message instead."""
+        target = self._reply_target(r, history)
+        if self._is_emoji(pick) and target and self._rng.random() < 0.5:
+            return Outcome([], None, False, target, pick, r.learn)
+        return Outcome([pick], None, False, target, None, r.learn)
+
+    def extract_fact(self, history: list[ChatLine]) -> str | None:
+        """A friend just put the bot right: the correct fact in one line (for facts.json), or None if it was not a real correction."""
+        system = ("친구들 대화를 보고, 방금 친구가 윤수(봇)의 말을 정정했거나 새 사실을 알려줬는지 판단한다. 정정된/알려준 사실이 있으면 "
+                  "learn 에 한 줄(40자 안팎, 예: '우윤수는 오버워치에서 솔져만 함')로 적어라. 장난이거나 불분명하면 learn 은 빈 문자열.\n"
+                  '출력은 JSON 하나만: {"reply": false, "learn": "..."}')
+        prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n▶ 방금 친구가 정정했거나 알려준 사실을 정리해라."
+        self.stats["calls"] += 1
+        try:
+            r = self._provider.generate(system, prompt)
+        except (LLMBlocked, LLMUnavailable, LLMRateLimited):
+            return None
+        return r.learn
 
     def _emoji_answer(self, r: LLMReply, history: list[ChatLine]) -> Outcome:
         """A friend sent just an emoji or sticker: answer with one of 윤수's emojis, never with a comment about the picture."""
