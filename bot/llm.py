@@ -231,8 +231,9 @@ class ClaudeProvider:
         import anthropic
 
         try:
-            resp = self._client.messages.create(model=self._model, max_tokens=max_tokens, system=system,
-                                                messages=[{"role": "user", "content": prompt}], output_config={"effort": "low"})
+            # thinking off: with it on, a small token budget can all go to thinking and leave no answer text at all
+            resp = self._client.messages.create(model=self._model, max_tokens=max_tokens, system=system, thinking={"type": "disabled"},
+                                                messages=[{"role": "user", "content": prompt}])
         except anthropic.RateLimitError as e:
             raise LLMRateLimited(str(e)) from e
         except anthropic.BadRequestError as e:

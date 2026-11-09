@@ -16,7 +16,15 @@ MAX_CANDIDATES = 40
 MAX_NEW_PER_RUN = 10
 MAX_KEPT = 150
 RUN_EVERY_S = 22 * 3600
+RETRY_EMPTY_S = 3600
 FORGET_AFTER_S = 45 * 24 * 3600   # a meme not seen in the galleries for this long is dropped
+
+
+# words that are never a meme: profanity, gallery tags ("싱갤"), and the grammar of ordinary sentences
+_PLAIN = re.compile(r"갤$|갤러리|씨발|시발|병신|지랄|존나|좆|ㅅㅂ|(?:하는데|는데|니까|으면|해서|하게|하다|있음|없음|같음|인데|에서|이다|인가|거나|라고|때문|보다|처럼|했는데|한데|하면|했음|된다|한다)$")
+_COMMON = {"근황", "개추", "스킨", "그렇게", "얼마나", "대체", "알아보자", "안녕하세요", "추천좀", "닉네임", "모바일", "내가", "나도", "이거", "이건", "근데", "하는데",
+           "질문", "후기", "공유", "정보", "사진", "영상", "이벤트", "업데이트", "패치", "소식", "뉴스", "오늘", "내일", "어제", "요즘", "진짜", "그냥", "너무", "사람",
+           "때문", "어떻게", "이유", "생각", "문제", "방법", "결과", "경기", "대회", "시즌", "랭크", "티어", "챌린지", "콜라보"}
 
 
 @dataclass(frozen=True)
@@ -35,18 +43,19 @@ def candidates(titles_by_gallery: dict[str, list[GalleryRow]], names: set[str], 
         for r in rows:
             if r.is_notice or _CRUDE.search(r.title):
                 continue
-            words = [re.sub(r"[^가-힣A-Za-z0-9]", "", w) for w in r.title.split()]
-            words = [w for w in words if len(w) >= 2]
+            title = re.sub(r"^\s*\[[^\]]{1,8}\]\s*", "", r.title)  # "[싱갤] ..." is the gallery's tag, not part of what was said
+            words = [re.sub(r"[^가-힣A-Za-z0-9]", "", w) for w in title.split()]
+            words = [w for w in words if len(w) >= 2 and not _PLAIN.search(w)]
             # the words exactly as written (a meme ending in "랑" or "이" must not lose it to particle stripping), and word pairs
             grams = set(words) | {f"{a} {b}" for a, b in zip(words, words[1:])}
             for g in grams:
                 seen_posts[g].add((gallery, r.no))
                 if len(samples[g]) < 2:
-                    samples[g].append(r.title[:40])
+                    samples[g].append(title[:40])
     out = []
     for g, posts in seen_posts.items():
         parts = g.split()
-        if len(posts) < 2 or g in names or any(p in _STOP or p in names for p in parts) or g.isdigit():
+        if len(posts) < 2 or g in names or any(p in _STOP or p in _COMMON or p in names for p in parts) or g.isdigit():
             continue
         if any(m.pattern.search(g) for m in MEMES) or any(k in g for k in known):
             continue
@@ -58,7 +67,7 @@ def candidates(titles_by_gallery: dict[str, list[GalleryRow]], names: set[str], 
 SYSTEM = (
     "너는 한국 인터넷 커뮤니티의 은어·밈·유행어 해설자다. 아래 [후보]는 디시인사이드 갤러리 글 제목에서 자주 나온 표현이다. "
     "이 중에서 '밈·은어·유행어·커뮤니티 속어·유저들만 아는 드립'이라고 확신하는 것만 골라라.\n"
-    "- 일반 단어, 게임 캐릭터·아이템·지명 이름, 평범한 문장 조각은 빼라. 확실하지 않으면 빼라.\n"
+    "- 후보의 대부분은 평범한 단어나 문장 조각이다. 일반 단어, 게임 캐릭터·아이템·지명·선수 이름, 평범한 문장 조각은 빼라. 확실하지 않으면 빼라. 밈이 하나도 없으면 []만 출력해라.\n"
     "- 특정 집단 혐오, 인물 비하, 노골적인 성적 표현은 빼라. 선정적인 드립이라도 게임 캐릭터를 두고 하는 가벼운 농담이면 뜻만 중립적으로 적어라.\n"
     "- 각 항목: phrase(후보에 쓰인 그대로), meaning(뜻 한 줄, 50자 안팎, 어느 게임/커뮤니티 말인지 포함), "
     "reply(친구가 이 말을 했을 때 윤수가 받는 법 한 줄: 짧게 맞장구치거나 받아치기, 뜻을 되묻지 않기, 노골적인 묘사는 하지 않기).\n"
@@ -109,7 +118,9 @@ class LearnedMemes:
             pass
 
     def due(self) -> bool:
-        return self._clock() - self.last_run >= RUN_EVERY_S
+        """Once a day; and while nothing has been learned yet, once an hour (a first try that got no answer is not a result)."""
+        age = self._clock() - self.last_run
+        return age >= RUN_EVERY_S or (not self.memes and age >= RETRY_EMPTY_S)
 
     def merge(self, found: list[dict], seen_phrases: set[str]) -> int:
         """Add new memes, refresh the ones seen again, forget the stale. Returns how many were new."""

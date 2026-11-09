@@ -309,7 +309,7 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("%s patch note watch failed", adapter.key)
             if self.learned_memes is not None and self.learned_memes.due():
-                self.learned_memes.last_run = time.time() - (22 * 3600 - 3600)  # a failed try is repeated in an hour, not every round
+                self.learned_memes.last_run = time.time()  # not a second try for at least an hour, whatever happens
                 try:
                     await asyncio.to_thread(self._learn_memes)
                 except Exception:
@@ -351,7 +351,11 @@ class YunsooBot(discord.Client):
         if not cands:
             self.learned_memes.merge([], set())
             return
-        found = parse_memes(complete(MEME_SYSTEM, meme_prompt(cands), 1500), cands)
+        raw = complete(MEME_SYSTEM, meme_prompt(cands), 1500)
+        if not raw.strip():
+            log.warning("meme learning: the model gave no text; trying again later")
+            return
+        found = parse_memes(raw, cands)
         seen = {c.phrase for c in cands}
         new = self.learned_memes.merge(found, seen)
         memes_mod.set_learned(self.learned_memes.as_memes())

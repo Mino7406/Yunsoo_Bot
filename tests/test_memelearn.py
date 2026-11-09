@@ -62,3 +62,22 @@ def test_a_learned_meme_reaches_the_prompt_after_the_built_in_ones():
         assert hit == ["어쩔티비", "말랑 말랑"]                  # built-in first; spaces in the phrase are optional in a message
     finally:
         memes_mod.set_learned([])
+
+
+def test_nothing_learned_yet_is_retried_every_hour_not_every_day(tmp_path):
+    t = {"now": 5_000_000.0}
+    store = LearnedMemes(tmp_path / "m.json", clock=lambda: t["now"])
+    store.merge([], set())                       # a run that learned nothing
+    assert not store.due()
+    t["now"] += 3700
+    assert store.due()                            # empty: try again after an hour
+    store.merge([{"phrase": "말랑말랑", "meaning": "m", "reply": "r"}], set())
+    t["now"] += 3700
+    assert not store.due()                        # something learned: back to once a day
+
+
+def test_gallery_tags_profanity_and_plain_words_are_not_candidates():
+    titles = {"internet": [row(1, "[싱갤] 말랑말랑 개웃김 ㅋㅋ"), row(2, "[리갤] 말랑말랑 하는데 씨발"), row(3, "[미갤] 근황 말랑말랑"), row(4, "[싱갤] 근황 올림")]}
+    got = {c.phrase for c in candidates(titles, set(), [])}
+    assert "말랑말랑" in got
+    assert not ({"싱갤", "리갤", "미갤", "근황", "하는데", "씨발"} & got)       # tags, a common word, grammar, profanity
