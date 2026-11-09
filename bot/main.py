@@ -25,7 +25,8 @@ from bot.flow import FlowTracker
 from bot.ime import ImeFixer
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
-from bot.er.intent import ErPlayers, detect_er_request
+from bot.er.intent import ErPlayers, ErRequest, detect_er_request
+from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer
 from bot.er.render import RenderError
 from bot.er.service import ErService
 from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
@@ -206,6 +207,7 @@ class YunsooBot(discord.Client):
         self._unprompted: UnpromptedSchedule | None = None
         self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
         self.er_service: ErService | None = None
+        self.registrar: NicknameRegistrar | None = None  # asks unknown friends for their nickname and remembers it
         self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
         self._friend_tracker = FriendChatTracker()  # spots exchanges between friends themselves
         self.friends: FriendChatStore | None = None  # where those exchanges are kept (reference only)
@@ -489,6 +491,42 @@ class YunsooBot(discord.Client):
         self.sessions[channel.id] = session
         log.info("unprompted %s in %s: %s %s", kind, channel.id, outcome.messages, outcome.gif or "")
 
+    async def _nickname_followup(self, channel_id: int, history: list[ChatLine]) -> Outcome | None:
+        """The asker was just asked for their Eternal Return nickname: read what they said back."""
+        if self.registrar is None or self.er_players is None or self.er_service is None:
+            return None
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            pend = self.registrar.pending(channel_id, line.author_id)
+            if pend is None:
+                continue
+            if detect_er_request(line.text, line.author_id, self.er_players) is not None:
+                self.registrar.drop(channel_id, line.author_id)  # a fresh request: handled the normal way
+                return None
+            if is_denial(line.text):
+                self.registrar.drop(channel_id, line.author_id)
+                return await asyncio.to_thread(self.responder.er_denial, history)
+            candidates = parse_nickname_answer(line.text)
+            if not candidates:
+                self.registrar.drop(channel_id, line.author_id)  # they moved on to something else
+                return None
+            for nick in candidates[:2]:
+                try:
+                    found = await asyncio.to_thread(self.er_service.lookup_name, nick)
+                except ErError as e:
+                    log.warning("could not check nickname %s: %s", nick, e)
+                    self.registrar.drop(channel_id, line.author_id)
+                    return self.responder.er_refusal()
+                if found:
+                    player = self.registrar.register(self.er_players, line.author_id, line.author, found)
+                    self.registrar.drop(channel_id, line.author_id)
+                    log.info("registered Eternal Return nickname %s for %s", found, line.author)
+                    return await self._answer_er(history, (ErRequest(pend.view, [player]), line), channel_id)
+            if self.registrar.failed_attempt(channel_id, line.author_id) >= 2:
+                self.registrar.drop(channel_id, line.author_id)
+                return self.responder.er_nick_giveup()
+            return self.responder.er_nick_unknown()
+        return None
+
     def _er_request(self, history: list[ChatLine]):
         """An explicit Eternal Return stats request in the newest messages (None = just chat)."""
         if self.er_players is None or self.er_service is None:
@@ -499,9 +537,12 @@ class YunsooBot(discord.Client):
                 return req, line
         return None
 
-    async def _answer_er(self, history: list[ChatLine], found) -> Outcome:
+    async def _answer_er(self, history: list[ChatLine], found, channel_id: int = 0) -> Outcome:
         """Look the player(s) up, post the cards, add 윤수's take. Anything that goes wrong is just a shrug."""
         req, line = found
+        if req.needs_speaker_nick and self.registrar is not None:
+            self.registrar.ask(channel_id, line.author_id, req.view)  # the next thing they say may be the nickname
+            return self.responder.er_ask_nickname()
         if req.unresolved or not req.targets:
             log.info("ER request without a known player: %s", line.text[:40])
             return self.responder.er_refusal()
@@ -548,13 +589,16 @@ class YunsooBot(discord.Client):
             session.end()
             log.info("session ended (dismissed) in %s", channel_id)
             return
+        nick_reply = await self._nickname_followup(channel_id, history)
         er_request = self._er_request(history)
         plain_chat = False  # only ordinary conversation answers are worth learning from
-        if is_bare_invocation(new_texts):
+        if nick_reply is not None:
+            outcome = nick_reply
+        elif is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
         elif er_request is not None:
             async with channel.typing():  # fetching from dak.gg and drawing the cards takes a few seconds
-                outcome = await self._answer_er(history, er_request)
+                outcome = await self._answer_er(history, er_request, channel_id)
         elif question is not None:
             started = time.monotonic()
             async with channel.typing():  # web search takes a few seconds
@@ -604,8 +648,9 @@ def main() -> None:
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
     bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
     bot.facts = FactStore(cfg.persona_dir / "facts.json")
-    bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names())
+    bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id)
     bot.er_service = ErService(DakClient())
+    bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
     global _IME
     _IME = ImeFixer.from_examples(data.examples)
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())

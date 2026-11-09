@@ -9,7 +9,8 @@ from bot.trigger import strip_invocation
 
 BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
 
-_GAME_RE = re.compile(r"이터널\s?리턴|이터리|터널턴|이터(?![가-힣])|이리(?![가-힣])")
+_STATS_GLUE = "전적|티어|랭크|랭겜|플탐|승률|모스트|듀오|시즌"  # "이리전적" typed without a space
+_GAME_RE = re.compile(rf"이터널\s?리턴|이터리|터널턴|이터(?![가-힣])|이리(?![가-힣])|이터(?=(?:{_STATS_GLUE}))|이리(?=(?:{_STATS_GLUE}))")
 _VIEWS: tuple[tuple[str, re.Pattern], ...] = (  # first match wins
     ("playtime", re.compile(r"플탐|플레이\s?타임|얼마나\s?(?:했|함|한|하|쳤|해|박)|몇\s?시간|시간\s?(?:얼마|몇)")),
     ("duo", re.compile(r"듀오|같이\s?(?:한|하|많이)|함께|누구\s?(?:랑|하고|와)|파티")),
@@ -18,6 +19,9 @@ _VIEWS: tuple[tuple[str, re.Pattern], ...] = (  # first match wins
     ("recent", re.compile(r"전적|최근|방금|성적|KDA|kda|딜량|판\s?(?:어때|결과|어땠)")),
 )
 _SELF_RE = re.compile(r"(?<![가-힣])(?:내|나의|나|제|저의|본인)(?![가-힣])")
+# "you" is the bot, and the bot is 우윤수: "윤수 너 이리 전적 어때" asks about HIS stats
+_YOU_RE = re.compile(r"(?<![가-힣])(?:너|니|네|넌|너의)(?![가-힣])|니가|네가|너가")
+_CORRECTION_RE = re.compile(r"말고|아니고|아니라")  # "내 전적말고 성준이 전적": only what follows counts
 
 
 @dataclass(frozen=True)
@@ -40,16 +44,18 @@ class ErRequest:
     view: str
     targets: list[ErPlayer] = field(default_factory=list)
     unresolved: bool = False  # asked about someone we have no Eternal Return nickname for
+    needs_speaker_nick: bool = False  # ...and that someone is the asker themself (so we can simply ask them)
 
 
 class ErPlayers:
-    def __init__(self, players: list[ErPlayer], other_names: set[str]):
+    def __init__(self, players: list[ErPlayer], other_names: set[str], persona_id: int | None = None):
         self._players = players
+        self._persona_id = persona_id
         self._by_discord = {p.discord_id: p for p in players}
         self._other_names = other_names
 
     @classmethod
-    def from_rows(cls, rows: list[dict], people_names: list[str]) -> "ErPlayers":
+    def from_rows(cls, rows: list[dict], people_names: list[str], persona_id: int | None = None) -> "ErPlayers":
         players = [ErPlayer(int(r["discord_id"]), r["name"], list(r.get("nicknames", [])), tuple(r.get("aliases", [])))
                    for r in rows if r.get("nicknames")]
         mapped = {p.name for p in players}
@@ -60,15 +66,25 @@ class ErPlayers:
             others.add(n)
             if len(n) == 3 and n[1:] != BOT_NAME_PART:
                 others.add(n[1:])
-        return cls(players, others)
+        return cls(players, others, persona_id)
 
     @classmethod
-    def load(cls, path: Path, people_names: list[str]) -> "ErPlayers":
+    def load(cls, path: Path, people_names: list[str], persona_id: int | None = None) -> "ErPlayers":
         rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-        return cls.from_rows(rows, people_names)
+        return cls.from_rows(rows, people_names, persona_id)
 
     def for_discord(self, discord_id: int) -> ErPlayer | None:
         return self._by_discord.get(discord_id)
+
+    def add(self, player: ErPlayer) -> None:
+        """Learn a (new) player while running; a person already on file is replaced."""
+        self._players = [p for p in self._players if p.discord_id != player.discord_id] + [player]
+        self._by_discord[player.discord_id] = player
+        self._other_names -= {player.name, player.name[1:]}
+
+    def persona(self) -> ErPlayer | None:
+        """The real person the bot imitates (it speaks as him, so "you" means his stats)."""
+        return self._by_discord.get(self._persona_id) if self._persona_id is not None else None
 
     def mentioned(self, text: str) -> list[ErPlayer]:
         return [p for p in self._players if any(w in text for w in p.words())]
@@ -87,15 +103,24 @@ def detect_er_request(text: str, speaker_id: int, players: ErPlayers) -> ErReque
     view = next((name for name, rx in _VIEWS if rx.search(text)), None)
     if view is None:
         return None
-    named = players.mentioned(text)
-    wants_self = bool(_SELF_RE.search(text))
-    if players.mentions_unmapped_person(text) and not named:
+    corr = _CORRECTION_RE.search(text)
+    focus = text[corr.end():] if corr else text  # after "말고" only the corrected request counts
+    named = players.mentioned(focus)
+    asks_you = bool(_YOU_RE.search(focus))
+    wants_self = bool(_SELF_RE.search(focus))
+    if not named and players.mentions_unmapped_person(focus):
         return ErRequest(view, [], unresolved=True)
     targets = list(named)
+    if asks_you:
+        persona = players.persona()
+        if persona is None and not targets:
+            return ErRequest(view, [], unresolved=True)
+        if persona is not None and persona not in targets:
+            targets.append(persona)
     if wants_self or not targets:
         me = players.for_discord(speaker_id)
         if me is None and not targets:
-            return ErRequest(view, [], unresolved=True)
+            return ErRequest(view, [], unresolved=True, needs_speaker_nick=True)
         if me is not None and me not in targets:
             targets.insert(0, me)
     return ErRequest(view, targets[:MAX_TARGETS])

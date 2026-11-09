@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+from bot.persona import (emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
 from bot.trigger import is_called, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -23,6 +23,13 @@ ER_REFUSALS = ("싫음", "귀찮음", "니가 직접 봐라", "알아서 찾아�
                "꺼져", "귀찮다 니가 봐", "ㅅㄱ")
 if TYPE_CHECKING:
     from bot.er.service import ErResult
+ER_ASK_NICK = ("니 이리 닉 뭐임", "닉네임 뭔데", "닉 뭐임 알아야 보지", "니 닉이 뭐임 말해봐")
+ER_NICK_UNKNOWN = ("그런 닉 없는데", "그런 닉 없다는데 제대로 쳐봐", "오타 아님? 없다는데")
+ER_NICK_GIVEUP = ("됐다 그냥 안 봄", "몰라 알아서 봐라", "귀찮다 그만")
+ER_DENIAL_FALLBACK = ("안 하면서 전적은 왜 물음", "이리 안 하는 새끼가 전적은 왜 궁금한데", "ㅋㅋ 그럼 말을 말지")
+ER_DENIAL_ASK = ("방금 친구가 이터널 리턴 전적을 보고 싶다고 해서 닉네임을 물었는데, 이리 안 한다거나 계정이 없다는 식으로 답했다. "
+                 "윤수답게 그 말에 맞춰 반박하거나 받아쳐라 (안 하면서 왜 전적을 물었냐고 따지기, 거짓말 같다고 의심하기, "
+                 "안 하는 게 낫다고 비꼬기 등). 상대가 한 말 안에서만 받아쳐라. 한 줄, 짧게 (reply는 true).")
 log = logging.getLogger("yunsoo.responder")
 _URL_RE = re.compile(r"https?://\S+")
 
@@ -88,10 +95,11 @@ class Responder:
         self._rng = rng or random.Random()
         self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0}
 
-    def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False) -> LLMReply | None:
+    def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
+              ask: str | None = None) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
-                                      unprompted=unprompted)
+                                      unprompted=unprompted, ask_override=ask)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         for attempt in range(2):
             self.stats["calls"] += 1
@@ -178,10 +186,23 @@ class Responder:
                 return Outcome([_DUCK], None, False, self._reply_target(r, history), None, r.learn)
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
+        if self._data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
+            return self._emoji_answer(r, history)
         messages, url_in_text = self._clean_messages(r.messages)
         gif_url = r.gif if r.gif in self._data.gifs else (url_in_text if url_in_text in self._data.gifs else r.gif)
         return Outcome(messages, self._gif(gif_url, history), False,
                        self._reply_target(r, history), self._reaction(r.reaction), r.learn)
+
+    def _emoji_answer(self, r: LLMReply, history: list[ChatLine]) -> Outcome:
+        """A friend sent just an emoji or sticker: answer with one of 윤수's emojis, never with a comment about the picture."""
+        his = [e["emoji"] for e in self._data.emojis]
+        tokens = [t for m in r.messages for t in _CUSTOM_EMOJI_RE.findall(m) + _EMOJI_RE.findall(m)]
+        pick = next((t for t in tokens + [r.reaction or ""] if t in his), None)
+        if pick is None and his:
+            pick = self._rng.choices(his, weights=[e["count"] for e in self._data.emojis])[0]
+        if pick is None:
+            return Outcome([], None, False, None, None, r.learn)
+        return Outcome([pick], None, False, self._reply_target(r, history), None, r.learn)
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion) -> Outcome:
         """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat."""
@@ -226,6 +247,27 @@ class Responder:
         if ans.source:
             msgs.append(f"출처: <{ans.source}>")
         return Outcome(msgs, None, False)
+
+    def er_ask_nickname(self) -> Outcome:
+        return Outcome([self._rng.choice(ER_ASK_NICK)], None, False)
+
+    def er_nick_unknown(self) -> Outcome:
+        return Outcome([self._rng.choice(ER_NICK_UNKNOWN)], None, False)
+
+    def er_nick_giveup(self) -> Outcome:
+        return Outcome([self._rng.choice(ER_NICK_GIVEUP)], None, False)
+
+    def er_denial(self, history: list[ChatLine]) -> Outcome:
+        """They said they don't play ("나 사실 이리 안함"): 윤수 pushes back instead of dropping it."""
+        try:
+            r = self._call(history, farewell=False, ask=ER_DENIAL_ASK)
+        except LLMRateLimited:
+            r = None
+        if r is not None and r.reply:
+            messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+            if messages:
+                return Outcome(messages[:2], None, False)
+        return Outcome([self._rng.choice(ER_DENIAL_FALLBACK)], None, False)
 
     def er_refusal(self) -> Outcome:
         return Outcome([self._rng.choice(ER_REFUSALS)], None, False)

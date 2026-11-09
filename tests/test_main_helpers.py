@@ -408,3 +408,119 @@ def test_mistyped_hangul_is_read_as_what_they_meant(monkeypatch):
     assert m._message_text(msg) == "흠"                    # the chat history the model reads is corrected too
     monkeypatch.setattr(m, "_IME", None)
     assert m.fix_typing("gma") == "gma"                    # no corpus loaded: leave text alone
+
+
+def _reg_bot(tmp_path, found=("미노닉",), unavailable=False):
+    import json
+    import random
+    from types import SimpleNamespace as NS
+    from bot.er.client import ErError
+    from bot.er.intent import ErPlayers
+    from bot.er.register import NicknameRegistrar
+    from bot.er.service import ErResult
+    from bot.llm import LLMReply
+    from bot.main import YunsooBot
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from bot.session import ChannelSession
+    from config import load_config
+    from tests.test_persona import data
+    from tests.test_responder import Fake
+
+    path = tmp_path / "er_players.json"
+    path.write_text(json.dumps([{"discord_id": 1, "name": "우윤수", "nicknames": ["땝쭁쭁"]}], ensure_ascii=False), encoding="utf-8")
+    d = data()
+    provider = Fake(LLMReply(True, ["안 하면서 전적은 왜 물음"], None), LLMReply(True, ["평가 한마디"], None))
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), Responder(d, ExampleIndex(d.examples), provider, rng=random.Random(0)),
+                    lambda: ChannelSession(), data=d, store=None)
+    bot.er_players = ErPlayers.load(path, people_names=["김민호"], persona_id=1)
+    bot.registrar = NicknameRegistrar(path)
+
+    class Svc:
+        looked_up = []
+        def lookup_name(self, nick):
+            if unavailable:
+                raise ErError("unavailable", "down")
+            return nick if nick in found else None
+        def lookup(self, view, nick):
+            Svc.looked_up.append((view, nick))
+            return ErResult(view, nick, [("er_recent.png", b"PNG")], f"{nick} 최근 20판")
+    bot.er_service = Svc()
+    return bot, Svc, path
+
+
+def _say(text, author=5):
+    from bot.persona import ChatLine
+    return [ChatLine("김민호", text, "human", new=True, msg_id=1, author_id=author)]
+
+
+def test_unknown_asker_is_asked_for_a_nickname_and_the_question_is_remembered(tmp_path):
+    import asyncio
+    bot, _, _ = _reg_bot(tmp_path)
+    h = _say("이리 내 전적 어때")
+    out = asyncio.run(bot._answer_er(h, bot._er_request(h), 5))
+    assert "닉" in out.messages[0] and out.files == []
+    assert bot.registrar.pending(5, 5).view == "recent"
+
+
+def test_the_answer_is_checked_registered_and_the_original_request_is_answered(tmp_path):
+    import asyncio
+    import json
+    bot, Svc, path = _reg_bot(tmp_path)
+    h = _say("이리 내 전적 어때")
+    asyncio.run(bot._answer_er(h, bot._er_request(h), 5))
+    out = asyncio.run(bot._nickname_followup(5, _say("내 닉은 미노닉임")))
+    assert Svc.looked_up == [("recent", "미노닉")] and out.files == [("er_recent.png", b"PNG")]
+    assert json.loads(path.read_text(encoding="utf-8"))[-1]["nicknames"] == ["미노닉"]
+    assert bot.registrar.pending(5, 5) is None
+    h = _say("이리 내 전적 어때")
+    assert bot._er_request(h)[0].targets[0].nicknames == ["미노닉"]       # next time no question
+
+
+def test_a_nickname_that_does_not_exist_is_asked_again_once_then_dropped(tmp_path):
+    import asyncio
+    bot, Svc, _ = _reg_bot(tmp_path)
+    bot.registrar.ask(5, 5, "recent")
+    first = asyncio.run(bot._nickname_followup(5, _say("없는닉")))
+    assert "없" in first.messages[0] and bot.registrar.pending(5, 5) is not None
+    second = asyncio.run(bot._nickname_followup(5, _say("또없는닉")))
+    assert second.files == [] and bot.registrar.pending(5, 5) is None and Svc.looked_up == []
+
+
+def test_saying_they_do_not_play_gets_a_comeback(tmp_path):
+    import asyncio
+    bot, Svc, _ = _reg_bot(tmp_path)
+    bot.registrar.ask(5, 5, "recent")
+    out = asyncio.run(bot._nickname_followup(5, _say("나 사실 이리 안함")))
+    assert out.messages == ["안 하면서 전적은 왜 물음"] and out.files == []
+    assert bot.registrar.pending(5, 5) is None and Svc.looked_up == []
+    assert "안 한다" in bot.responder._provider.prompts[0] or "안 하" in bot.responder._provider.prompts[0]
+
+
+def test_unrelated_or_new_requests_cancel_the_waiting_instead_of_being_taken_as_a_nickname(tmp_path):
+    import asyncio
+    bot, _, _ = _reg_bot(tmp_path)
+    bot.registrar.ask(5, 5, "recent")
+    assert asyncio.run(bot._nickname_followup(5, _say("점심 뭐먹냐 오늘 진짜 고민이네 정말로"))) is None
+    assert bot.registrar.pending(5, 5) is None
+    bot.registrar.ask(5, 5, "recent")
+    assert asyncio.run(bot._nickname_followup(5, _say("이리 니 전적 어때"))) is None     # a fresh request is handled normally
+    assert bot.registrar.pending(5, 5) is None
+    assert asyncio.run(bot._nickname_followup(5, _say("아무말"))) is None                # nothing pending at all
+
+
+def test_other_peoples_messages_do_not_answer_for_the_asker(tmp_path):
+    import asyncio
+    bot, _, _ = _reg_bot(tmp_path)
+    bot.registrar.ask(5, 5, "recent")
+    assert asyncio.run(bot._nickname_followup(5, _say("미노닉", author=9))) is None
+    assert bot.registrar.pending(5, 5) is not None
+
+
+def test_site_down_while_checking_a_nickname_is_just_a_shrug(tmp_path):
+    import asyncio
+    from bot.responder import ER_REFUSALS
+    bot, _, _ = _reg_bot(tmp_path, unavailable=True)
+    bot.registrar.ask(5, 5, "recent")
+    out = asyncio.run(bot._nickname_followup(5, _say("미노닉")))
+    assert out.messages[0] in ER_REFUSALS

@@ -12,7 +12,7 @@ PLAYERS = [
 
 
 def players(extra_people=("김민호", "최재열")):
-    return ErPlayers.from_rows(PLAYERS, people_names=list(extra_people))
+    return ErPlayers.from_rows(PLAYERS, people_names=list(extra_people), persona_id=1)
 
 
 def view(text, speaker=2):
@@ -87,3 +87,35 @@ def test_from_file(tmp_path):
     p = ErPlayers.load(f, people_names=[])
     assert p.for_discord(2).nicknames == ["좝살떡"]
     assert ErPlayers.load(tmp_path / "missing.json", people_names=[]).for_discord(2) is None
+
+
+def names(text, speaker=99):
+    r = detect_er_request(text, speaker, players())
+    return None if r is None else ([p.name for p in r.targets], r.unresolved)
+
+
+def test_you_means_the_bot_which_is_the_real_yunsoo():
+    # "윤수 너 최근 이리 전적 어때": the friend asks about the bot's (우윤수's) stats, whoever is asking
+    assert names("윤수 너 최근 이리 전적 어때") == (["우윤수"], False)
+    assert names("이리 니 전적 어때") == (["우윤수"], False)
+    assert names("이리 네 티어 몇임") == (["우윤수"], False)
+    assert names("이리 너 얼마나 했냐") == (["우윤수"], False)
+    assert names("이리 니가 모스트 뭐임") == (["우윤수"], False)
+
+
+def test_a_correction_with_malgo_keeps_only_what_comes_after():
+    assert names("내 이리전적말고 우윤수 니 전적말이야") == (["우윤수"], False)
+    assert names("이리 내 전적말고 성준이 전적", speaker=3) == (["김성준"], False)
+    assert names("이리 내 전적 어때", speaker=3) == (["최욱진"], False)           # without a correction, "내" is the speaker
+
+
+def test_stats_words_glued_to_the_game_name_still_count():
+    assert view("이리전적 어때") == "recent"
+    assert view("이터티어 몇임") == "season"
+    assert detect_er_request("이리와", 2, players()) is None
+
+
+def test_without_a_persona_mapping_you_is_unresolved_not_guessed():
+    p = ErPlayers.from_rows(PLAYERS[1:], people_names=[], persona_id=None)
+    r = detect_er_request("이리 니 전적 어때", 2, p)
+    assert r.unresolved and r.targets == []

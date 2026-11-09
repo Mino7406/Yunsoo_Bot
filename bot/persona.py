@@ -165,6 +165,27 @@ class ExampleIndex:
         return [self._examples[i] for i in best]
 
 
+_CAPTION_TAG_RE = re.compile(r"\[이미지:[^\]]*\]|\[이미지\]|\[스티커:[^\]]*\]")
+_CUSTOM_EMOJI_TOKEN_RE = re.compile(r"<a?:\w+:\d+>")
+_UNICODE_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
+
+
+def is_emoji_only(text: str) -> bool:
+    """A message that is only emoji / sticker (plus the image caption we added): answered with an emoji, not a comment."""
+    if not text:
+        return False
+    had_tag = bool(_CAPTION_TAG_RE.search(text))
+    rest = _CAPTION_TAG_RE.sub(" ", text)
+    emojis = _CUSTOM_EMOJI_TOKEN_RE.findall(rest) + _UNICODE_EMOJI_RE.findall(rest)
+    rest = _UNICODE_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_TOKEN_RE.sub(" ", rest))
+    return not rest.strip() and (bool(emojis) or had_tag and "[스티커:" in text)
+
+
+def emoji_only_turn(history: list["ChatLine"]) -> bool:
+    new = [l for l in history if l.new and l.kind != "bot"]
+    return bool(new) and all(is_emoji_only(l.text) for l in new)
+
+
 def _render_line(line: ChatLine, number: int) -> str:
     name = {"bot": "윤수봇(너)", "real_target": "진짜윤수"}.get(line.kind, line.author)
     to_bot = " →너" if line.to_bot else ""
@@ -279,6 +300,10 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - [이미지] 표시가 있는 메시지는 첨부된 사진·짤·이모지를 실제로 보고 있다. 뭐가 그려졌는지, 어떤 분위기·밈인지, 어떤 상황에 쓰는 건지 파악해서 거기에 맞게 반응해라. 글자가 있으면 읽어라.
 
 [그 밖의 규칙]
+- 위 대화에 실제로 나온 말만 근거로 삼아라. 상대가 하지도 않은 말, 꺼내지도 않은 주제를 했다고 몰아붙이지 마라.
+  '또', '아까', '먼저', '계속' 같은 말로 따질 땐 위 대화에서 그게 확인될 때만 써라. 확인이 안 되면 그 말은 하지 마라.
+- 누가 어떤 말을 했는지는 이름표로 확인해라. 네가 한 말과 상대가 한 말, 이 사람이 한 말과 저 사람이 한 말을 섞지 마라.
+- 이모지·짤·스티커 하나만 온 건 그림을 해설하거나 따지지 말고 이모지로 받아쳐라.
 - 인종·성별·장애 등 집단을 겨냥한 혐오 표현은 하지 않는다. 실존 인물의 주소·전화번호 같은 개인정보는 지어내지 않는다.
 - 목록에 없는 GIF URL·이모지는 절대 쓰지 마라.
 
@@ -354,7 +379,7 @@ def render_history(history: list[ChatLine]) -> str:
 
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
                  farewell: bool = False, rng: random.Random | None = None,
-                 unprompted: bool = False) -> tuple[str, str]:
+                 unprompted: bool = False, ask_override: str | None = None) -> tuple[str, str]:
     rng = rng or random.Random()
     query = retrieval_query(history)
     parts = [RULES, *voice_head(data, rng)]
@@ -398,6 +423,12 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         if any(l.new and is_dismissal(l.text) for l in history):
             ask = ("친구가 너한테 꺼지라고 했다. 똑같이 '꺼져'라고만 하지 말고, 윤수답게 투덜대거나 쿨하게 퇴장하는 "
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
+    elif ask_override:
+        ask = ask_override
+    elif data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
+        ask = ("상대가 이모지/스티커만 보냈다. 말로 대꾸하거나 그림 속 내용을 설명·평가하지 마라. "
+               "윤수가 자주 쓰는 이모지 중 지금 분위기에 맞는 하나로 이모지로 받아쳐라 "
+               "(messages 는 [그 이모지 하나], reaction 에도 같은 이모지, reply는 true).")
     elif unprompted:
         ask = ("아무도 너를 부르지 않았다. 윤수가 심심하거나 문득 떠올라서 채널에 혼자 툭 던지는 한마디를 해라 "
                "(혼잣말, 감탄, 투덜거림, 게임·밥·잠 얘기, 최근 대화에 대한 딴지 등). 아무한테도 말 걸지 말고, "

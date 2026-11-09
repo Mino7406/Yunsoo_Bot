@@ -61,6 +61,16 @@ class ErService:
             except ErError:
                 pass
 
+    def lookup_name(self, nickname: str) -> str | None:
+        """The nickname as dak.gg spells it, or None if there is no such player. ErError("unavailable") if the site is down."""
+        try:
+            name = self._c.profile(nickname).get("player", {}).get("name", "")
+        except ErError as e:
+            if e.kind == "notfound":
+                return None
+            raise
+        return name.strip() or None
+
     def lookup(self, view: str, nickname: str) -> ErResult:
         """Raises ErError (notfound / unavailable) or render.RenderError; the caller turns that into a shrug."""
         return getattr(self, f"_{view}")(nickname)
