@@ -143,3 +143,27 @@ def test_a_sentence_without_a_first_person_word_is_not_assumed_to_be_about_the_s
     lines = [Line(2, "김민호", "종률이 롤 많이 함", True), Line(2, "김민호", "대구대 다님", True)]
     got = parse(answer(("김민호", "김민호는 롤을 많이 함", "종률이 롤 많이 함"), ("김민호", "김민호는 대구대 다님", "대구대 다님")), lines, ROSTER, [])
     assert [(g.fact, g.about_self) for g in got] == [("김민호는 롤을 많이 함", False), ("김민호는 대구대 다님", False)]   # both wait for a person
+
+
+def test_later_passes_read_only_what_is_new_plus_a_little_context(tmp_path):
+    old = [Msg(i, 1 + i % 2, "x", f"옛날 대화 {i}") for i in range(1, 41)]        # ids 1..40, already read
+    new = [Msg(100 + i, 1 + i % 2, "x", f"새 대화 {i}") for i in range(14)]        # ids 100..113
+    prompts = []
+    bot = make_bot(tmp_path, old + new, "[]")
+    bot.responder._provider.complete = lambda system, prompt, max_tokens=1200: prompts.append(prompt) or "[]"
+    bot.fact_state.last_ids["5"] = 40
+    asyncio.run(bot._learn_facts_from_chat())
+    text = prompts[0]
+    assert "새 대화 0" in text and "새 대화 13" in text                             # everything new
+    assert "옛날 대화 40" in text and "옛날 대화 26" in text                        # the 15 lines before it
+    assert "옛날 대화 25" not in text and "옛날 대화 1]" not in text and "옛날 대화 1\n" not in text   # nothing older is sent again
+    assert bot.fact_state.last_ids["5"] == 113
+
+
+def test_the_first_pass_still_reads_the_whole_history(tmp_path):
+    msgs = [Msg(i, 1 + i % 2, "x", f"대화 {i}") for i in range(1, 31)]
+    prompts = []
+    bot = make_bot(tmp_path, msgs, "[]")
+    bot.responder._provider.complete = lambda system, prompt, max_tokens=1200: prompts.append(prompt) or "[]"
+    asyncio.run(bot._learn_facts_from_chat())                                       # nothing read before: last id is 0
+    assert "대화 1\n" in prompts[0] and "대화 30" in prompts[0]

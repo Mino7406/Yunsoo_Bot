@@ -360,7 +360,9 @@ class YunsooBot(discord.Client):
             seen = self.fact_state.last_ids.get(str(ch_id), 0)
             if sum(1 for m in msgs if m.id > seen and not m.author.bot) < factlearn.MIN_NEW_MESSAGES:
                 continue  # nothing much was said since last time
-            lines += [factlearn.Line(m.author.id, self._name(m.author), _message_text(m), human=not m.author.bot) for m in msgs if _message_text(m)]
+            first_new = next(i for i, m in enumerate(msgs) if m.id > seen)
+            msgs_to_read = msgs[max(0, first_new - factlearn.CONTEXT_LINES):]  # what is new, plus a few lines before it for context
+            lines += [factlearn.Line(m.author.id, self._name(m.author), _message_text(m), human=not m.author.bot) for m in msgs_to_read if _message_text(m)]
             self.fact_state.last_ids[str(ch_id)] = msgs[-1].id
         self.fact_state.save(time.time())
         if not lines:

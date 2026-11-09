@@ -14,7 +14,8 @@ from bot.factfilter import usable_fact
 MAX_FACT_CHARS = 70
 MAX_PENDING = 60
 MIN_NEW_MESSAGES = 12          # a quiet channel is not worth a model call
-MAX_LINES = 200                # what one pass reads
+MAX_LINES = 200                # the most one channel is fetched for (the first pass reads all of it, later passes only what is new)
+CONTEXT_LINES = 15             # lines before the first new one, so a half-finished exchange makes sense
 RUN_EVERY_S = 6 * 3600
 # a first-person word: without one, even a friend's own sentence may be about somebody else ("종률이 롤 함"), so it waits for approval
 _SELF = re.compile(r"(?<![가-힣])(?:내가|나는|난|저는|제가|내|제|나|저|나도|나의|우리)(?![가-힣])")
