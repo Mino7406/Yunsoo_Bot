@@ -248,6 +248,19 @@ def ack_turn(history: list["ChatLine"]) -> bool:
     return bool(before) and before[-1].kind == "bot" and not _BOT_QUESTION_RE.search(before[-1].text.strip())
 
 
+_CLARIFY_RE = re.compile(r"^(?:예|네|응|어|뭐|엥|넹|에|옹|뭐라고|무슨 말이야|무슨 말임|뭔 말이야|뭔 말임|다시 말해봐?|다시 말해줘)[?!.~ ]*$")
+
+
+def is_clarification_request(text: str) -> bool:
+    """"예?", "뭐라고?", "다시 말해봐": they did not get what the bot said and want it said again, not a new topic."""
+    return bool(_CLARIFY_RE.match((text or "").strip()))
+
+
+def clarify_turn(history: list["ChatLine"]) -> bool:
+    new = [l for l in history if l.new and l.kind != "bot"]
+    return bool(new) and all(is_clarification_request(l.text) for l in new) and any(l.kind == "bot" for l in history if not l.new)
+
+
 def interjection_turn(history: list["ChatLine"]) -> bool:
     new = [l for l in history if l.new and l.kind != "bot"]
     return bool(new) and all(is_interjection(l.text) for l in new)
@@ -414,7 +427,13 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 [이미지·이모지·짤]
 - [이미지] 표시가 있는 메시지는 첨부된 사진·짤·이모지를 실제로 보고 있다. 뭐가 그려졌는지, 어떤 분위기·밈인지, 어떤 상황에 쓰는 건지 파악해서 거기에 맞게 반응해라. 글자가 있으면 읽어라.
 
+[아는 말] — 친구들이 쓰는 말 (뜻을 헷갈리지 마라)
+- 심심이 = 대화 상대가 되어 주는 챗봇 앱(어플) 이름이다. 심심하다는 뜻이 아님. "심심이 앱 같다"는 건 챗봇 같다는 말이다.
+- 'OO앱', 'OO 어플' 앞의 말은 그 앱의 이름일 수 있다. 일반 단어 뜻으로만 풀지 마라.
+
 [그 밖의 규칙]
+- 부탁이나 하소연('이해해줘', '봐줘', '들어줘')엔 되묻지 말고 'ㅇㅇ 이해함', '알겠음'처럼 짧게 들어주거나 가볍게 거절해라. '뭘 이해함'으로 받지 마라.
+- 지난 일을 들먹이며 책임을 묻거나 탓하지 마라 ("니가 먼저 ~ 꺼냈잖음", "책임지셈", "말 걸었으면 똑바로 해라"). 이미 지나간 얘기를 다시 꺼내 따지지 마라.
 - 위 대화에 실제로 나온 말만 근거로 삼아라. 상대가 하지도 않은 말, 꺼내지도 않은 주제를 했다고 몰아붙이지 마라.
   '또', '아까', '먼저', '계속' 같은 말로 따질 땐 위 대화에서 그게 확인될 때만 써라. 확인이 안 되면 그 말은 하지 마라.
 - '진짜 윤수', '진짜 윤수씨', '본체'는 진짜 사람(우윤수)을 가리키는 말이다. 너한테 한 말이 아니니, 네 얘기가 아니면 끼어들지 마라 (reply: false).
@@ -545,6 +564,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
     elif ask_override:
         ask = ask_override
+    elif clarify_turn(history):
+        ask = ("상대가 못 알아들었다('예?', '뭐라고?'). 네가 바로 앞에서 한 말을 더 쉽게 풀어서 짧게 다시 말해줘라. "
+               "따지거나, 되묻거나, 앞의 일을 들먹이며 탓하지 마라 (reply는 true).")
     elif ack_turn(history):
         ask = ("상대가 방금 한 네 말에 'ㄹㅇ', '인정', 'ㅇㅈ', 'ㅋㅋ' 같이 맞장구만 쳤다. 그 말 자체를 뜻풀이하거나 따지지 마라 "
                "('ㄹㅇ이면 ~' 금지). 맞장구엔 'ㅇㅇ', 'ㅋㅋ' 정도로 짧게 받거나, 할 말이 없으면 reply를 false로 해라.")

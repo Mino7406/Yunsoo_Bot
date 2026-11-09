@@ -210,3 +210,58 @@ def test_talk_about_the_real_yunsoo_is_not_for_the_bot():
     h[1].to_bot = True
     r, _ = responder(LLMReply(True, ["ㅇㅇ"], None))
     assert r.respond(h).messages == ["ㅇㅇ"]                                  # unless it really was said to the bot
+
+
+def test_blaming_them_for_what_was_said_earlier_is_picking_a_fight():
+    for text in ("이해는 무슨 ㅋㅋ 니가 먼저 옵치 얘기 꺼냈잖음", "니가 먼저 옵치 꺼냈으니까 책임지셈", "말 걸었으면 똑바로 해라",
+                 "예는 뭐임 ㅋㅋ 말 걸었으면 똑바로 해라", "그건 니가 꺼낸 얘기잖아"):
+        assert is_deflecting([text]), text
+    for text in ("ㅇㅇ 이해함", "옵치 요즘 안 함", "그건 내가 먼저 말했지", "책임감 있네"):
+        assert not is_deflecting([text]), text
+
+
+from bot.persona import clarify_turn, is_clarification_request
+
+
+def test_asking_back_what_was_said():
+    for t in ("예?", "네?", "응?", "뭐?", "엥?", "뭐라고?", "다시 말해봐", "무슨 말이야?", "예??"):
+        assert is_clarification_request(t), t
+    for t in ("예 맞아요", "뭐 먹음?", "응 그래", "뭐라고 했는데 그거 진짜임?", ""):
+        assert not is_clarification_request(t), t
+
+
+def test_a_clarification_turn_asks_for_a_plain_restatement_not_an_argument():
+    from bot.persona import build_prompt
+    from tests.test_persona import data
+    d = data()
+    h = [ChatLine("윤수봇", "원딜이 제일 재밌음", "bot", msg_id=1), ChatLine("철수", "예?", "human", new=True, msg_id=2)]
+    assert clarify_turn(h)
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), h)
+    assert "다시 말해" in prompt and "따지거나" in prompt
+    assert not clarify_turn([ChatLine("철수", "예?", "human", new=True, msg_id=1)])     # nothing of the bot's to restate
+
+
+def test_the_rules_know_the_chatbot_app_called_simsimi_and_forbid_blaming_the_past():
+    assert "심심이" in RULES and "챗봇" in RULES and "심심하다는 뜻이 아님" in RULES
+    assert "책임" in RULES and "탓" in RULES
+
+
+def test_asking_what_it_means_or_what_to_do_is_not_an_answer():
+    for text in ("ㅋㅋ 그게 무슨 뜻임", "무슨 뜻이냐 그게", "뭘 이해함", "뭘 이해해줘야 하는데", "뭘 어쩌라는 거임"):
+        assert is_deflecting([text]), text
+    for text in ("ㅇㅇ 이해함", "알겠음", "뜻은 대충 알겠음", "이해는 되는데 좀 그럼"):
+        assert not is_deflecting([text]), text
+
+
+def test_the_rules_say_to_grant_a_request_to_understand_instead_of_asking_what():
+    assert "이해해줘" in RULES and "뭘 이해함" in RULES
+
+
+def test_to_an_agreement_only_a_couple_of_characters_are_allowed():
+    h = [ChatLine("윤수봇", "방금 왔는데 바로 튀는 건 좀 아니지", "bot", msg_id=1), ChatLine("철수", "ㄹㅇ", "human", new=True, msg_id=2)]
+    for made_up in ("ㅇㅇ 나도 막 도착함", "ㅇㅇ 그럼 들어와", "그건 인정함 근데"):
+        r, _ = responder(LLMReply(True, [made_up], None))
+        assert r.respond(h).messages == [], made_up
+    for fine in ("ㅇㅇ", "ㅋㅋ", "ㅇㅈ", "인정"):
+        r, _ = responder(LLMReply(True, [fine], None))
+        assert r.respond(h).messages == [fine], fine

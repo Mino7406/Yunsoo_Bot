@@ -59,7 +59,10 @@ _CHALLENGE_RE = re.compile(
     r"|뭘\s?하자는|뭐\s?하자는|어쩌라는|뭔\s?소리|무슨\s?소리|뭐라는"
     r"|뭐임\s?(?:그|이)\s?(?:짤|사진|이미지|gif|GIF|거)|뭔\s?짤|무슨\s?짤|뭔\s?사진"
     r"|먼저\s.{0,14}(?:하셈|해라|까고|ㄱ|까라)|니가\s?먼저|너부터|니부터|주워들"
+    r"|무슨\s?뜻|뭔\s?뜻|뭘\s?(?:이해|어쩌)"
+    r"|꺼냈(?:잖|으니|는데|거든)|꺼낸\s?건\s?(?:니|너)|니가\s?꺼낸|책임\s?(?:지셈|져라|지라)|똑바로\s?(?:해라|하셈)|말\s?걸었으면"
     r"|^그(?:럼|러면)\s.{0,24}(?:면|이면|라면)\s.{0,16}$")  # "그럼 얼마면 거지 탈출임": digging further into what they said
+ACK_MAX_CHARS = 5  # to a bare "ㄹㅇ" only "ㅇㅇ"-sized replies: anything longer invents things
 _INTERJ_QUESTION_RE = re.compile(r"뭐|왜|뭔|어떻|\?")
 SHORT_REACTIONS = (("ㅋㅋ", 11), ("?", 6), ("엄", 6), ("엄준", 5), ("흠.", 5), ("ㅇㅇ", 4), ("뭣", 4), ("🦆", 4))
 _QUESTION_END_RE = re.compile(r"(?:\?|냐|니|ㅇ까|임\?|함\?)\s*$")
@@ -224,7 +227,7 @@ class Responder:
         if self._data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
             return self._emoji_answer(r, history)
         messages, url_in_text = self._clean_messages(r.messages)
-        if ack_turn(history) and not self._is_short_reaction(messages):
+        if ack_turn(history) and len("".join(messages).strip()) > ACK_MAX_CHARS:
             return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
         if interjection_turn(history) and not self._is_short_reaction(messages):
             return Outcome([self._short_reaction()], None, False, self._reply_target(r, history), None, r.learn)
