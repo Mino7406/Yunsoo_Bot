@@ -119,3 +119,12 @@ def test_without_a_persona_mapping_you_is_unresolved_not_guessed():
     p = ErPlayers.from_rows(PLAYERS[1:], people_names=[], persona_id=None)
     r = detect_er_request("이리 니 전적 어때", 2, p)
     assert r.unresolved and r.targets == []
+
+
+def test_the_real_yunsoo_asking_about_himself_gets_his_own_stats():
+    p = ErPlayers.from_rows([{"discord_id": 339993938679169024, "name": "우윤수", "nicknames": ["땝쭁쭁"]}] + PLAYERS[1:],
+                            people_names=[], persona_id=339993938679169024)
+    for text in ("내 이리전적 어때", "이리 내 전적 봐줘", "이터리 내 전적 보여줘", "이리 전적 봐줘", "내 이리 티어 몇임",
+                 "내 이리 얼마나 했냐", "이리 내 모스트 뭐냐"):
+        r = detect_er_request(text, 339993938679169024, p)
+        assert [(x.name, x.nicknames[0]) for x in r.targets] == [("우윤수", "땝쭁쭁")] and not r.unresolved, text

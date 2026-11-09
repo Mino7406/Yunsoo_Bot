@@ -491,6 +491,14 @@ class YunsooBot(discord.Client):
         self.sessions[channel.id] = session
         log.info("unprompted %s in %s: %s %s", kind, channel.id, outcome.messages, outcome.gif or "")
 
+    def _er_label(self, target, asker_line) -> str:
+        """Name plus how the stats relate to the asker, so the comment talks to / about the right person."""
+        if target.discord_id == asker_line.author_id:
+            return f"{target.name} (질문한 본인)"
+        if target.discord_id == self.cfg.target_user_id:
+            return f"{target.name} (너의 본체: 네가 흉내 내는 진짜 윤수)"
+        return target.name
+
     async def _nickname_followup(self, channel_id: int, history: list[ChatLine]) -> Outcome | None:
         """The asker was just asked for their Eternal Return nickname: read what they said back."""
         if self.registrar is None or self.er_players is None or self.er_service is None:
@@ -550,7 +558,7 @@ class YunsooBot(discord.Client):
         for target in req.targets:
             try:
                 result = await asyncio.to_thread(self.er_service.lookup, req.view, target.nicknames[0])
-                subjects.append((target.name, result))
+                subjects.append((self._er_label(target, line), result))
             except (ErError, RenderError) as e:
                 log.warning("ER %s lookup for %s failed: %s", req.view, target.nicknames[0], e)
             except Exception:

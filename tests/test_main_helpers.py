@@ -524,3 +524,19 @@ def test_site_down_while_checking_a_nickname_is_just_a_shrug(tmp_path):
     bot.registrar.ask(5, 5, "recent")
     out = asyncio.run(bot._nickname_followup(5, _say("미노닉")))
     assert out.messages[0] in ER_REFUSALS
+
+
+def test_the_comment_knows_whether_the_stats_are_the_askers_or_the_bots_original(tmp_path):
+    import asyncio
+    bot, _, _ = _reg_bot(tmp_path)
+    prompts = bot.responder._provider.prompts
+    # asker 1 is 우윤수 himself (the persona): "내 전적" -> his own stats, "본인"
+    h = _say("이리 내 전적 어때", author=1)
+    asyncio.run(bot._answer_er(h, bot._er_request(h), 5))
+    assert "우윤수 (질문한 본인)" in prompts[-1]
+    # someone else asks "니 전적": the stats are the original's
+    bot.cfg = type("C", (), {"target_user_id": 1})()
+    h = _say("이리 니 전적 어때", author=77)
+    h[0].author_id = 77
+    asyncio.run(bot._answer_er(h, bot._er_request(h), 5))
+    assert "너의 본체" in prompts[-1]
