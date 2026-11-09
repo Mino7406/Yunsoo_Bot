@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 from typing import Literal
 
+from bot.factfilter import usable_fact
 from bot.persona import ExampleIndex
 from persona.sources import TENOR_RE
 
@@ -115,12 +116,13 @@ class FactStore:
         self._path = path
         self._max = max_facts
         self._lock = threading.Lock()
-        self.facts: list[str] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        self.facts: list[str] = [f for f in saved if usable_fact(f)]  # dev chatter and teasing already on file is not used
 
     def add(self, fact: str) -> bool:
         fact = " ".join(fact.split())[:120]
-        if not fact or fact in self.facts or any(w in fact.lower() for w in self._blocklist):
-            return False  # (hate aimed at a group stays out, as everywhere else)
+        if not fact or fact in self.facts or any(w in fact.lower() for w in self._blocklist) or not usable_fact(fact):
+            return False  # (hate aimed at a group stays out, as everywhere else; so do facts about the bot itself)
         with self._lock:
             self.facts = (self.facts + [fact])[-self._max:]
             self._path.write_text(json.dumps(self.facts, ensure_ascii=False), encoding="utf-8")

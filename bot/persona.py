@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from bot.factfilter import usable_fact
 from bot.llm import CACHE_BREAK
 from bot.people import People
 from bot.settings import load_settings
@@ -92,7 +93,7 @@ class PersonaData:
             disliked=js("disliked.json", []),
             emojis=js("emojis.json", []),
             people=People.load(persona_dir / "people.json"),
-            facts=js("facts.json", []),
+            facts=[f for f in js("facts.json", []) if usable_fact(f)],
             friend_chats=jsonl("friends_chat.jsonl")[-300:],
             steam=js("steam.json", None),
         )

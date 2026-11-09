@@ -203,8 +203,8 @@ def test_he_can_also_answer_in_a_full_sentence_later(tmp_path):
     bot = make_bot(tmp_path)
     flow(bot, "윤수 워프레임 닉 뭐임")
     out = flow(bot, "내 워프레임 닉은 Tenno7이야", author="우윤수", author_id=3)
-    assert out.messages == ["ㅇㅋ 우윤수 워프레임 Tenno7이야 외웠음"] or "외웠음" in out.messages[0]
-    assert bot.accounts.accounts(3)["warframe"].startswith("Tenno7")
+    assert "외" in out.messages[0]                                      # "외웠음" / "알겠음 외움": it was remembered, either way
+    assert bot.accounts.accounts(3) == {"warframe": "Tenno7"}          # the ending "이야" is not part of the name
 
 
 def test_the_answer_window_for_someone_else_is_longer_and_then_it_expires(tmp_path, monkeypatch):

@@ -88,6 +88,14 @@ def parse_pending_answer(text: str) -> str | None:
     return acc
 
 
+def _word_ends(text: str, end: int) -> bool:
+    """Is the word that ends at `end` really finished there (a space, a symbol, a Latin name or just a particle after it)?"""
+    nxt = text[end:end + 2]
+    if not nxt or not ("가" <= nxt[0] <= "힣"):
+        return True
+    return nxt[0] in "은는이가" and (len(nxt) == 1 or not ("가" <= nxt[1] <= "힣"))
+
+
 def _has_batchim(ch: str) -> bool:
     """Does this Hangul syllable end in a consonant? (It decides between "~이야" and "~야".)"""
     return "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 != 0
@@ -118,6 +126,8 @@ def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int],
         return None  # Eternal Return nicknames have their own flow
     for key, terms, _ in _TERMS:
         for m in re.finditer(rf"(?P<who>\S+?)\s*(?P<term>{terms})\s*(?:은|는|이|가|:|=|-|→)?\s*(?P<id>{_ID_CHARS})", text):
+            if not _word_ends(text, m.end("term")):
+                continue  # "닉네임은 ○○": the pattern fell back to the shorter word 닉 and took "네임은" for the name
             acc = _clean_account(m.group("id"))
             who = _find_person(m.group("who"), speaker, roster, names)
             if acc and who and not re.search(r"뭐|어디|알려|보여", m.group("id")):

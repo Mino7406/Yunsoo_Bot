@@ -108,3 +108,21 @@ def test_the_answer_after_the_bot_asks_is_a_name_or_a_sentence_around_one():
     assert p("닉네임은 불꽃머리야") == "불꽃머리" and p("내 닉은 불꽃머리임") == "불꽃머리"      # a Korean name needs the wording
     assert p("잠시만") is None and p("알겠음") is None and p("ㅇㅋ") is None                  # chat, not a name
     assert p("점심 뭐먹지") is None and p("내 워프레임 닉네임 뭐였지") is None
+
+
+def test_calling_the_bot_by_name_in_the_same_message_saves_the_account():
+    from bot.trigger import strip_invocation
+    roster, names, me = {"우윤수": 3}, {3: "우윤수"}, (3, "우윤수")
+    for raw in ("하이 윤수봇 내 워프레임 닉네임은 Tenno7 야", "하이 엄윤수 내 워프레임 닉네임은 Tenno7 야", "윤수봇 내 워프레임 닉네임은 Tenno7 야",
+                "윤수야 내 워프레임 닉네임은 Tenno7 야", "엄윤수 내 워프레임 닉네임은 Tenno7 야", "@윤수봇 내 워프레임 닉네임은 Tenno7 야"):
+        t = detect_teaching(strip_invocation(raw), me, roster, names)
+        assert t is not None and (t.person_id, t.game, t.account) == (3, "warframe", "Tenno7"), raw
+
+
+def test_an_unreadable_name_is_not_saved_as_a_piece_of_the_word_nickname():
+    roster, names, me = {"우윤수": 3}, {3: "우윤수"}, (3, "우윤수")
+    for text in ("내 워프레임 닉네임은 ○○ 야", "내 워프레임 닉네임은 ~ 야", "내 워프레임 닉은 ○○ 야"):
+        assert detect_teaching(text, me, roster, names) is None, text         # a placeholder, nothing to remember
+    assert detect_teaching("내 워프레임 닉은 Tenno7", me, roster, names).account == "Tenno7"      # the short word still works
+    assert detect_teaching("내 워프레임 닉은 불꽃머리", me, roster, names).account == "불꽃머리"
+    assert detect_teaching("내 워프레임 닉이 Tenno7야", me, roster, names).account == "Tenno7"      # a particle after the word is fine

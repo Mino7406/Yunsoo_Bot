@@ -1230,6 +1230,8 @@ class YunsooBot(discord.Client):
         if outcome.end_session:
             session.end()
         log.info("replied %d msg(s), gif=%s; stats %s", len(outcome.messages), bool(outcome.gif), self.responder.stats)
+        if outcome.messages:  # what was actually said, so the next round of tuning can start from real replies (server log only)
+            log.info("said: %s", " ⏎ ".join(m.replace("\n", " ")[:120] for m in outcome.messages[:4]))
 
 
 def _load_helpers(responder: Responder, data: PersonaData, sig: str) -> None:

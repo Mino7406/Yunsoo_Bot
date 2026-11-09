@@ -204,6 +204,10 @@ def _unprompted_bot(last_author_id):
     d.settings.update(emoji_enabled=True, gif_enabled=False, unprompted_enabled=True)
     responder = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["배고픔"], None)), rng=random.Random(0))
     bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), responder, lambda: ChannelSession(), data=d, store=None)
+    import tempfile
+    from pathlib import Path
+    from bot.unprompted import RecentUnprompted
+    bot._recent_unprompted = RecentUnprompted(Path(tempfile.mkdtemp()) / "recent.json")  # never the real persona_data folder
     bot._connection.user = NS(id=7, mentioned_in=lambda m: False)
     bot.get_channel = lambda i: channel if i == 5 else None
     bot.get_emoji = lambda i: None
