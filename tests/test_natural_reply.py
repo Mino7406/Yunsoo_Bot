@@ -575,3 +575,21 @@ def test_family_jokes_are_allowed_strongly_but_not_sexual_violent_or_real_traged
     block = RULES.split("[욕을 먹으면]")[1].split("[꼬리물기 금지]")[0]
     assert "가족 드립" in block and "세게" in block
     assert "성적" in block and "폭력" in block and "사망" in block                      # the lines that stay
+
+
+def test_the_hit_back_picks_its_weak_spot_from_the_chat_not_from_a_default_topic():
+    from bot.persona import build_prompt
+    from tests.test_persona import data
+    d = data()
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), talk("병신1새끼", to_bot=True, bot_last="왜"))
+    for text in (prompt, RULES.split("[욕을 먹으면]")[1].split("[꼬리물기 금지]")[0]):
+        assert "대화에 안 나온" in text and "끌어오지" in text                          # no new topics dragged in
+        assert "약점(실력·전적" not in text                                            # "전적" is no longer offered as the default weak spot
+        assert "방금 상대가 한 말" in text                                             # the weak spot comes from what they just said / did
+
+
+def test_who_cursed_first_is_blaming_too():
+    for text in ("ㅋㅋ 니가 먼저 욕 시작했잖음", "니가 먼저 욕했으면서", "니 쪽이 먼저 건드렸는데"):
+        assert is_deflecting([text]), text
+    for text in ("니가 병신1새끼지 ㅋㅋ", "니 욕 실력도 병1신급이네", "먼저 갈게"):
+        assert not is_deflecting([text]), text
