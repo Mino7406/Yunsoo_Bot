@@ -53,13 +53,37 @@ class Query:
 
 
 def _clean_account(raw: str) -> str | None:
-    acc = raw.strip(" .,~!?'\"“”‘’()[]")
-    if not re.search(r"[A-Za-z0-9#]$", acc):  # a Korean ending glued on ("바보멍청이야" = 바보멍청이 + 야; the reply shows what was saved)
+    strip = " .,~!?'\"“”‘’()[]"
+    acc = raw.strip(strip)
+    latin = re.fullmatch(r"([A-Za-z0-9_#.\-]{2,})(이에요|이야|이다|예요|임|야|이)", acc)
+    if latin:  # "Tenno7이야" / "Tenno7야": a Latin name with a Korean ending glued on, the whole ending goes
+        acc = latin.group(1)
+    elif not re.search(r"[A-Za-z0-9#]$", acc):  # "바보멍청이야" = 바보멍청이 + 야 (the reply shows what was saved, so it can be corrected)
         for ending in ("이에요", "예요", "이다", "임", "야"):
             if acc.endswith(ending) and len(acc) - len(ending) >= 2:
                 acc = acc[:-len(ending)]
                 break
+    acc = acc.strip(strip)
     if len(acc) < 2 or acc in _NOT_IDS or acc in ("이", "그", "저"):
+        return None
+    return acc
+
+
+_ANSWER = re.compile(
+    r"^(?:내\s*)?(?:(?:워프레임|워프|와프|롤|메이플스토리|메이플|발로란트|발로|옵치|오버워치|배틀\s?태그|라이엇)\s*)?"
+    r"(?P<word>닉네임|닉|아이디|계정|id)?\s*(?:은|는|이|가|:|=)?\s*(?P<id>[A-Za-z0-9가-힣_#.\-]{2,30})\s*(?:이에요|예요|이야|이다|임|야)?\s*[.~!?ㅋㅎ]*$", re.I)
+
+
+def parse_pending_answer(text: str) -> str | None:
+    """The nickname in the reply to "워프레임 닉 뭐임": just the name ("Tenno7"), or a sentence around it ("닉네임은 Tenno7 야",
+    "내 워프레임 닉은 불꽃머리임"). A bare Korean word ("잠시만", "알겠음") is chat, not a name: Korean-only names need the wording."""
+    m = _ANSWER.match(text.strip())
+    if not m:
+        return None
+    acc = _clean_account(m.group("id"))
+    if acc is None:
+        return None
+    if not m.group("word") and not re.search(r"[A-Za-z0-9#]", acc) and not re.search(r"(?:내|닉|계정|아이디)", text):
         return None
     return acc
 

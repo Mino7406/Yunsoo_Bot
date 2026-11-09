@@ -86,3 +86,25 @@ def test_describe_shows_account_numbers_and_link():
     assert "op.gg" in both and "tracker.gg" in both
     broken = describe("김민호", "maple", "다른닉", get=lambda url: (_ for _ in ()).throw(OSError("down")))
     assert broken.startswith("김민호 메이플: 다른닉") and "레벨" not in broken      # the link still goes out
+
+
+def test_the_real_yunsu_states_his_warframe_name_in_the_ways_he_probably_will():
+    roster = {"우윤수": 3}
+    names = {3: "우윤수"}
+    me = (3, "우윤수")
+    for text, expected in (("내 워프레임 닉네임은 Tenno7 야", "Tenno7"), ("내 워프레임 닉네임은 Tenno7야", "Tenno7"),
+                           ("내워프레임 닉네임은 Tenno7 야", "Tenno7"), ("내 워프레임 닉네임은 Tenno7이야", "Tenno7"),
+                           ("내 워프 닉네임은 Tenno_7 임", "Tenno_7"), ("내 워프레임 닉네임은 Tenno-7.야", "Tenno-7"),
+                           ("내 워프레임 닉네임은 불꽃머리 야", "불꽃머리"), ("내 워프레임 아이디는 Tenno7 야", "Tenno7"),
+                           ("내 워프레임 닉네임은 Tenno7 야 ㅋㅋ", "Tenno7"), ("내 워프레임 닉네임 Tenno7 야~", "Tenno7")):
+        t = detect_teaching(text, me, roster, names)
+        assert t is not None and (t.person_id, t.game, t.account) == (3, "warframe", expected), text
+
+
+def test_the_answer_after_the_bot_asks_is_a_name_or_a_sentence_around_one():
+    from bot.games.accounts import parse_pending_answer as p
+    assert p("Tenno7") == "Tenno7" and p("Hide#KR1") == "Hide#KR1"
+    assert p("닉네임은 Tenno7 야") == "Tenno7" and p("내 워프레임 닉은 Tenno7") == "Tenno7"      # no game word needed: it was just asked
+    assert p("닉네임은 불꽃머리야") == "불꽃머리" and p("내 닉은 불꽃머리임") == "불꽃머리"      # a Korean name needs the wording
+    assert p("잠시만") is None and p("알겠음") is None and p("ㅇㅋ") is None                  # chat, not a name
+    assert p("점심 뭐먹지") is None and p("내 워프레임 닉네임 뭐였지") is None

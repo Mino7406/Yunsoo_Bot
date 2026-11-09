@@ -41,7 +41,7 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, _clean_account, _ID_CHARS
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
@@ -1000,7 +1000,7 @@ class YunsooBot(discord.Client):
                 self._acct_pending.pop((channel_id, line.author_id), None)
                 pend = None
             if pend:  # the answer to "롤 닉 뭐임"
-                acc = _clean_account(text) if re.fullmatch(_ID_CHARS, text.strip()) else None
+                acc = parse_pending_answer(text)
                 if acc:
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], pend[0], acc))
