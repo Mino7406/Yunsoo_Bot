@@ -58,7 +58,7 @@ ssh yunsoo-vps 'bash -s' < deploy/install.sh
 
 ## 먼저 말 걸기
 
-호출 없이도 평균 2~3시간에 한 번(새벽 1~9시 제외) 🦆 / 엄 / GIF / 한마디를 던지고, 3~5분 동안 누가 받으면 이어서 대화한다.
+호출 없이도 평균 2 ~ 3시간에 한 번(새벽 1 ~ 9시 제외) 🦆 / 엄 / GIF / 한마디를 던지고, 3~5분 동안 누가 받으면 이어서 대화한다.
 아무도 안 받으면 작별 인사 없이 조용히 닫힌다. 끄려면 `persona_data/settings.json` 에 `"unprompted_enabled": false`.
 
 ## 학습 방식 요약
