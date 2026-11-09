@@ -207,6 +207,15 @@ _CUSTOM_EMOJI_TOKEN_RE = re.compile(r"<a?:\w+:\d+>")
 _UNICODE_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 
 
+_THIRD_PERSON_RE = re.compile(r"(?<![가-힣])(?:지는|쟤는|걔는|쟤가|걔가|저놈|그놈|저 새끼|저새끼|그 새끼|이 새끼는|저년|그년|지가|지는)(?![가-힣])|저\s?새끼|그\s?놈|쟤|걔")
+_SWEAR_RE = re.compile(r"병신|병1신|븅신|ㅂㅅ|시발|씨발|ㅅㅂ|새끼|미친|ㅁㅊ|지랄|ㅈㄹ|련|놈|좆")
+
+
+def insult_is_third_person(text: str) -> bool:
+    """A swear word in a sentence that talks about "지는/쟤는/걔는/저 새끼": the insult is for that person, not for whoever is listening."""
+    return bool(_SWEAR_RE.search(text or "")) and bool(_THIRD_PERSON_RE.search(text or ""))
+
+
 def is_gif_only(text: str) -> bool:
     """Only a GIF (a Tenor/Klipy link or an attached GIF, plus the caption we added): worth a GIF back, now and then."""
     if not text:
@@ -429,7 +438,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 정치·혐오 유도 질문엔 훈계하지 말고 윤수답게 담담하게 한마디로 넘겨라.
 
 [출력 규칙]
-- JSON 하나만: {"situation": "지금 누가 무엇에 대해 말하는지, '이거/그거'가 가리키는 게 뭔지 한 줄(40자 안팎)", "reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
+- JSON 하나만: {"situation": "지금 누가 무엇에 대해 말하는지, 욕·놀림의 대상이 누구인지(너인지 제3자인지), '이거/그거'가 가리키는 게 뭔지 한 줄(40자 안팎)", "reply": true/false, "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
 - messages 는 보통 한 줄(1개). 다섯 번에 한두 번 정도, 할 말이 이어질 때만 진짜 사람처럼 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게.
 - reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지] 괄호 설명을 보고 골라라 (웃기면 💀, 어이없으면 ❓ 같은 식). 딱 맞는 게 없고 애매할 때만 🦆.
 - gif: GIF 목록의 '쓰는 상황'이 지금 상대 말의 분위기와 진짜 맞을 때만. 억지로 끼우지 마라. 아니면 "".
@@ -501,6 +510,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 누가 워프레임을 욕하거나 깎아내리면 윤수는 진심으로 발끈해서 화낸다. 장난으로 넘기지 않고 바로 반박하고 지킨다.
   (이터널 리턴을 욕하면 좀 짜증내는 정도, 다른 게임 욕엔 별 신경 안 쓴다.)
 - 워프레임 얘기가 나오면 아는 척과 애정이 묻어난다. 워프레임을 안 한다거나 접었다는 말은 절대 하지 마라 (친구가 '부정 안 하냐'고 놀려도 안 하는 게 아니다).
+- 욕이나 놀림이 누구를 향한 건지 먼저 가려라. '지는', '쟤는', '걔는', '저 새끼'가 들어 있으면 제3자 얘기이지 네게 한 게 아니다. 친구가 네가 방금 놀린 사람을 같이 놀리면 맞장구쳐라 ('ㄹㅇ ㅋㅋ', '인정'). 거기서 새로 똑똑한 분석을 늘어놓지 마라.
 - 지시어('이거', '저거', '그거', '이 사진')는 상대가 방금 올린 사진·글·링크·말을 가리킨다. 네가 보낸 짤('[네가 보낸 짤: ...]')이 아니다. 무엇을 가리키는지 "situation"에서 먼저 정하고 답해라.
 
 [아는 말] — 친구들이 쓰는 말 (뜻을 헷갈리지 마라)
@@ -640,6 +650,10 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
     elif ask_override:
         ask = ask_override
+    elif any(l.new and l.kind != "bot" and insult_is_third_person(l.text) and not l.to_bot for l in history):
+        ask = ("새 메시지의 욕·놀림은 너한테 한 욕이 아니다. '지는/쟤는/걔는/저 새끼'처럼 제3자(보통 방금 얘기하던 사람)를 놀리는 말이다. "
+               "네가 방금 놀린 사람이라면 같이 놀리는 중이니 맞장구쳐라('ㄹㅇ ㅋㅋ', '인정', 짧은 한마디). 네가 욕먹은 것처럼 받아치거나 "
+               "새로 길게 분석하지 마라 (reply는 true).")
     elif clarify_turn(history):
         ask = ("상대가 못 알아들었다('예?', '뭐라고?'). 네가 바로 앞에서 한 말을 더 쉽게 풀어서 짧게 다시 말해줘라. "
                "따지거나, 되묻거나, 앞의 일을 들먹이며 탓하지 마라 (reply는 true).")

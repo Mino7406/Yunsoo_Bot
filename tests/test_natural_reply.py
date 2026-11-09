@@ -467,3 +467,37 @@ def test_a_sticker_or_emoji_is_never_answered_with_a_gif():
 def test_the_default_for_the_real_bot_is_sometimes():
     from bot.settings import DEFAULTS
     assert 0 < DEFAULTS["gif_reply_probability"] < 1
+
+
+def test_the_rules_say_who_an_insult_is_aimed_at_and_to_join_in_with_agreement():
+    assert "지는" in RULES and "제3자" in RULES and "네게 한 게 아니다" in RULES
+    assert "같이 놀리면" in RULES and "ㄹㅇ ㅋㅋ" in RULES
+    assert "욕·놀림의 대상" in RULES                                                   # the situation line must name the target
+
+
+def test_a_third_person_insult_is_not_taken_as_an_insult_to_the_bot():
+    from bot.persona import insult_is_third_person
+    for t in ("병1신련 ㅋㅋ 지는 뭐 잘하는줄아네 리오원딜 원툴이 ㅋㅋ", "쟤는 진짜 병신인듯", "걔는 왜 저럼 븅신", "저 새끼 또 접속했네", "그놈은 맨날 늦음"):
+        assert insult_is_third_person(t), t
+    for t in ("병신아 ㅋㅋ", "너 진짜 병신이냐", "윤수봇 븅신", "닥쳐 이 어@매터진련아"):
+        assert not insult_is_third_person(t), t
+
+
+def test_the_prompt_hints_the_model_when_a_swear_word_is_about_someone_else():
+    from bot.persona import build_prompt
+    from tests.test_persona import data
+    d = data()
+    h = [ChatLine("윤수봇", "희건이 승률 20%", "bot", msg_id=1),
+         ChatLine("민호", "병1신련 ㅋㅋ 지는 뭐 잘하는줄아네 리오원딜 원툴이 ㅋㅋ", "human", new=True, msg_id=2)]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), h)
+    assert "너한테 한 욕이 아니다" in prompt and "맞장구" in prompt
+    h2 = [ChatLine("윤수봇", "왜", "bot", msg_id=1), ChatLine("민호", "병신아 ㅋㅋ", "human", new=True, msg_id=2, to_bot=True)]
+    _, prompt2 = build_prompt(d, ExampleIndex(d.examples), h2)
+    assert "너한테 한 욕이 아니다" not in prompt2
+
+
+def test_more_ways_of_blaming_who_started_it_are_caught():
+    for text in ("ㅋㅋ 병신은 니가 먼저 시작함", "ㅋㅋ 승률 얘기 꺼낸 게 누군데", "먼저 깠으면서 ㅇㅇ", "누가 먼저 깠는데", "니가 먼저 건드렸잖음"):
+        assert is_deflecting([text]), text
+    for text in ("ㅋㅋ 그 욕 입 곱게 써야 하는데", "ㅋㅋ 인정", "먼저 갈게", "먼저 먹어라", "누가 먼저 왔음"):
+        assert not is_deflecting([text]), text
