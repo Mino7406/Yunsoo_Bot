@@ -299,3 +299,13 @@ def test_flowed_replies_get_a_smaller_boost_and_show_up_in_the_prompt():
     idx = ExampleIndex([ex("점심 뭐먹냐", "일반"), dict(ex("점심 뭐먹냐", "이어진"), source="flowed"),
                         dict(ex("점심 뭐먹냐", "좋아요받음"), source="liked")])
     assert [e["reply"][0] for e in idx.search("점심 뭐먹냐", k=3)] == ["좋아요받음", "이어진", "일반"]
+
+
+def test_friend_conversations_are_shown_as_reference_not_as_yunsoo_examples():
+    d = data()
+    d.friend_chats = [[{"author": "철수", "text": "오늘 이리 ㄱ?"}, {"author": "영희", "text": "ㄱㄱ 몇시"}],
+                      [{"author": "철수", "text": "점심 뭐먹냐"}, {"author": "영희", "text": "라면 먹자 ㅋㅋ"}]]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "점심 뭐먹냐", "human", new=True)])
+    assert "[친구들끼리 실제로 주고받는 대화]" in system and "영희: 라면 먹자 ㅋㅋ" in system
+    assert "윤수로서만" in system                       # the model is told these are not 윤수's lines
+    assert system.index("라면 먹자") < system.index("ㄱㄱ 몇시") if "ㄱㄱ 몇시" in system else True   # the similar one first

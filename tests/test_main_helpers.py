@@ -346,3 +346,40 @@ def test_flowed_conversation_is_learned_and_confusion_is_remembered_as_bad(tmp_p
     assert [(r["source"], r["reply"]) for r in rows] == [("flowed", ["라면 먹어라"])]
     assert rows[0]["context"][-1]["text"] == "점심 뭐먹냐"
     assert store.disliked == ["이상한 말"] and d.disliked == ["이상한 말"]
+
+
+def test_friends_talking_among_themselves_are_kept_a_little_at_a_time(tmp_path):
+    import asyncio
+    import random
+    from types import SimpleNamespace as NS
+    from bot.friendchat import FriendChatStore
+    from bot.main import YunsooBot
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from bot.session import ChannelSession
+    from config import load_config
+    from tests.test_persona import data
+    from tests.test_responder import Fake
+
+    d = data()
+    bot = YunsooBot(load_config({"BOT_CHANNEL_ID": "5"}), Responder(d, ExampleIndex(d.examples), Fake(), rng=random.Random(0)),
+                    lambda: ChannelSession(), data=d, store=None)
+    bot._connection.user = NS(id=7)
+    bot.friends = FriendChatStore(tmp_path / "friends_chat.jsonl", [])
+
+    def msg(author, text):
+        return NS(channel=NS(id=5), author=NS(id=author, display_name=f"친구{author}", name=f"친구{author}"), content=text,
+                  reference=None, mentions=[])
+
+    async def run():
+        for a, text in [(1, "오늘 이리 ㄱ?"), (2, "ㄱㄱ 몇시"), (1, "9시에 하자")]:
+            await bot._watch_friends(msg(a, text))
+    asyncio.run(run())
+    assert len(bot.friends.snippets) == 1 and d.friend_chats is bot.friends.snippets
+    assert [l["text"] for l in d.friend_chats[0]] == ["오늘 이리 ㄱ?", "ㄱㄱ 몇시", "9시에 하자"]
+
+    async def run2():                                   # talking TO the bot is not friends-only talk
+        for a, text in [(1, "윤수야 뭐해"), (2, "ㅋㅋ"), (1, "ㅇㅇ")]:
+            await bot._watch_friends(msg(a, text))
+    asyncio.run(run2())
+    assert len(bot.friends.snippets) == 1

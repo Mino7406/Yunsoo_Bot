@@ -61,6 +61,7 @@ class PersonaData:
     emojis: list[dict] = field(default_factory=list)  # 윤수's frequent emojis [{"emoji", "count"}]
     people: People = field(default_factory=lambda: People([]))
     facts: list[str] = field(default_factory=list)  # corrections/facts friends taught the bot
+    friend_chats: list[list[dict]] = field(default_factory=list)  # short friend-to-friend exchanges (reference only)
 
     @classmethod
     def load(cls, persona_dir: Path) -> "PersonaData":
@@ -85,6 +86,7 @@ class PersonaData:
             emojis=js("emojis.json", []),
             people=People.load(persona_dir / "people.json"),
             facts=js("facts.json", []),
+            friend_chats=jsonl("friends_chat.jsonl")[-300:],
         )
 
 
@@ -318,6 +320,21 @@ def voice_head(data: PersonaData, rng: random.Random) -> list[str]:
     return parts
 
 
+N_FRIEND_CHATS = 3
+
+
+def _friend_chat_picks(data: PersonaData, query: str) -> list[list[dict]]:
+    """The friend exchanges most like what is being said now; if none is alike, the most recent ones."""
+    if not data.friend_chats:
+        return []
+    q = _bigrams(query)
+    scored = [(len(q & _bigrams(" ".join(l["text"] for l in s))), i) for i, s in enumerate(data.friend_chats)]
+    best = sorted((x for x in scored if x[0] > 0), key=lambda x: (-x[0], -x[1]))[:N_FRIEND_CHATS]
+    if best:
+        return [data.friend_chats[i] for _, i in best]
+    return data.friend_chats[-2:]
+
+
 def voice_tail(data: PersonaData, index: ExampleIndex, query: str) -> list[str]:
     """Real 윤수 exchanges similar to what is being said now, and what friends said not to repeat."""
     parts = []
@@ -360,6 +377,11 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if flowed and not farewell:
         parts.append("[대화가 잘 이어졌던 네 답] — 이렇게 말했더니 친구들이 계속 말을 받아줬다. 이런 식으로 이어지게 말해라 (그대로 베끼진 말고)\n"
                      + "\n\n".join(_render_example(e) for e in flowed))
+    picks = _friend_chat_picks(data, query)
+    if picks and not farewell:
+        parts.append("[친구들끼리 실제로 주고받는 대화] — 친구들이 서로 말을 이어가는 방식, 요즘 화제, 유행어를 참고하는 용도다. "
+                     "이건 윤수의 말이 아니다: 너는 윤수로서만 말해라.\n"
+                     + "\n\n".join("\n".join(f"{l['author']}: {l['text']}" for l in s) for s in picks))
     parts += voice_tail(data, index, query)
     if farewell:
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))

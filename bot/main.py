@@ -22,6 +22,7 @@ from bot.settings_ui import SettingsView, settings_embed
 from bot.gameinfo import detect_info_question
 from bot.unprompted import UnpromptedSchedule, choose_kind
 from bot.flow import FlowTracker
+from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
 from bot.er.intent import ErPlayers, detect_er_request
 from bot.er.render import RenderError
@@ -185,6 +186,8 @@ class YunsooBot(discord.Client):
         self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
         self.er_service: ErService | None = None
         self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
+        self._friend_tracker = FriendChatTracker()  # spots exchanges between friends themselves
+        self.friends: FriendChatStore | None = None  # where those exchanges are kept (reference only)
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
 
     async def setup_hook(self) -> None:
@@ -289,6 +292,18 @@ class YunsooBot(discord.Client):
         except Exception:
             log.exception("reaction handling failed")
 
+    async def _watch_friends(self, message) -> None:
+        """Friends talking to each other (not to the bot) leaves a short snippet to learn the vibe from, a little at a time."""
+        if self.friends is None:
+            return
+        called = is_called(message.content or "", real_active=self._real_yunsoo_active(message.channel.id))
+        snippet = self._friend_tracker.observe(
+            message.channel.id, message.author.id, self._name(message.author), message.content or "", time.time(),
+            direct=called or is_direct_to_bot(message, self.user))
+        if snippet and await asyncio.to_thread(self.friends.add, snippet):
+            self.data.friend_chats = self.friends.snippets
+            log.info("kept a friends' exchange (%d lines)", len(snippet))
+
     def _real_yunsoo_active(self, channel_id: int) -> bool:
         """The real 윤수 spoke here a few minutes ago, so a bare "윤수야" is most likely meant for him."""
         return time.time() - self._target_seen.get(channel_id, float("-inf")) < REAL_ACTIVE_S
@@ -303,6 +318,7 @@ class YunsooBot(discord.Client):
             return
         self._flow.human_message(message.channel.id, message.id, message.author.id, is_direct_to_bot(message, self.user),
                                  message.content or "", time.time())
+        await self._watch_friends(message)
         session = self.sessions.get(message.channel.id)
         invoked = is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
         if session is None:
@@ -372,6 +388,7 @@ class YunsooBot(discord.Client):
                 sent.append(await channel.send(text))
         if outcome.gif:
             await channel.send(outcome.gif)
+        self._friend_tracker.observe(channel.id, 0, "", "", time.time(), is_bot=True)  # the bot spoke: not friends-only talk now
         reaction = getattr(outcome, "reaction", None)
         if reaction and target is not None and strip_unusable_emojis(reaction, usable):
             try:
@@ -565,6 +582,8 @@ def main() -> None:
     bot.facts = FactStore(cfg.persona_dir / "facts.json")
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names())
     bot.er_service = ErService(DakClient())
+    bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())
+    data.friend_chats = bot.friends.snippets
     bot.run(cfg.discord_token, log_handler=None)
 
 

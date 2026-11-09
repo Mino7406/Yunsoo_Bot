@@ -60,3 +60,9 @@ ssh yunsoo-vps 'bash -s' < deploy/install.sh
 
 호출 없이도 평균 2~3시간에 한 번(새벽 1~9시 제외) 🦆 / 엄 / GIF / 한마디를 던지고, 3~5분 동안 누가 받으면 이어서 대화한다.
 아무도 안 받으면 작별 인사 없이 조용히 닫힌다. 끄려면 `persona_data/settings.json` 에 `"unprompted_enabled": false`.
+
+## 학습 방식 요약
+
+- 👍/🦆/😂 반응 받은 답, 진짜 윤수의 새 말: 예시로 저장 (`learned.jsonl`).
+- 답 뒤에 친구들이 계속 말을 이어준 대화: "잘 이어진 대화"로 저장 (`flowed`), "뭔소리" 반응은 "이런 말 하지 마" 목록으로 (`bot/flow.py`).
+- 친구들끼리 주고받는 대화: 2분에 한 번꼴 이하, 최대 300개까지 `friends_chat.jsonl` 에 쌓아 말 이어가는 방식·화제 참고용으로만 프롬프트에 보여 줌 (윤수의 말로는 학습하지 않음, `bot/friendchat.py`).
