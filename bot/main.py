@@ -47,8 +47,7 @@ TICK_S = 0.25  # how often sessions are checked
 GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
 TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
 MAX_CAPTIONS = 3  # images described per message
-PLAYING_TEXT = "이터널 리턴"  # shown as "플레이 중" in the profile card
-STATUS_TEXT = "우윤수 보고 배우는 중...📖"  # second line under the Playing card
+STATUS_TEXT = "우윤수 보고 배우는 중...📖"
 log = logging.getLogger("yunsoo")
 
 
@@ -250,9 +249,7 @@ class YunsooBot(discord.Client):
         log.info("logged in as %s; places %s; model %s/%s", self.user, sorted(self.cfg.bot_channel_ids),
                  self.cfg.llm_provider, self.cfg.llm_model)
         try:
-            # one "Playing" activity: bots only get one shown, so the old status text rides along as its second line
-            await self.change_presence(activity=discord.Activity(type=discord.ActivityType.playing,
-                                                                 name=PLAYING_TEXT, state=STATUS_TEXT))
+            await self.change_presence(activity=discord.CustomActivity(name=STATUS_TEXT))
         except Exception:
             log.exception("could not set status")
         if self.er_service is not None and not self._synced:
