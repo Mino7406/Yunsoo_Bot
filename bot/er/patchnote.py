@@ -1,9 +1,11 @@
 """Eternal Return patch notes on request: "이리 패치노트 보여줘" gives the link to the newest, "이리 10월 15일 패치노트"
 the one closest to that date (a patch version like "12.5 패치노트" works too). Only the title and the official link are sent."""
+import json
 import re
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from bot.er.intent import _GAME_RE
 from bot.er.news import KST, NewsError, OfficialNews, Post
@@ -171,6 +173,16 @@ class PatchNotes:
         exact = patch_day(best) == target
         return self._result(best, exact)
 
+    def recent(self, n: int = 2) -> list[tuple[Post, str]]:
+        """The text of the newest `n` regular patch notes (cached by the news client), newest first."""
+        out = []
+        for post in self._candidates(PatchRequest(), None)[:n]:
+            try:
+                out.append((post, self._news.text(post.id)))
+            except NewsError:
+                continue
+        return out
+
     def _result(self, post: Post, exact: bool) -> PatchResult:
         return PatchResult(post, patch_day(post), exact, [f"**{post.title}**\n{post.url}"])  # just the link: Discord shows its preview
 
@@ -180,3 +192,38 @@ def _version_of(post: Post) -> str | None:
     title = _TITLE_DATE.sub("", post.title)
     m = _VERSION.search(title)
     return f"{m.group(1)}.{m.group(2)}{m.group(3)}" if m else None
+
+
+class PatchWatcher:
+    """Spots a patch note (or hotfix note) the moment the official board lists it. The very first round only remembers
+    what is already there, so a fresh install or a restart never repeats old posts."""
+
+    def __init__(self, news: OfficialNews, state_path):
+        self._news = news
+        self._path = Path(state_path)
+        try:
+            s = json.loads(self._path.read_text(encoding="utf-8"))
+            self._seen, self._seeded = set(s.get("seen", [])), bool(s.get("seeded"))
+        except (OSError, ValueError):
+            self._seen, self._seeded = set(), False
+
+    def _save(self) -> None:
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text(json.dumps({"seeded": self._seeded, "seen": sorted(self._seen)[-200:]}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def check(self) -> list[Post]:
+        """Posts not announced yet, oldest first (call confirm() for each after it is posted)."""
+        posts = self._news.posts("patchnote", 1)
+        if not self._seeded:
+            self._seen |= {p.id for p in posts}
+            self._seeded = True
+            self._save()
+            return []
+        return sorted((p for p in posts if p.id not in self._seen), key=lambda p: p.created)
+
+    def confirm(self, post: Post) -> None:
+        self._seen.add(post.id)
+        self._save()

@@ -1,12 +1,17 @@
 """LLM provider behind one small interface, so Gemini can be swapped for Claude later."""
 import json
+import logging
 import time
 from dataclasses import dataclass
 from typing import Protocol
 
 from config import Config
 
+log = logging.getLogger("yunsoo.llm")
 MAX_MESSAGES = 3
+# Marks where the part of a system prompt that never changes between calls ends. Claude caches everything before it
+# (a cache read costs a tenth of normal input), Gemini just ignores the mark.
+CACHE_BREAK = "\n\n<<<CACHE_BREAK>>>\n\n"
 _BLOCK_FINISH = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"}
 
 
@@ -101,7 +106,7 @@ class GeminiProvider:
         from google.genai import errors  # images are not sent to Gemini
 
         config = self._types.GenerateContentConfig(
-            system_instruction=system,
+            system_instruction=system.replace(CACHE_BREAK, "\n\n"),
             response_mime_type="application/json",
             response_schema=self._schema,
             safety_settings=self._safety,
@@ -151,6 +156,23 @@ class ClaudeProvider:
         self._model = model
         # short timeout: one hung call must not stall every channel for minutes
         self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30, max_retries=1)
+        self._cache_ttl: str | None = "1h"  # replies come in bursts with gaps: an hour keeps the persona cached between them
+
+    def _system(self, system: str):
+        """The persona part before CACHE_BREAK as a cached block, the part that changes every call after it."""
+        if CACHE_BREAK not in system:
+            return system
+        static, dynamic = system.split(CACHE_BREAK, 1)
+        control = {"type": "ephemeral", **({"ttl": self._cache_ttl} if self._cache_ttl else {})}
+        return [{"type": "text", "text": static, "cache_control": control}, {"type": "text", "text": dynamic}]
+
+    @staticmethod
+    def _log_usage(resp) -> None:
+        u = getattr(resp, "usage", None)
+        if u is not None:
+            log.info("tokens in=%s cache_read=%s cache_write=%s out=%s", getattr(u, "input_tokens", "?"),
+                     getattr(u, "cache_read_input_tokens", 0), getattr(u, "cache_creation_input_tokens", 0),
+                     getattr(u, "output_tokens", "?"))
 
     def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
         import anthropic
@@ -160,13 +182,15 @@ class ClaudeProvider:
             content = [{"type": "image", "source": {"type": "url", "url": u}} for u in images]
             content.append({"type": "text", "text": prompt})
         try:
-            resp = self._client.messages.create(
-                model=self._model,
-                max_tokens=2048,
-                system=system,
-                messages=[{"role": "user", "content": content}],
-                output_config={"effort": "low", "format": {"type": "json_schema", "schema": self.SCHEMA}},
-            )
+            try:
+                resp = self._create(system, content)
+            except anthropic.BadRequestError as e:
+                if self._cache_ttl and ("ttl" in str(e).lower() or "cache_control" in str(e).lower()):
+                    log.warning("1h prompt cache refused (%s): falling back to the default 5 minutes", e)
+                    self._cache_ttl = None
+                    resp = self._create(system, content)
+                else:
+                    raise
         except anthropic.RateLimitError as e:
             raise LLMRateLimited(str(e)) from e
         except anthropic.BadRequestError as e:
@@ -177,9 +201,18 @@ class ClaudeProvider:
             raise LLMUnavailable(str(e)) from e
         if resp.stop_reason == "refusal":
             raise LLMBlocked("refusal")
+        self._log_usage(resp)
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         return parse_reply(text)
 
+    def _create(self, system: str, content):
+        return self._client.messages.create(
+            model=self._model,
+            max_tokens=2048,
+            system=self._system(system),
+            messages=[{"role": "user", "content": content}],
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": self.SCHEMA}},
+        )
 
     def search_answer(self, system: str, prompt: str, domains: tuple[str, ...]) -> SearchAnswer:
         """Answer a factual question with Claude's web search (trusted domains first when given)."""

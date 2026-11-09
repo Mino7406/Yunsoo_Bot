@@ -16,6 +16,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://dak.gg/", "Accept": 
 TIMEOUT_S = 15
 PROFILE_TTL_S = 300
 STATIC_TTL_S = 24 * 3600
+CHARACTER_STATS_TTL_S = 3600  # dak.gg refreshes these a few times a day; one 75 KB download an hour is plenty
 MAX_PAGES = 15  # 20 games per page
 
 
@@ -116,6 +117,10 @@ class DakClient:
                 pass
         self._static[kind] = rows
         return rows
+
+    def character_stats(self) -> dict:
+        """Per-character (and weapon) win/top-3/pick numbers and S–D tiers for the current patch, Diamond+, last 3 days."""
+        return self._get("/character-stats", CHARACTER_STATS_TTL_S)
 
     def characters(self) -> dict[int, tuple[str, str]]:
         return self._static_map("characters", "/data/characters", "characters", "imageUrl")

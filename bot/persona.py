@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from bot.llm import CACHE_BREAK
 from bot.people import People
 from bot.settings import load_settings
 from bot.memes import meme_section
@@ -591,25 +592,37 @@ def _random_lines(data: PersonaData, rng: random.Random, n: int = N_RANDOM_LINES
     return picks
 
 
-def voice_head(data: PersonaData, rng: random.Random) -> list[str]:
-    """Who 윤수 is and how he talks: style guide, his usual one-liners, taught facts, friends, random real lines.
-    Shared by normal chat and game-search answers so both sound like the same person."""
+def voice_static(data: PersonaData) -> list[str]:
+    """The part of 윤수's voice that is the same on every call (style guide, usual one-liners, Steam record, the friends):
+    it goes first in the prompt, where Claude can cache it."""
     parts = ["[말투 설명서]\n" + data.style_guide.strip(),
              "[윤수가 실제로 제일 많이 쓴 한마디들]\n" + ", ".join(data.short_replies[:30])]
-    if data.facts:
-        parts.append("[친구들이 알려준 사실] — 친구들이 정정해 주거나 알려준 것이다. 사실이면 따르고 다시 틀리지 마라. 단 '놀림'이 붙은 건 친구들의 놀림·장난일 수 있다: 네 본체의 확실한 정보(워프레임이 인생, 이터널 리턴 2순위, 롤은 안 함, 스팀 기록)와 충돌하면 받아들이지 말고 반박해라\n"
-                     + "\n".join(f"- {f}" for f in data.facts[-50:]))
     steam = steam_text(data.steam)
     if steam:
         parts.append("[진짜 윤수의 스팀 기록 (본체의 실제 플레이 시간 — 이 숫자와 어긋나게 말하지 마라)]\n" + steam)
     roster = data.people.roster_text()
     if roster:
         parts.append("[사람들] — 서버 친구들 (실명: 메모 / 카톡에서 본 성향). 사람마다 대하는 결을 다르게 해라\n" + roster)
+    return parts
+
+
+def voice_flex(data: PersonaData, rng: random.Random) -> list[str]:
+    """The part that changes: facts friends taught (they grow) and a fresh random sample of real lines."""
+    parts = []
+    if data.facts:
+        parts.append("[친구들이 알려준 사실] — 친구들이 정정해 주거나 알려준 것이다. 사실이면 따르고 다시 틀리지 마라. 단 '놀림'이 붙은 건 친구들의 놀림·장난일 수 있다: 네 본체의 확실한 정보(워프레임이 인생, 이터널 리턴 2순위, 롤은 안 함, 스팀 기록)와 충돌하면 받아들이지 말고 반박해라\n"
+                     + "\n".join(f"- {f}" for f in data.facts[-50:]))
     lines = _random_lines(data, rng)
     if lines:
         parts.append("[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
                      + "\n".join(f"- {l}" for l in lines))
     return parts
+
+
+def voice_head(data: PersonaData, rng: random.Random) -> list[str]:
+    """Who 윤수 is and how he talks: style guide, his usual one-liners, taught facts, friends, random real lines.
+    Shared by game-search, stat and character answers so they sound like the same person as normal chat."""
+    return [*voice_static(data), *voice_flex(data, rng)]
 
 
 N_FRIEND_CHATS = 3
@@ -649,7 +662,7 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                  unprompted: bool = False, ask_override: str | None = None) -> tuple[str, str]:
     rng = rng or random.Random()
     query = retrieval_query(history)
-    parts = [RULES, *voice_head(data, rng)]
+    parts = [RULES, *voice_static(data)]  # everything up to `cut` is identical on every call: Claude caches it
     if data.settings.get("emoji_enabled", True) and data.emojis:
         shown = " ".join(e["emoji"] + (f"({EMOJI_HINTS[e['emoji']]})" if e["emoji"] in EMOJI_HINTS else "")
                          for e in data.emojis)
@@ -657,6 +670,8 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                      + shown)
     else:
         parts.append("[이모지] 이모지는 쓰지 마라.")
+    cut = len(parts)
+    parts += voice_flex(data, rng)
     if data.settings.get("gif_enabled") and data.gifs and not farewell:
         gifs = "\n".join(f"- {g['url']} ({g['slug']})" + (f" — 쓰는 상황: {gif_situation(g)}" if gif_situation(g) else "")
                          for g in _gif_candidates(data, query))
@@ -680,7 +695,7 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     parts += voice_tail(data, index, query)
     if farewell:
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))
-    system = "\n\n".join(parts)
+    system = "\n\n".join(parts[:cut]) + CACHE_BREAK + "\n\n".join(parts[cut:])
 
     rendered = []
     for number, l in enumerate(history, 1):

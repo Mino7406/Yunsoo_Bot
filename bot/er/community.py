@@ -19,6 +19,16 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 TIMEOUT_S = 15
 _TITLE_HINT = re.compile(r"쿠폰|쿠번|쿠뽕|코드")
 _ROW = re.compile(r'(<tr class="ub-content[^>]*>)(.*?)</tr>', re.S)
+_COUNT = re.compile(r'class="gall_count">\s*([\d,]+)')
+_RECS = re.compile(r'class="gall_recommend">\s*(-?[\d,]+)')
+_REPLIES = re.compile(r'class="reply_num"[^>]*>\s*\[?(\d+)')
+_WHEN = re.compile(r'class="gall_date"[^>]*title="([^"]*)"')
+
+
+def _num(m) -> int:
+    return int(m.group(1).replace(",", "")) if m else 0
+
+
 _ATTR_NO = re.compile(r'data-no="(\d+)"')
 _ATTR_TYPE = re.compile(r'data-type="([^"]*)"')
 _TITLE = re.compile(r'<td class="gall_tit[^>]*>\s*<a [^>]*>(.*?)</a>', re.S)
@@ -36,7 +46,11 @@ _STOP = {"http", "https", "youtube", "discord", "twitter", "dcinside", "naver"}
 class GalleryRow:
     no: int
     title: str
-    kind: str  # "notice" / "pic" / "txt" ...
+    kind: str  # "icon_notice" / "icon_pic" / "icon_txt" ...
+    views: int = 0
+    recs: int = 0
+    replies: int = 0
+    when: str = ""  # "2026-11-09 16:35:39"
 
     @property
     def is_notice(self) -> bool:
@@ -59,7 +73,11 @@ def parse_rows(page: str) -> list[GalleryRow]:
         if not no or not t:
             continue
         title = html.unescape(re.sub(r"<[^>]+>", "", t.group(1))).strip()
-        rows.append(GalleryRow(int(no.group(1)), title, kind.group(1) if kind else ""))
+        body = m.group(2)
+        views, recs = _COUNT.search(body), _RECS.search(body)
+        replies, when = _REPLIES.search(body), _WHEN.search(body)
+        rows.append(GalleryRow(int(no.group(1)), title, kind.group(1) if kind else "",
+                               _num(views), _num(recs), _num(replies), when.group(1) if when else ""))
     return rows
 
 
@@ -154,8 +172,10 @@ class DcGallery:
     def __init__(self, get: Callable[[str], str] | None = None):
         self._get = get or _http_get
 
-    def rows(self) -> list[GalleryRow]:
-        rows = parse_rows(self._get(f"/mgallery/board/lists/?id={GALLERY}"))
+    def rows(self, recommended: bool = False, page: int = 1) -> list[GalleryRow]:
+        """One list page: the newest posts, or the 개념글 (posts that got enough recommendations)."""
+        extra = "&exception_mode=recommend" if recommended else ""
+        rows = parse_rows(self._get(f"/mgallery/board/lists/?id={GALLERY}&page={page}{extra}"))
         if not rows:
             raise NewsError("dcinside: no rows (blocked or layout changed)")
         return rows

@@ -32,12 +32,13 @@ from bot.flow import FlowTracker
 from bot.ime import ImeFixer
 from bot.learning import looks_like_correction, teaching_candidate
 from bot.friendchat import FriendChatStore, FriendChatTracker
+from bot.er.charinfo import CharInfo, detect_character_request
 from bot.er.client import DakClient, ErError
 from bot.er.community import DcGallery
 from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_coupon_request
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import NewsError, OfficialNews
-from bot.er.patchnote import PatchNotes, detect_patch_request
+from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
 from bot.er.render import RenderError
@@ -238,6 +239,8 @@ class YunsooBot(discord.Client):
         self.coupons: CouponWatcher | None = None  # tells the server about new Eternal Return coupons (None = off)
         self.coupon_archive: CouponArchive | None = None  # answers "지난 쿠폰 뭐였지"
         self.patchnotes: PatchNotes | None = None  # answers "이리 패치노트 보여줘"
+        self.patchwatch: PatchWatcher | None = None  # posts a new official patch note as soon as it is listed
+        self.charinfo: CharInfo | None = None  # a quick take on a character ("리오 요즘 어때")
 
     async def setup_hook(self) -> None:
         self.tree.add_command(self._settings_command())
@@ -260,6 +263,16 @@ class YunsooBot(discord.Client):
                 log.warning("coupon watch: %s", e)
             except Exception:
                 log.exception("coupon watch failed")
+            if self.patchwatch is not None:
+                try:
+                    for post in await asyncio.to_thread(self.patchwatch.check):
+                        if await self._post_everywhere(f"📢 **이리 새 패치노트 올라옴**\n**{post.title}**\n{post.url}"):
+                            self.patchwatch.confirm(post)
+                            log.info("announced patch note %s", post.title)
+                except NewsError as e:
+                    log.warning("patch note watch: %s", e)
+                except Exception:
+                    log.exception("patch note watch failed")
             if time.monotonic() - last_gallery >= GALLERY_POLL_S:
                 last_gallery = time.monotonic()
                 try:
@@ -274,6 +287,21 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("could not announce coupon %s", coupon.code)
             await asyncio.sleep(COUPON_POLL_S)
+
+    async def _post_everywhere(self, text: str) -> int:
+        """Post a plain notice in every bot channel; returns in how many it went out (0 = try again next round)."""
+        if self.paused:
+            return 0
+        sent = 0
+        for channel in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)):
+            if channel is None or not hasattr(channel, "send"):
+                continue
+            try:
+                await channel.send(text)
+                sent += 1
+            except Exception:
+                log.exception("notice failed in %s", channel.id)
+        return sent
 
     async def _announce_coupon(self, coupon: Coupon) -> None:
         if self.paused:
@@ -752,6 +780,35 @@ class YunsooBot(discord.Client):
                 return req
         return None
 
+    def _character_request(self, history: list[ChatLine], channel_id: int):
+        """"리오 요즘 어때": a question about an Eternal Return character in the newest messages (its names, or None)."""
+        if self.charinfo is None:
+            return None
+        names = self.charinfo.names()
+        if not names:
+            return None
+        game_chat = self._game_chat(history, channel_id)
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            found = detect_character_request(line.text, names, context_game=game_chat)
+            if found:
+                self._er_at[channel_id] = time.time()
+                return found
+        return None
+
+    async def _answer_character(self, history: list[ChatLine], names: list[str]) -> Outcome:
+        facts = []
+        for name in names:
+            try:
+                facts.append((await asyncio.to_thread(self.charinfo.facts, name)).text)
+            except (ErError, NewsError) as e:
+                log.warning("character facts for %s failed: %s", name, e)
+            except Exception:
+                log.exception("character facts for %s crashed", name)
+        if not facts:
+            return self.responder.er_refusal()
+        log.info("character take for %s", names)
+        return await asyncio.to_thread(self.responder.answer_character, history, facts)
+
     async def _answer_patch(self, req) -> Outcome:
         try:
             result = await asyncio.to_thread(self.patchnotes.lookup, req)
@@ -844,6 +901,9 @@ class YunsooBot(discord.Client):
         er_request = self._er_request(history, channel_id)
         patch_request = self._patch_request(history, channel_id)
         coupon_request = None if patch_request is not None else self._coupon_request(history, channel_id)
+        character_request = None
+        if patch_request is None and coupon_request is None:
+            character_request = self._character_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
         taught = None
         if teach_reply is not None:
@@ -858,6 +918,9 @@ class YunsooBot(discord.Client):
         elif coupon_request is not None:
             async with channel.typing():
                 outcome = await self._answer_coupons(coupon_request)
+        elif character_request is not None:
+            async with channel.typing():  # dak.gg numbers + the patch notes, then one short LLM call
+                outcome = await self._answer_character(history, character_request)
         elif er_request is not None:
             async with channel.typing():  # fetching from dak.gg and drawing the cards takes a few seconds
                 outcome = await self._answer_er(history, er_request, channel_id)
@@ -946,11 +1009,14 @@ def main() -> None:
     bot.facts = FactStore(cfg.persona_dir / "facts.json", blocklist=load_blocklist())
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id,
                                     data.people.id_map())
-    bot.er_service = ErService(DakClient())
+    dak = DakClient()  # shared: one cache for the stat cards and the character takes
+    bot.er_service = ErService(dak)
     news = OfficialNews()  # one client (and one article cache) for the watcher, the coupon questions and the patch notes
     bot.coupons = CouponWatcher(news, cfg.persona_dir / "coupons.json", gallery=DcGallery())
     bot.coupon_archive = CouponArchive(news, history=bot.coupons.history)
     bot.patchnotes = PatchNotes(news)
+    bot.patchwatch = PatchWatcher(news, cfg.persona_dir / "patchwatch.json")
+    bot.charinfo = CharInfo(dak, bot.patchnotes)
     bot._person_tokens = set(data.people.id_map())
     persona_mod.FRIEND_NAMES |= bot._person_tokens  # so an insult that names a friend is known to be about that friend
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")

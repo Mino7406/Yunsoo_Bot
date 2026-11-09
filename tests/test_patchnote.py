@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from bot.er.news import NewsError, OfficialNews
-from bot.er.patchnote import PatchNotes, PatchRequest, detect_patch_request, patch_day
+from bot.er.patchnote import PatchNotes, PatchRequest, PatchWatcher, detect_patch_request, patch_day
 
 TODAY = date(2026, 11, 9)
 
@@ -120,3 +120,21 @@ def test_patch_day_prefers_the_title_date():
     notes, _ = make_notes()
     assert patch_day(notes._page(1)[0]) == date(2026, 10, 29)  # posted on the 28th, live on the 29th
     assert patch_day(notes._page(1)[0]).isoformat() == "2026-10-29"
+
+
+def test_new_patch_note_is_announced_once_and_a_restart_stays_quiet(tmp_path):
+    state = tmp_path / "patchwatch.json"
+    notes, _ = make_notes()
+    watch = PatchWatcher(notes._news, state)
+    assert watch.check() == []                     # first round: what is listed is only remembered
+    assert watch.check() == []
+    newer = [(3950, "2026.11.12 - 13.0 패치노트", "2026-11-11T08:00:00Z")] + POSTS
+    notes2, _ = make_notes(newer)
+    watch._news = notes2._news                     # the board now lists a new post
+    (post,) = watch.check()
+    assert post.id == 3950
+    assert [p.id for p in watch.check()] == [3950]  # posting failed (not confirmed): offered again
+    watch.confirm(post)
+    assert watch.check() == []
+    restarted = PatchWatcher(notes2._news, state)  # a restart does not repeat it
+    assert restarted.check() == []

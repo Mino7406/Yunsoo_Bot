@@ -560,6 +560,35 @@ class Responder:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
         return Outcome(messages[:2], None, False, files=files)
 
+    def answer_character(self, history: list[ChatLine], facts: list[str]) -> Outcome:
+        """A short take on an Eternal Return character, written only from the numbers and patch-note lines given."""
+        head = (
+            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 이터널 리턴 실험체가 어떤지 물었다. "
+            "아래 [실험체 자료]만 근거로 윤수답게 짧은 평가를 해라.\n"
+            "- 평가는 티어·승률·TOP3 중 눈에 띄는 1~2개와, 패치노트에 상향/하향이 있었으면 그걸 짚어라 "
+            "('최근에 체력 깎였음', '12.7에서 Q 상향받음'). 숫자를 줄줄 읊지 마라.\n"
+            "- 티어가 높고 승률이 좋으면 '지금 쎔', 낮으면 '지금 별로' 식으로 단정해라. 두 실험체를 물었으면 어느 쪽이 나은지 골라라.\n"
+            "- 윤수는 원딜(특히 리오)을 많이 하는 사람이다. 자기가 하는 실험체면 애정이나 변명이 묻어나도 된다. 억지로 끼워넣진 마라.\n"
+            "- 자료에 없는 스킬·수치·빌드는 지어내지 마라. 표본이 적거나 통계가 없으면 '표본이 적어서 모르겠음'이라고 해라.\n"
+            "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운·존댓말 금지.\n"
+            '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
+        system = "\n\n".join([head, *voice_head(self._data, self._rng),
+                              *voice_tail(self._data, self._index, retrieval_query(history))])
+        prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[실험체 자료]\n" + "\n\n".join(facts) + "\n\n▶ 윤수로서 평가 한마디 해라."
+        self.stats["calls"] += 1
+        try:
+            r = self._provider.generate(system, prompt)
+        except LLMRateLimited:
+            self.stats["rate_limited"] += 1
+            return Outcome([QUOTA_MESSAGE], None, True)
+        except (LLMBlocked, LLMUnavailable) as e:
+            log.warning("character take failed: %s", e)
+            return Outcome([], None, False)
+        messages = []
+        if r.reply:
+            messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+        return Outcome(messages[:2], None, False)
+
     def unprompted(self, kind: str, history: list[ChatLine]) -> Outcome:
         """Something to drop into the channel unasked. Anything that can't be done falls back to a duck or an 엄."""
         s = self._data.settings
