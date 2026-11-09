@@ -1,0 +1,228 @@
+"""Pieces shared by the per-game helpers (LoL, Valorant, Overwatch, Warframe): cached downloads, page text, patch-note
+choosing, and the watcher that announces a new patch note. Everything is keyless and every failure is a NewsError."""
+import gzip
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from html.parser import HTMLParser
+from pathlib import Path
+
+from bot.er.charinfo import patch_lines
+from bot.er.news import KST, NewsError
+from bot.er.patchnote import PatchRequest
+
+TIMEOUT_S = 20
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+           "Accept-Language": "ko-KR,ko;q=0.9", "Accept-Encoding": "gzip"}
+MAX_CACHED = 24        # downloads kept per client: the VPS has little memory
+MAX_PATCH_LINES = 8    # lines of a patch note kept per hero and patch
+
+
+def http_text(url: str) -> str:
+    req = urllib.request.Request(url, headers=HEADERS)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            raw = r.read()
+            if r.headers.get("Content-Encoding", "").lower() == "gzip":
+                raw = gzip.decompress(raw)
+            return raw.decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError, OSError, EOFError) as e:
+        raise NewsError(f"{url}: {e}") from e
+
+
+class Cache:
+    """A small time-limited cache of loaded values (page text, parsed lists), oldest dropped first."""
+
+    def __init__(self, clock: Callable[[], float] = time.time):
+        self._clock = clock
+        self._data: dict[str, tuple[float, object]] = {}
+
+    def get(self, key: str, ttl: float, load: Callable[[], object]):
+        hit = self._data.get(key)
+        if hit and self._clock() - hit[0] < ttl:
+            return hit[1]
+        value = load()
+        self._data[key] = (self._clock(), value)
+        while len(self._data) > MAX_CACHED:
+            del self._data[next(iter(self._data))]
+        return value
+
+
+_BLOCK = {"p", "div", "li", "tr", "br", "ul", "ol", "table", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "blockquote"}
+
+
+class _Lines(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript", "svg"):
+            self.skip += 1
+        elif tag in _BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "svg"):
+            self.skip = max(0, self.skip - 1)
+        elif tag in _BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(re.sub(r"[\s ​]+", " ", data))
+
+
+def html_lines(page: str) -> list[str]:
+    """The visible text of a page, one line per block."""
+    p = _Lines()
+    p.feed(page)
+    return [l.strip() for l in "".join(p.parts).split("\n") if l.strip()]
+
+
+@dataclass(frozen=True)
+class PatchEntry:
+    key: str            # stable id (a URL or a date): what "already announced" is remembered by
+    title: str
+    url: str
+    day: date | None    # the day it was published (KST)
+
+
+def riot_patch_entries(page: str, base: str, title_hint: str = "패치 노트") -> list[PatchEntry]:
+    """Patch-note posts from a Riot news page (LoL, Valorant): the page embeds its post list as JSON."""
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    if not m:
+        raise NewsError("news page has no data block")
+    try:
+        data = json.loads(m.group(1))
+    except ValueError as e:
+        raise NewsError(f"bad data block: {e}") from e
+    found: dict[str, PatchEntry] = {}
+
+    def walk(x):
+        if isinstance(x, dict):
+            title = x.get("title")
+            action = x.get("action") if isinstance(x.get("action"), dict) else None
+            url = ((action or {}).get("payload") or {}).get("url") if action else None
+            if isinstance(title, str) and title_hint in title and isinstance(url, str):
+                stamp = (x.get("analytics") or {}).get("publishDate") if isinstance(x.get("analytics"), dict) else None
+                day = None
+                try:
+                    day = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(KST).date() if stamp else None
+                except ValueError:
+                    pass
+                full = url if url.startswith("http") else base + url
+                found.setdefault(full, PatchEntry(full, title.strip(), full, day))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(data)
+    return sorted(found.values(), key=lambda e: e.day or date.min, reverse=True)
+
+
+def pick_patch(entries: list[PatchEntry], req: PatchRequest, today: date) -> tuple[PatchEntry, bool]:
+    """The patch note a request asks for: (entry, exact). Newest by default; a version (12.7) matches a number in the
+    title, a date takes the nearest one, a month the newest in that month, "지난 패치" the one before the newest."""
+    if not entries:
+        raise NewsError("no patch notes listed")
+    if req.dot is not None:
+        a, b = req.dot
+        for e in entries:
+            m = re.search(r"(\d{1,2})[.\-](\d{1,2})", e.title + " " + e.url)
+            if m and (int(m.group(1)), int(m.group(2))) == (a, b):
+                return e, True
+    target = req.day
+    if target is None and req.dot is not None:  # not a version after all: October 29th
+        target = date(today.year, req.dot[0], req.dot[1]) if 1 <= req.dot[0] <= 12 and 1 <= req.dot[1] <= 31 else None
+    if target is None and req.month is not None:
+        in_month = [e for e in entries if e.day and e.day.month == req.month]
+        if in_month:
+            return in_month[0], True
+        raise NewsError(f"no patch note in month {req.month}")
+    if target is not None:
+        dated = [e for e in entries if e.day]
+        if dated:
+            best = min(dated, key=lambda e: (abs((e.day - target).days), -e.day.toordinal()))
+            return best, best.day == target
+    if req.previous and len(entries) > 1:
+        return entries[1], True
+    return entries[0], True
+
+
+def mentions(lines: list[str], name: str, all_names: set[str]) -> list[str]:
+    """What patch-note lines say about a hero/champion/weapon (see charinfo.patch_lines)."""
+    return patch_lines("\n".join(lines), name, all_names)[:MAX_PATCH_LINES]
+
+
+class FeedWatcher:
+    """Spots a new patch note the moment a game's list shows it. The first round only remembers what is there."""
+
+    def __init__(self, entries: Callable[[], list[PatchEntry]], state_path):
+        self._entries = entries
+        self._path = Path(state_path)
+        try:
+            s = json.loads(self._path.read_text(encoding="utf-8"))
+            self._seen, self._seeded = set(s.get("seen", [])), bool(s.get("seeded"))
+        except (OSError, ValueError):
+            self._seen, self._seeded = set(), False
+
+    def _save(self) -> None:
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text(json.dumps({"seeded": self._seeded, "seen": sorted(self._seen)[-100:]}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def check(self) -> list[PatchEntry]:
+        entries = self._entries()
+        if not self._seeded:
+            self._seen |= {e.key for e in entries}
+            self._seeded = True
+            self._save()
+            return []
+        return sorted((e for e in entries if e.key not in self._seen), key=lambda e: e.day or date.min)
+
+    def confirm(self, entry: PatchEntry) -> None:
+        self._seen.add(entry.key)
+        self._save()
+
+
+def kst_text(iso: str | None) -> str:
+    """"2026-11-13T14:00:00.000Z" -> "11월 13일 23:00" (KST)."""
+    if not iso:
+        return "?"
+    try:
+        t = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(KST)
+    except ValueError:
+        return "?"
+    return f"{t.month}월 {t.day}일 {t.hour:02d}:{t.minute:02d}"
+
+
+def until_text(iso: str | None, now: datetime | None = None) -> str:
+    """How long until an ISO time: "4일 8시간 후", "35분 후" (or "지남")."""
+    if not iso:
+        return "?"
+    try:
+        t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return "?"
+    secs = int((t - (now or datetime.now(t.tzinfo))).total_seconds())
+    if secs <= 0:
+        return "지남"
+    d, rem = divmod(secs, 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    if d:
+        return f"{d}일 {h}시간 후"
+    if h:
+        return f"{h}시간 {m}분 후"
+    return f"{m}분 후"

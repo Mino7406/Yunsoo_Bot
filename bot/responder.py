@@ -75,6 +75,7 @@ RETRY_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던
 
 _INTERROGATIVE_RE = re.compile(r"뭐|뭔|왜|무슨|어떻게|뭘")
 _QUESTIONISH_END_RE = re.compile(r"(?:냐|임|음|데|함|니|까|\?)\s*[?!ㅋ]*$")
+_LEAD_FILLER_RE = re.compile(r"^(?:[ㅋㅎㅠㅜ]+|[아어오음흠엥헐와]+|ㅇㅇ|아니)[\s.,!?~]+")
 
 
 def is_echo_question(messages: list[str], history: list[ChatLine]) -> bool:
@@ -83,6 +84,11 @@ def is_echo_question(messages: list[str], history: list[ChatLine]) -> bool:
     if not messages:
         return False
     text = messages[-1].strip()
+    while True:  # "ㅋㅋ 빵댕이는 또 뭐임": the laugh in front must not hide the word being asked about
+        stripped = _LEAD_FILLER_RE.sub("", text)
+        if stripped == text:
+            break
+        text = stripped
     first = re.match(r"[가-힣A-Za-z0-9]+", text)
     if not first or not _INTERROGATIVE_RE.search(text) or not _QUESTIONISH_END_RE.search(text):
         return False
@@ -571,24 +577,34 @@ class Responder:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
         return Outcome(messages[:2], None, False, files=files)
 
-    def answer_character(self, history: list[ChatLine], facts: list[str]) -> Outcome:
-        """A short take on an Eternal Return character, written only from the numbers and patch-note lines given."""
-        head = (
-            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 이터널 리턴 실험체가 어떤지 물었다. "
-            "아래 [실험체 자료]만 근거로 윤수답게 짧은 평가를 해라.\n"
-            "- 평가는 티어·승률·TOP3 중 눈에 띄는 1~2개와, 패치노트에 상향/하향이 있었으면 그걸 짚어라.\n"
-            "- 구체적으로 말해라. 패치노트에 수치 변경이 있으면 '무엇이 몇에서 몇으로' 앞뒤 값을 자료 그대로 말해라 "
-            "('12.7에서 기본 체력 930에서 900으로 깎임', 'Q 스킬 증폭 계수 80%에서 85%로 올려줌', '쿨다운 10초에서 9초로'). "
-            "'체력 깎임', '상향받음'처럼 수치 없이 뭉뚱그리지 마라. 변경이 여러 개면 가장 큰 1~2개만 골라 수치를 말해라.\n"
-            "- 통계도 말할 땐 실제 값으로 ('승률 14.3%', '티어 B', '평균 4.3등'). 자료에 없는 수치는 지어내지 마라.\n"
-            "- 티어가 높고 승률이 좋으면 '지금 쎔', 낮으면 '지금 별로' 식으로 단정해라. 두 실험체를 물었으면 어느 쪽이 나은지 골라라.\n"
-            "- 윤수는 원딜(특히 리오)을 많이 하는 사람이다. 자기가 하는 실험체면 애정이나 변명이 묻어나도 된다. 억지로 끼워넣진 마라.\n"
-            "- 자료에 없는 스킬·수치·빌드는 지어내지 마라. 표본이 적거나 통계가 없으면 '표본이 적어서 모르겠음'이라고 해라.\n"
-            "- 1~3줄, 한 줄은 50자 안팎 (수치를 말하려면 길어져도 된다). 목록·마크다운·존댓말 금지.\n"
-            '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
+    def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",
+                         live: bool = False, max_lines: int = 3, extra: str = "") -> Outcome:
+        """A short take on a game's character/hero/weapon (or, with live=True, on what is going on in the game right now),
+        written only from the numbers, patch-note lines and times given."""
+        if live:
+            task = (f"친구가 {subject}에 대해 지금 상황을 물었다. 아래 [자료]에 있는 이름·장소·시간·남은 시간·보상을 그대로 정확하게 말해라. "
+                    "물은 것만 골라서 말하고, 자료에 없는 건 지어내지 마라. 목록이 길면 눈에 띄는 3~4개만.\n")
+        else:
+            task = (f"친구가 {subject}가 어떤지 물었다. 아래 [자료]만 근거로 윤수답게 짧은 평가를 해라.\n"
+                    "- 평가는 티어·승률·TOP3 같은 통계가 있으면 눈에 띄는 1~2개와, 패치노트에 상향/하향이 있었으면 그걸 짚어라. "
+                    "통계 자료가 없으면 지어내지 말고 패치노트·기본 능력치만 말해라.\n"
+                    "- 구체적으로 말해라. 패치노트에 수치 변경이 있으면 '무엇이 몇에서 몇으로' 앞뒤 값을 자료 그대로 말해라 "
+                    "('12.7에서 기본 체력 930에서 900으로 깎임', 'Q 스킬 증폭 계수 80%에서 85%로 올려줌', '쿨다운 10초에서 9초로'). "
+                    "'체력 깎임', '상향받음'처럼 수치 없이 뭉뚱그리지 마라. 변경이 여러 개면 가장 큰 1~2개만 골라 수치를 말해라.\n"
+                    "- 통계도 말할 땐 실제 값으로 ('승률 14.3%', '티어 B', '평균 4.3등'). 자료에 없는 수치는 지어내지 마라.\n"
+                    "- 통계가 있고 티어가 높으면 '지금 쎔', 낮으면 '지금 별로' 식으로 단정해라. 둘을 물었으면 어느 쪽이 나은지 골라라.\n")
+            if "이터널" in subject:
+                task += "- 윤수는 원딜(특히 리오)을 많이 하는 사람이다. 자기가 하는 실험체면 애정이나 변명이 묻어나도 된다. 억지로 끼워넣진 마라.\n"
+            else:
+                task += ("- 윤수는 어느 게임이든 딜러를 한다 (오버워치는 솔져:76·소전·엠레·시에라 같은 메인 딜러). 자기가 하는 거면 "
+                         "애정이나 변명이 묻어나도 된다. 억지로 끼워넣진 마라.\n")
+        head = ("너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. " + task + extra +
+                f"- 1~{max_lines}줄, 한 줄은 50자 안팎 (수치를 말하려면 길어져도 된다). 목록·마크다운·존댓말 금지.\n"
+                '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         system = "\n\n".join([head, *voice_head(self._data, self._rng),
                               *voice_tail(self._data, self._index, retrieval_query(history))])
-        prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[실험체 자료]\n" + "\n\n".join(facts) + "\n\n▶ 윤수로서 평가 한마디 해라."
+        prompt = (f"[최근 대화]\n{render_history(history[-8:])}\n\n[자료]\n" + "\n\n".join(facts) +
+                  ("\n\n▶ 윤수로서 물은 것만 알려줘라." if live else "\n\n▶ 윤수로서 평가 한마디 해라."))
         self.stats["calls"] += 1
         try:
             r = self._provider.generate(system, prompt)
@@ -601,7 +617,7 @@ class Responder:
         messages = []
         if r.reply:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
-        return Outcome(messages[:3], None, False)  # up to three lines: the exact numbers need room
+        return Outcome(messages[:max_lines], None, False)  # up to three lines: the exact numbers need room
 
     def unprompted(self, kind: str, history: list[ChatLine]) -> Outcome:
         """Something to drop into the channel unasked. Anything that can't be done falls back to a duck or an 엄."""

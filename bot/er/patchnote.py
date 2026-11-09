@@ -48,7 +48,12 @@ def detect_patch_request(text: str, context_game: bool = False, today: date | No
         return None
     if not (named or context_game):
         return None
-    today = today or datetime.now(KST).date()
+    return parse_patch_request(text, today or datetime.now(KST).date())
+
+
+def parse_patch_request(text: str, today: date) -> PatchRequest:
+    """Which patch note a message asks for (a date, a month, a version like 12.7, "지난 패치"), once it is known to be
+    a patch-note request for some game."""
     day = month = dot = None
     if m := _FULL_DATE.search(text):
         day = _safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))

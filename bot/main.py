@@ -11,6 +11,7 @@ import re
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from collections.abc import Callable
 
@@ -37,8 +38,15 @@ from bot.er.client import DakClient, ErError
 from bot.er.community import DcGallery
 from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_coupon_request
 from bot.er.coupons import Coupon, CouponWatcher, announcement
-from bot.er.news import NewsError, OfficialNews
+from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Teaching, describe as describe_account, detect_query, detect_teaching, _clean_account, _ID_CHARS
+from bot.games.ask import GameRequest, context_adapter, detect_game_request
+from bot.er.community import DcGallery as DcGalleryClient
+from bot.er.trends import GALLERIES, RECENT_PAGES, TrendWatcher, detect_trend_request, google_trends
+from bot.games.common import FeedWatcher, http_text, pick_patch
+from bot.games.others import MapleStory, Overwatch, Warframe
+from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
 from bot.er.render import RenderError
@@ -54,6 +62,9 @@ GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
 TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
 MAX_CAPTIONS = 3  # images described per message
 STATUS_TEXT = "우윤수 보고 배우는 중...📖"
+GAME_POLL_S = 600     # patch-note lists of the other games: they change every week or two, no need to hurry
+ACCOUNT_ASK_S = 180   # how long "롤 닉 뭐임?" waits for the answer
+GAME_NAMES = {"lol": "롤", "valorant": "발로란트", "overwatch": "오버워치", "warframe": "워프레임", "maple": "메이플스토리"}
 COUPON_POLL_S = 30    # official boards: a new coupon should reach the server before most players see it
 GALLERY_POLL_S = 45   # DCinside gallery tips
 log = logging.getLogger("yunsoo")
@@ -241,6 +252,12 @@ class YunsooBot(discord.Client):
         self.patchnotes: PatchNotes | None = None  # answers "이리 패치노트 보여줘"
         self.patchwatch: PatchWatcher | None = None  # posts a new official patch note as soon as it is listed
         self.charinfo: CharInfo | None = None  # a quick take on a character ("리오 요즘 어때")
+        self.game_adapters: list = []                       # LoL, Valorant, Overwatch, Warframe, MapleStory
+        self.game_watchers: dict[str, FeedWatcher] = {}     # a new patch note per game
+        self._game_next: dict[str, float] = {}              # game -> when its patch list is read next
+        self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
+        self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
+        self._acct_pending: dict[tuple[int, int], tuple[str, float]] = {}  # (channel, person) -> (game, asked at): their next words are the nickname
 
     async def setup_hook(self) -> None:
         self.tree.add_command(self._settings_command())
@@ -273,6 +290,20 @@ class YunsooBot(discord.Client):
                     log.warning("patch note watch: %s", e)
                 except Exception:
                     log.exception("patch note watch failed")
+            for adapter in self.game_adapters:  # a new patch note in any other game: title and link, like Eternal Return
+                watcher = self.game_watchers.get(adapter.key)
+                if watcher is None or time.monotonic() < self._game_next.get(adapter.key, 0.0):
+                    continue
+                self._game_next[adapter.key] = time.monotonic() + GAME_POLL_S
+                try:
+                    for entry in await asyncio.to_thread(watcher.check):
+                        if await self._post_everywhere(f"📢 **{GAME_NAMES.get(adapter.key, adapter.key)} 새 패치노트 올라옴**\n**{entry.title}**\n{entry.url}"):
+                            watcher.confirm(entry)
+                            log.info("announced %s patch note %s", adapter.key, entry.title)
+                except NewsError as e:
+                    log.warning("%s patch note watch: %s", adapter.key, e)
+                except Exception:
+                    log.exception("%s patch note watch failed", adapter.key)
             if time.monotonic() - last_gallery >= GALLERY_POLL_S:
                 last_gallery = time.monotonic()
                 try:
@@ -809,6 +840,141 @@ class YunsooBot(discord.Client):
         log.info("character take for %s", names)
         return await asyncio.to_thread(self.responder.answer_character, history, facts)
 
+    def _game_request(self, history: list[ChatLine], channel_id: int):
+        """A patch note, a take on a hero/champion/weapon, or Warframe's live state, for LoL / Valorant / Overwatch / Warframe /
+        MapleStory. The game may be left out when the chat was just about it."""
+        if not self.game_adapters:
+            return None
+        context = context_adapter([l.text for l in history if not l.new and l.kind != "bot"][-8:], self.game_adapters)
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            req = detect_game_request(line.text, self.game_adapters, context=context)
+            if req is not None:
+                return req
+        return None
+
+    async def _answer_game_request(self, history: list[ChatLine], req: GameRequest) -> Outcome:
+        adapter = req.adapter
+        try:
+            if req.kind == "patch":
+                entries = await asyncio.to_thread(adapter.patches)
+                entry, exact = pick_patch(entries, req.patch, datetime.now(KST).date())
+                intro = self._rng.choice(("ㅇㅇ 이거임", "이거 보셈", "가져옴")) if exact else "그 날짜 건 없고 제일 가까운 거 가져옴"
+                log.info("%s patch note %s sent, exact=%s", adapter.key, entry.title, exact)
+                return Outcome([intro, f"**{entry.title}**\n{entry.url}"], None, False)  # only the link: the notes are far too long to post
+            if req.kind == "world":
+                facts = await asyncio.to_thread(adapter.world, req.topics)
+                log.info("warframe live state %s", req.topics)
+                return await asyncio.to_thread(self.responder.answer_character, history, [facts], adapter.subject + " 현재 상황", True, 4)
+
+            def build(name: str) -> str:
+                return "\n".join([adapter.facts(name), *hero_mentions(adapter, name)])
+            facts = [await asyncio.to_thread(build, n) for n in req.names]
+            log.info("%s take for %s", adapter.key, req.names)
+            return await asyncio.to_thread(self.responder.answer_character, history, facts, adapter.subject)
+        except NewsError as e:
+            log.warning("%s %s failed: %s", adapter.key, req.kind, e)
+        except Exception:
+            log.exception("%s %s crashed", adapter.key, req.kind)
+        return Outcome([self._rng.choice(("지금 못 불러옴. 사이트 터졌나", "그건 지금 안 열림", "나중에 다시 해보셈"))], None, False)
+
+    def _trend_request(self, history: list[ChatLine], channel_id: int):
+        """"요즘 이리갤 뭐 얘기함", "롤갤 분위기", "요즘 인터넷 뭐가 유행임": the galleries (game keys, "internet" = everything) asked about."""
+        if not self.trend_watchers:
+            return None
+        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
+        ctx = "eternal_return" if self._game_chat(history, channel_id) else getattr(context_adapter(before, self.game_adapters), "key", None)
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            keys = detect_trend_request(line.text, ctx)
+            if keys:
+                return keys
+        return None
+
+    async def _answer_trend(self, history: list[ChatLine], keys: list[str]) -> Outcome:
+        """DCinside's recommended posts and fresh hits for the galleries asked about (and Google's searches for "the internet"),
+        told in 윤수's voice from what is actually there."""
+        pages = RECENT_PAGES if len(keys) == 1 else 1   # all galleries at once: one page each, to stay light
+        facts: list[str] = []
+        for key in keys:
+            watcher = self.trend_watchers.get(key)
+            if watcher is None:
+                continue
+            try:
+                trend = await asyncio.to_thread(watcher.snapshot, pages)
+                facts.append(trend.facts(GALLERIES[key][1]))
+                if key == "internet":
+                    try:
+                        searches = await asyncio.to_thread(google_trends, http_text)
+                        if searches:
+                            facts.append("[구글 인기 검색어] " + ", ".join(f"{w}({t})" if t else w for w, t in searches))
+                    except Exception:
+                        pass
+            except NewsError as e:
+                log.warning("trend for %s failed: %s", key, e)
+            except Exception:
+                log.exception("trend for %s crashed", key)
+        if not facts:
+            return Outcome([self._rng.choice(("지금 갤러리가 안 열림", "트렌드 못 불러옴. 나중에 다시 물어보셈"))], None, False)
+        log.info("trend answered for %s", keys)
+        extra = ("자료는 갤러리 글 제목과 반응(추천·조회·댓글)이다. 가장 눈에 띄는 주제 2~3개를 골라 어떤 글이 뜨는지 제목 그대로 짚어 말해라. "
+                 "여러 갤러리면 갤러리마다 한 가지씩. 욕설·선정적·혐오·특정인 비방 글은 말하지 마라. 자료에 없는 건 지어내지 마라.\n")
+        return await asyncio.to_thread(self.responder.answer_character, history, facts, "요즘 인터넷·게임 갤러리 분위기", True, 4, extra)
+
+    async def _account_flow(self, history: list[ChatLine], channel_id: int) -> Outcome | None:
+        """"내 배틀태그는 Foo#1234" is remembered under the friend's real name and Discord ID; "종률이 메이플 보여줘" (or just
+        "메이플 전적 보여줘" for themselves) shows it. If the account is not known yet the friend is asked, and their next words
+        are taken as the nickname, like for Eternal Return."""
+        if self.accounts is None or self.data is None or getattr(self.data, "people", None) is None:
+            return None
+        people = self.data.people
+        roster = people.id_map()
+        names = {pid: people.name_for(pid, n) for n, pid in roster.items()}
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            speaker = (line.author_id, people.name_for(line.author_id, line.author))
+            text = strip_invocation(line.text)
+            pend = self._acct_pending.get((channel_id, line.author_id))
+            if pend and time.time() - pend[1] > ACCOUNT_ASK_S:
+                self._acct_pending.pop((channel_id, line.author_id), None)
+                pend = None
+            if pend:  # the answer to "롤 닉 뭐임"
+                acc = _clean_account(text) if re.fullmatch(_ID_CHARS, text.strip()) else None
+                if acc:
+                    self._acct_pending.pop((channel_id, line.author_id), None)
+                    await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], pend[0], acc))
+                    log.info("account learned after asking: %s %s", speaker[1], pend[0])
+                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), await asyncio.to_thread(describe_account, speaker[1], pend[0], acc)], None, False)
+            teaching = detect_teaching(text, speaker, roster, names)
+            if teaching is not None:
+                changed = await asyncio.to_thread(self.accounts.learn, teaching)
+                if teaching.person_id is not None:
+                    log.info("account %s: %s %s -> %s", "learned" if changed else "already known", teaching.person_name, teaching.game, teaching.account)
+                    word = "외웠음" if changed else "알고 있음"
+                    return Outcome([f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}"], None, False)
+            query = detect_query(text, speaker, roster, names)
+            if query is not None:
+                out: list[str] = []
+                for pid, pname in query.people:
+                    accs = self.accounts.accounts(pid)
+                    games = [query.game] if query.game else list(accs)
+                    if query.game == "lol" and "lol" not in accs and "riot" in accs:
+                        games = ["riot"]  # one Riot ID covers LoL and Valorant
+                    if query.game == "valorant" and "valorant" not in accs and "riot" in accs:
+                        games = ["riot"]
+                    shown = False
+                    for g in games:
+                        if g in accs:
+                            out.append(await asyncio.to_thread(describe_account, pname, g, accs[g]))
+                            shown = True
+                    if not shown:
+                        if pid == speaker[0] and query.game:
+                            self._acct_pending[(channel_id, line.author_id)] = (query.game, time.time())
+                            out.append(f"{ACCOUNT_LABELS.get(query.game, query.game)} 닉 뭐임")  # their next words are the answer
+                        elif query.game:
+                            out.append(f"{pname} {ACCOUNT_LABELS.get(query.game, query.game)} 닉은 아직 모름. 알려주셈")
+                        else:
+                            out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
+                return Outcome(out, None, False) if out else None
+        return None
+
     async def _answer_patch(self, req) -> Outcome:
         try:
             result = await asyncio.to_thread(self.patchnotes.lookup, req)
@@ -899,11 +1065,19 @@ class YunsooBot(discord.Client):
         teach_reply = await self._teach_nickname(channel_id, history)
         nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, history)
         er_request = self._er_request(history, channel_id)
+        account_reply = None
+        if teach_reply is None and nick_reply is None:
+            account_reply = await self._account_flow(history, channel_id)
         patch_request = self._patch_request(history, channel_id)
         coupon_request = None if patch_request is not None else self._coupon_request(history, channel_id)
         character_request = None
         if patch_request is None and coupon_request is None:
             character_request = self._character_request(history, channel_id)
+        game_request = trend_request = None
+        if patch_request is None and coupon_request is None and character_request is None and account_reply is None:
+            game_request = self._game_request(history, channel_id)
+            if game_request is None:
+                trend_request = self._trend_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
         taught = None
         if teach_reply is not None:
@@ -912,6 +1086,14 @@ class YunsooBot(discord.Client):
             outcome = nick_reply
         elif is_bare_invocation(new_texts):
             outcome = self.responder.greet()  # instant, no LLM
+        elif account_reply is not None:
+            outcome = account_reply
+        elif game_request is not None:
+            async with channel.typing():  # the game's site or API, then maybe one short LLM call
+                outcome = await self._answer_game_request(history, game_request)
+        elif trend_request is not None:
+            async with channel.typing():  # a few small gallery pages, then one short LLM call
+                outcome = await self._answer_trend(history, trend_request)
         elif patch_request is not None:
             async with channel.typing():  # the official site answers in a second or two
                 outcome = await self._answer_patch(patch_request)
@@ -1017,6 +1199,14 @@ def main() -> None:
     bot.patchnotes = PatchNotes(news)
     bot.patchwatch = PatchWatcher(news, cfg.persona_dir / "patchwatch.json")
     bot.charinfo = CharInfo(dak, bot.patchnotes)
+    bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory()]
+    bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
+    bot.accounts = GameAccounts(cfg.persona_dir / "game_accounts.json")
+    heroes_of = {a.key: a.heroes for a in bot.game_adapters}
+    heroes_of["eternal_return"] = bot.charinfo.names
+    blocked = load_blocklist()
+    bot.trend_watchers = {key: TrendWatcher(DcGalleryClient(gallery_id=gid), heroes_of.get(key, lambda: []), blocked)
+                          for key, (gid, _label) in GALLERIES.items()}
     bot._person_tokens = set(data.people.id_map())
     persona_mod.FRIEND_NAMES |= bot._person_tokens  # so an insult that names a friend is known to be about that friend
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")

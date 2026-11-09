@@ -1,0 +1,88 @@
+from bot.games.accounts import GameAccounts, Query, Teaching, describe, detect_query, detect_teaching, maple_summary, profile_url
+
+ROSTER = {"이종률": 1, "종률": 1, "김민호": 2, "민호": 2}
+NAMES = {1: "이종률", 2: "김민호"}
+ME = (2, "김민호")
+
+
+def teach(text):
+    return detect_teaching(text, ME, ROSTER, NAMES)
+
+
+def test_a_friend_teaches_their_own_accounts():
+    assert teach("내 배틀태그 Foo#1234") == Teaching(2, "김민호", "overwatch", "Foo#1234")
+    assert teach("내 배틀태그는 Foo#1234 임") == Teaching(2, "김민호", "overwatch", "Foo#1234")
+    assert teach("내 메이플 닉은 바보멍청이야") == Teaching(2, "김민호", "maple", "바보멍청이")
+    assert teach("제 롤 닉네임 Hide#KR1") == Teaching(2, "김민호", "lol", "Hide#KR1")
+    assert teach("내 발로 닉 Foo#KR1") == Teaching(2, "김민호", "valorant", "Foo#KR1")
+    assert teach("내 워프레임 닉 Tenno7") == Teaching(2, "김민호", "warframe", "Tenno7")
+
+
+def test_the_shape_of_the_id_decides_between_battletag_and_riot_id():
+    assert teach("내 배틀태그 Foo#KR1").game == "riot"          # an alphabetic tag is a Riot ID
+    assert teach("내 라이엇 계정 Foo#KR1") == Teaching(2, "김민호", "riot", "Foo#KR1")
+
+
+def test_teaching_about_someone_else_goes_to_that_person_by_name():
+    t = teach("종률이 메이플 닉은 불꽃머리임")
+    assert t == Teaching(1, "이종률", "maple", "불꽃머리")
+    assert teach("이종률 롤 닉 Faker#KR1").person_id == 1
+
+
+def test_id_first_sentence():
+    assert teach("Foo#1234 이거 내 배틀태그야") == Teaching(2, "김민호", "overwatch", "Foo#1234")
+
+
+def test_not_teaching():
+    assert teach("내 롤 닉 뭐였지") is None                      # a question
+    assert teach("모르는사람 메이플 닉은 바보") is None           # not in the roster: nobody to tie it to
+    assert teach("메이플 하자") is None
+    assert teach("내 이리 닉은 바보임") is None                   # Eternal Return has its own flow
+
+
+def test_querying_someones_accounts():
+    q = lambda t: detect_query(t, ME, ROSTER, NAMES)
+    assert q("종률이 메이플 닉 보여줘") == Query([(1, "이종률")], "maple")
+    assert q("내 롤 계정 뭐였지") == Query([(2, "김민호")], "lol")
+    assert q("민호랑 종률 배틀태그 알려줘") == Query([(2, "김민호"), (1, "이종률")], "overwatch")
+    assert q("종률이 계정 다 보여줘") == Query([(1, "이종률")], None)    # every game on file
+    assert q("종률이 오늘 뭐함") is None
+    assert q("종률이 이리 전적 보여줘") is None                          # Eternal Return stats: the existing flow
+    assert q("메이플 전적 보여줘") == Query([(2, "김민호")], "maple")      # no one named: the one asking
+    assert q("옵치 프로필 알려줘") == Query([(2, "김민호")], "overwatch")
+    assert q("보여줘") is None                                           # no game, no name
+
+
+def test_accounts_are_remembered_across_restarts(tmp_path):
+    path = tmp_path / "accounts.json"
+    store = GameAccounts(path)
+    assert store.learn(Teaching(2, "김민호", "maple", "바보")) is True
+    assert store.learn(Teaching(2, "김민호", "maple", "바보")) is False        # nothing new
+    assert store.learn(Teaching(None, "모르는사람", "maple", "x")) is False
+    store.learn(Teaching(2, "김민호", "overwatch", "Foo#1234"))
+    assert GameAccounts(path).accounts(2) == {"maple": "바보", "overwatch": "Foo#1234"}
+
+
+def test_profile_links():
+    assert profile_url("overwatch", "Foo#1234") == "https://overwatch.blizzard.com/ko-kr/career/Foo-1234/"
+    assert profile_url("lol", "Hide on bush#KR1") == "https://www.op.gg/summoners/kr/Hide%20on%20bush-KR1"
+    assert profile_url("valorant", "Foo#KR1").startswith("https://tracker.gg/valorant/profile/riot/Foo%23KR1")
+    assert profile_url("warframe", "Tenno7") is None
+
+
+RANKING = ('<table><tr><td>2938</td><td>-44</td><td>아델</td><td>아델</td><td>Lv.298</td><td>604,723,460,037,974</td><td>9,946</td><td>리더</td></tr>'
+           '<tr><td>2939</td><td>-17</td><td>데스녀</td><td>배틀메이지</td><td>Lv.298</td><td>1</td><td>2</td><td>x</td></tr></table>')
+
+
+def test_maple_summary_reads_the_official_ranking_row():
+    assert maple_summary("데스녀", get=lambda url: RANKING) == "레벨 298, 직업 배틀메이지, 월드 랭킹 2939위"
+    assert maple_summary("없는닉", get=lambda url: RANKING) is None
+
+
+def test_describe_shows_account_numbers_and_link():
+    out = describe("김민호", "maple", "데스녀", get=lambda url: RANKING)
+    assert out.startswith("김민호 메이플: 데스녀 (레벨 298, 직업 배틀메이지") and "<https://maplestory.nexon.com" in out
+    both = describe("김민호", "riot", "Foo#KR1")
+    assert "op.gg" in both and "tracker.gg" in both
+    broken = describe("김민호", "maple", "다른닉", get=lambda url: (_ for _ in ()).throw(OSError("down")))
+    assert broken.startswith("김민호 메이플: 다른닉") and "레벨" not in broken      # the link still goes out

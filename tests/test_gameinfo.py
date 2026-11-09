@@ -65,3 +65,24 @@ def test_every_named_game_gets_the_expert_brief_and_three_lines():
     p = FakeSearch(search=SearchAnswer(raw, None))
     assert responder(p).answer_game(_game_history(), detect_info_question("이번 업뎃 검색해줘")).messages == raw[:2]  # no game: as before
     assert "전문가 모드" not in p.last_system
+
+
+def test_things_that_change_daily_are_searched_and_maple_is_a_game():
+    from bot.gameinfo import detect_info_question
+    for text in ("오늘 서울 날씨 어때", "지금 환율 얼마임", "내일 날씨 알려줘", "요즘 뉴스 뭐 있음", "미세먼지 어때"):
+        q = detect_info_question(text)
+        assert q is not None and q.game == "other", text
+    assert detect_info_question("한국 수도 어디임") is None             # plain knowledge is answered from memory, not searched
+    assert detect_info_question("메이플 이번 업데이트 뭐임").game == "maple"
+    assert detect_info_question("메이플 하자") is None
+
+
+def test_common_knowledge_is_in_the_fixed_prompt():
+    import random
+    from bot.llm import CACHE_BREAK
+    from bot.persona import ChatLine, ExampleIndex, build_prompt
+    from tests.test_persona import data
+    d = data()
+    system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "광합성이 뭐임", "human", new=True)], rng=random.Random(0))
+    static = system.split(CACHE_BREAK)[0]
+    assert "[기본 상식]" in static and "틀린 정보를 지어내는 게 제일 나쁘다" in static      # in the cached part: costs almost nothing

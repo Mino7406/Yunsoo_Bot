@@ -1,0 +1,206 @@
+"""Who plays under which game account. A friend says "내 배틀태그 Foo#1234" (or "종률이 메이플 닉은 바보"), the bot ties the
+account to that friend's Discord ID and real name, and from then on "종률이 메이플 보여줘" shows it: the account, a link to the
+profile, and the live numbers where a keyless source exists (MapleStory's official ranking)."""
+import html
+import json
+import re
+import urllib.parse
+from dataclasses import dataclass
+from pathlib import Path
+
+from bot.er.intent import _GAME_RE as _ER_RE
+from bot.games.common import Cache, http_text
+
+# game key -> (words that name its account, label)
+_TERMS: tuple[tuple[str, str, str], ...] = (
+    ("overwatch", r"배틀\s?태그|배넷|배틀넷|(?:옵치|오버워치)\s?(?:닉네임|닉|계정|아이디)", "옵치"),
+    ("riot", r"라이엇\s?(?:계정|아이디|닉네임|닉|id)|라이엇id", "라이엇"),
+    ("lol", r"롤\s?(?:닉네임|닉|계정|아이디)|소환사\s?(?:명|이름|닉)|리그\s?오브\s?레전드\s?(?:닉|계정)", "롤"),
+    ("valorant", r"발로(?:란트)?\s?(?:닉네임|닉|계정|아이디)", "발로란트"),
+    ("maple", r"메이플(?:스토리)?\s?(?:닉네임|닉|계정|아이디|본캐|캐릭터|캐릭)|메이플\s?(?=[가-힣A-Za-z0-9_]{2,12}\s?(?:이야|임|이다|야|이에요)\b)", "메이플"),
+    ("warframe", r"(?:워프레임|워프|와프)\s?(?:닉네임|닉|계정|아이디)", "워프레임"),
+)
+_GAME_WORDS = {"overwatch": r"옵치|오버워치|배틀\s?태그|배넷", "lol": r"롤(?![가-힣])|리그\s?오브|소환사", "valorant": r"발로(?:란트)?(?![가-힣])",
+               "riot": r"라이엇", "maple": r"메이플", "warframe": r"워프레임|워프(?![가-힣])|와프(?![가-힣])"}
+LABELS = {k: lab for k, _, lab in _TERMS}
+_SELF = r"(?:내|제|저의|나의|내가\s?쓰는|제가\s?쓰는)"
+_ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
+_NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음"}
+_SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘")
+_WHAT = re.compile(r"계정|닉|아이디|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id")
+_ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑", "한테", "네", "내", "제"}
+
+
+def game_in(text: str) -> str | None:
+    for key, rx in _GAME_WORDS.items():
+        if re.search(rx, text):
+            return key
+    return None
+
+
+@dataclass(frozen=True)
+class Teaching:
+    person_id: int | None   # who the account belongs to (None = a name that is not in the roster)
+    person_name: str
+    game: str
+    account: str
+
+
+@dataclass(frozen=True)
+class Query:
+    people: list[tuple[int, str]]   # (discord id, real name)
+    game: str | None
+
+
+def _clean_account(raw: str) -> str | None:
+    acc = raw.strip(" .,~!?'\"“”‘’()[]")
+    if not re.search(r"[A-Za-z0-9#]$", acc):  # a Korean ending glued on ("바보멍청이야" = 바보멍청이 + 야; the reply shows what was saved)
+        for ending in ("이에요", "예요", "이다", "임", "야"):
+            if acc.endswith(ending) and len(acc) - len(ending) >= 2:
+                acc = acc[:-len(ending)]
+                break
+    if len(acc) < 2 or acc in _NOT_IDS or acc in ("이", "그", "저"):
+        return None
+    return acc
+
+
+def _has_batchim(ch: str) -> bool:
+    """Does this Hangul syllable end in a consonant? (It decides between "~이야" and "~야".)"""
+    return "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 != 0
+
+
+def _game_for(term_key: str, account: str) -> str:
+    """"배틀태그"/"라이엇 아이디": the account's shape tells more ("Foo#1234" is a battletag, "Foo#KR1" a Riot ID)."""
+    if term_key == "overwatch" and "#" in account and not re.search(r"#\d{3,6}$", account):
+        return "riot"
+    return term_key
+
+
+def _find_person(who: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> tuple[int | None, str] | None:
+    who = who.strip()
+    if re.fullmatch(_SELF, who):
+        return speaker
+    who = re.sub(r"(?:이|가|의|은|는)$", "", who) if who not in roster else who
+    if who in roster:
+        pid = roster[who]
+        return pid, names.get(pid, who)
+    return None
+
+
+def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> Teaching | None:
+    """"내 배틀태그는 Foo#1234", "종률이 메이플 닉 바보임", "Foo#1234 이거 내 배틀태그야" -> what to remember. Strict: the
+    account word, an id-shaped token, and a person it clearly belongs to."""
+    if _ER_RE.search(text):
+        return None  # Eternal Return nicknames have their own flow
+    for key, terms, _ in _TERMS:
+        for m in re.finditer(rf"(?P<who>\S+?)\s*(?P<term>{terms})\s*(?:은|는|이|가|:|=|-|→)?\s*(?P<id>{_ID_CHARS})", text):
+            acc = _clean_account(m.group("id"))
+            who = _find_person(m.group("who"), speaker, roster, names)
+            if acc and who and not re.search(r"뭐|어디|알려|보여", m.group("id")):
+                return Teaching(who[0], who[1], _game_for(key, acc), acc)
+    # "Foo#1234 이거 내 배틀태그야" (the id first)
+    m = re.search(rf"(?P<id>[A-Za-z0-9가-힣_.\-]{{2,24}}#[A-Za-z0-9]{{3,6}})\s*(?:이거|이건|이게)?\s*(?:바로\s*)?(?P<who>\S+?)\s*(?P<term>{'|'.join(t for _, t, _ in _TERMS)})", text)
+    if m:
+        who = _find_person(m.group("who"), speaker, roster, names)
+        key = next((k for k, t, _ in _TERMS if re.fullmatch(t, m.group("term"))), None) or game_in(m.group("term"))
+        if who and key:
+            return Teaching(who[0], who[1], _game_for(key, m.group("id")), m.group("id"))
+    return None
+
+
+def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> Query | None:
+    """"종률이 메이플 보여줘", "내 롤 계정 뭐였지": whose account(s), and which game (None = every game on file)."""
+    if _ER_RE.search(text) or not _SHOW.search(text) or not _WHAT.search(text):
+        return None
+    game = game_in(text)
+    people: list[tuple[int, str]] = []
+    for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text):
+        pid = roster.get(token) or roster.get(re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", token))
+        if pid is not None and (pid, names.get(pid, token)) not in people:
+            people.append((pid, names.get(pid, token)))
+    if re.search(rf"(?:^|\s){_SELF}(?![가-힣])", text) and speaker not in people:
+        people.insert(0, speaker)
+    if not people and game is not None:
+        people = [speaker]  # no one named: the person asking ("메이플 전적 보여줘" = their own)
+    if not people or (game is None and not re.search(r"계정|닉|아이디|배틀\s?태그|id", text)):
+        return None
+    return Query(people[:3], game)
+
+
+class GameAccounts:
+    def __init__(self, path):
+        self._path = Path(path)
+        try:
+            self._data: dict[str, dict] = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self._data = {}
+
+    def _save(self) -> None:
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text(json.dumps(self._data, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+    def learn(self, t: Teaching) -> bool:
+        """Remember it. False if nothing changed (already known) or the person is not in the roster."""
+        if t.person_id is None:
+            return False
+        entry = self._data.setdefault(str(t.person_id), {"name": t.person_name, "accounts": {}})
+        entry["name"] = t.person_name
+        if entry["accounts"].get(t.game) == t.account:
+            return False
+        entry["accounts"][t.game] = t.account
+        self._save()
+        return True
+
+    def accounts(self, person_id: int) -> dict[str, str]:
+        return dict(self._data.get(str(person_id), {}).get("accounts", {}))
+
+
+# ------------------------------------------------------------------------------------------------------------ showing them
+def profile_url(game: str, account: str) -> str | None:
+    q = urllib.parse.quote
+    if game == "overwatch":
+        return f"https://overwatch.blizzard.com/ko-kr/career/{q(account.replace('#', '-'))}/"
+    if game in ("lol", "riot"):
+        name, _, tag = account.partition("#")
+        return f"https://www.op.gg/summoners/kr/{q(name)}-{q(tag or 'KR1')}"
+    if game == "valorant":
+        return f"https://tracker.gg/valorant/profile/riot/{q(account)}/overview"
+    if game == "maple":
+        return f"https://maplestory.nexon.com/N23Ranking/World/Total?c={q(account)}"
+    return None
+
+
+_cache = Cache()
+
+
+def maple_summary(nick: str, get=http_text) -> str | None:
+    """Level and job of a MapleStory character from the official ranking search, if that name is on the ranking."""
+    page = _cache.get("maple:" + nick, 600, lambda: get(f"https://maplestory.nexon.com/N23Ranking/World/Total?c={urllib.parse.quote(nick)}"))
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", row))).strip()
+        m = re.match(r"(\d[\d,]*)\s+-?\d+\s+(\S+)\s+(.+?)\s+Lv\.\s?(\d+)", text)  # "2938 -44 아델 아델 Lv.298 ..." = rank, change, name, job, level
+        if m and m.group(2) == nick:
+            return f"레벨 {m.group(4)}, 직업 {m.group(3)}, 월드 랭킹 {m.group(1)}위"
+    return None
+
+
+def describe(name: str, game: str, account: str, get=http_text) -> str:
+    """The lines shown for one account."""
+    label = LABELS.get(game, game)
+    head = f"{name} {label}: {account}"
+    extra = None
+    if game == "maple":
+        try:
+            extra = maple_summary(account, get)
+        except Exception:
+            extra = None
+    if extra:
+        head += f" ({extra})"
+    url = profile_url(game, account)
+    if game == "riot":
+        both = [profile_url("lol", account), profile_url("valorant", account)]
+        return head + "\n" + "\n".join(f"<{u}>" for u in both if u)
+    return head + (f"\n<{url}>" if url else "")

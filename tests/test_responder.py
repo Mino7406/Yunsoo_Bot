@@ -436,3 +436,14 @@ def test_character_take_asks_for_exact_before_and_after_numbers():
     assert out.messages == ["12.7에서 기본 체력 930에서 900으로 깎임", "지금 티어 B임", "승률 14.3%"]   # up to three lines
     assert "몇에서 몇으로" in p.system                       # the brief asks for the exact before/after values
     assert "기본 체력 930 → 900" in p.prompts[0]            # and the numbers are in the data it is given
+
+
+def test_echo_question_is_caught_even_behind_a_laugh():
+    from bot.persona import ChatLine
+    from bot.responder import is_echo_question
+    hist = [ChatLine("라노벨수집가", "윤수 빵댕이", "human", new=True)]
+    assert is_echo_question(["ㅋㅋ 빵댕이는 또 뭐임"], hist)         # the real miss: "ㅋㅋ" hid the word
+    assert is_echo_question(["아 빵댕이가 뭔데"], hist)
+    assert is_echo_question(["ㅋㅋ ㅋㅋ 빵댕이는 또 뭐임"], hist)
+    assert not is_echo_question(["ㅋㅋ 엉덩이 말하는거임"], hist)    # answering, not asking
+    assert not is_echo_question(["ㅋㅋ 그게 뭐임"], hist)            # no word of theirs repeated

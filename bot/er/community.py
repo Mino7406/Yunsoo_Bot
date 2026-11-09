@@ -169,19 +169,20 @@ def extract_codes(text: str) -> list[tuple[str, str | None, str | None]]:
 
 
 class DcGallery:
-    def __init__(self, get: Callable[[str], str] | None = None):
+    def __init__(self, get: Callable[[str], str] | None = None, gallery_id: str = GALLERY):
         self._get = get or _http_get
+        self._id = gallery_id
 
     def rows(self, recommended: bool = False, page: int = 1) -> list[GalleryRow]:
         """One list page: the newest posts, or the 개념글 (posts that got enough recommendations)."""
         extra = "&exception_mode=recommend" if recommended else ""
-        rows = parse_rows(self._get(f"/mgallery/board/lists/?id={GALLERY}&page={page}{extra}"))
+        rows = parse_rows(self._get(f"/mgallery/board/lists/?id={self._id}&page={page}{extra}"))
         if not rows:
             raise NewsError("dcinside: no rows (blocked or layout changed)")
         return rows
 
     def text(self, no: int) -> str:
-        return post_text(self._get(f"/mgallery/board/view/?id={GALLERY}&no={no}"))
+        return post_text(self._get(f"/mgallery/board/view/?id={self._id}&no={no}"))
 
 
 def is_coupon_title(title: str) -> bool:
