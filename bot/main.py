@@ -29,7 +29,7 @@ from bot.unprompted import UnpromptedSchedule, choose_kind
 from bot.engage import should_answer
 from bot.flow import FlowTracker
 from bot.ime import ImeFixer
-from bot.learning import looks_like_correction
+from bot.learning import looks_like_correction, teaching_candidate
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.client import DakClient, ErError
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
@@ -223,6 +223,7 @@ class YunsooBot(discord.Client):
         self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
         self._friend_tracker = FriendChatTracker()  # spots exchanges between friends themselves
         self.friends: FriendChatStore | None = None  # where those exchanges are kept (reference only)
+        self._person_tokens: set[str] = set()  # names (full and given) of the friends, to spot "종률이가 제일 ~해"
         self._er_at: dict[int, float] = {}  # channel -> when Eternal Return stats were last asked for
         self._er_last: dict[int, tuple[list, float]] = {}  # channel -> (players whose stats were last asked for, when)
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
@@ -328,6 +329,18 @@ class YunsooBot(discord.Client):
                     log.info("learned a liked reply: %s", message.content)
         except Exception:
             log.exception("reaction handling failed")
+
+    async def _maybe_learn_taught(self, history: list[ChatLine]) -> str | None:
+        """Friends telling the bot something ("종률이랑 경빈이가 제일 빠삭해", "기억해둬 ~"): pull out the fact, keep it for good,
+        and report it so the reply can say "기억해둠". None when there was nothing (new) to learn."""
+        if self.facts is None or not teaching_candidate(history, self._person_tokens):
+            return None
+        fact = await asyncio.to_thread(self.responder.extract_fact, history)
+        if fact and await asyncio.to_thread(self.facts.add, fact):
+            self.data.facts = self.facts.facts
+            log.info("learned from what a friend told it: %s", fact)
+            return fact
+        return None
 
     async def _learn_correction(self, history: list[ChatLine]) -> None:
         """A friend put the bot right: keep the corrected fact so it is not repeated."""
@@ -687,6 +700,7 @@ class YunsooBot(discord.Client):
         nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, history)
         er_request = self._er_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
+        taught = None
         if teach_reply is not None:
             outcome = teach_reply
         elif nick_reply is not None:
@@ -704,7 +718,10 @@ class YunsooBot(discord.Client):
         else:
             plain_chat = True
             started = time.monotonic()
-            if should_answer(history, self._rng):
+            taught = await self._maybe_learn_taught(history)
+            if taught:
+                outcome = await asyncio.to_thread(self.responder.acknowledge, history, taught)
+            elif should_answer(history, self._rng):
                 outcome = await asyncio.to_thread(self.responder.respond, history)
             else:
                 outcome = Outcome([], None, False)  # friends talking among themselves: a real person stays out of it
@@ -730,7 +747,7 @@ class YunsooBot(discord.Client):
                 log.info("learned a fact: %s", outcome.learn)
         quote = needs_reply_quote(history, outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else False
         sent = await self._send(channel, outcome, quote)
-        if (plain_chat and self.facts is not None and not getattr(outcome, "learn", None)
+        if (plain_chat and not taught and self.facts is not None and not getattr(outcome, "learn", None)
                 and any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) and looks_like_correction(l.text) for l in history)):
             asyncio.create_task(self._learn_correction(history))  # after the reply, so it never slows the answer
         if plain_chat and sent and not outcome.end_session:
@@ -775,10 +792,11 @@ def main() -> None:
     store = LearnedStore(cfg.persona_dir / "learned.jsonl", index, load_blocklist())
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
     bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
-    bot.facts = FactStore(cfg.persona_dir / "facts.json")
+    bot.facts = FactStore(cfg.persona_dir / "facts.json", blocklist=load_blocklist())
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id,
                                     data.people.id_map())
     bot.er_service = ErService(DakClient())
+    bot._person_tokens = set(data.people.id_map())
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
     threading.Thread(target=_load_helpers, args=(responder, data, sig), daemon=True).start()  # needed a little later, not at login
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())

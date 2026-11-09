@@ -19,6 +19,11 @@ def bot_just_spoke(history: list[ChatLine]) -> bool:
     return bool(before) and before[-1].kind == "bot"
 
 
+def bot_spoke_recently(history: list[ChatLine], lines: int = 8) -> bool:
+    """The bot said something in the last few lines, so what friends say about it now may be an answer / correction to it."""
+    return any(l.kind == "bot" for l in history[-lines:])
+
+
 def should_answer(history: list[ChatLine], rng: random.Random, chime_in_p: float = CHIME_IN_P) -> bool:
     if not any(l.new and l.kind != "bot" for l in history):
         return True

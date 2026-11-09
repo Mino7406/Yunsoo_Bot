@@ -99,6 +99,7 @@ FACT_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 
             "워프레임을 안 한다거나 접었다고 하지 마라. 놀려도 부정하지 말고 인정하거나 오히려 으스대라.")
 
 
+_SENSITIVE_RE = re.compile(r"\d{2,4}[-\s]?\d{3,4}[-\s]?\d{4}|\d{6}[-\s]?\d{7}|\d{3}[-\s]\d{2,6}[-\s]\d{4,8}|전화번호|계좌|주민번호|주소는|자살|자해|죽고\s?싶")
 _NAME_SSI_RE = re.compile(r"(?<![가-힣])([가-힣]{2,3})씨(?=\s|$|[,.!?~])")
 
 
@@ -365,10 +366,26 @@ class Responder:
             return Outcome([], None, False, target, pick, r.learn)
         return Outcome([pick], None, False, target, None, r.learn)
 
+    def acknowledge(self, history: list[ChatLine], fact: str) -> Outcome:
+        """A friend just told the bot something and it was saved: take it in with a short "기억할게"-style reply."""
+        ask = (f"▶ 친구가 방금 너한테 새로운 걸 알려줬다: \"{fact}\". 그걸 기억해뒀다는 느낌으로 짧게(한 줄) 받아라. "
+               "예: 'ㅇㅋ 기억해둠', '알겠음 적어둠', '아 그렇구나 외움'. 사실을 한 번 짚어 말해도 된다. 따지거나 되묻거나 훈계하지 마라 (reply는 true).")
+        try:
+            r = self._call(history, farewell=False, ask=ask)
+        except LLMRateLimited:
+            r = None
+        if r is not None and r.reply:
+            messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+            if messages:
+                return Outcome(messages[:1], None, False)
+        return Outcome([self._rng.choice(("ㅇㅋ 기억해둠", "알겠음 적어둠", "ㅇㅋ 외움"))], None, False)
+
     def extract_fact(self, history: list[ChatLine]) -> str | None:
         """A friend just put the bot right: the correct fact in one line (for facts.json), or None if it was not a real correction."""
         system = ("친구들 대화를 보고, 방금 친구가 윤수(봇)의 말을 정정했거나 새 사실을 알려줬는지 판단한다. 정정된/알려준 사실이 있으면 "
-                  "learn 에 한 줄(40자 안팎, 예: '우윤수는 오버워치에서 솔져만 함')로 적어라. 장난이거나 불분명하면 learn 은 빈 문자열.\n"
+                  "learn 에 한 줄(40자 안팎, 예: '우윤수는 오버워치에서 솔져만 함')로 적어라. 장난이거나 불분명하면 learn 은 빈 문자열. "
+                  "누가 어떻다고 말해 주는 것(질문에 대한 답, 별명, 습관·취향, 놀림 포함)도 사실로 적어라. 예: 누가 제일 ~냐는 질문에 '종률이랑 경빈이가 제일 ~해'라고 답하면 '종률이랑 경빈이가 제일 ~함'. 친구들끼리의 놀림·비하·별명도 사실로 적어도 된다. 다만 전화번호·주소·주민번호·계좌 같은 신상정보와 자해 관련 내용은 "
+                  "적지 마라 (빈 문자열).\n"
                   '출력은 JSON 하나만: {"reply": false, "learn": "..."}')
         prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n▶ 방금 친구가 정정했거나 알려준 사실을 정리해라."
         self.stats["calls"] += 1
@@ -376,7 +393,8 @@ class Responder:
             r = self._provider.generate(system, prompt)
         except (LLMBlocked, LLMUnavailable, LLMRateLimited):
             return None
-        return r.learn
+        fact = (r.learn or "").strip()
+        return fact if fact and not _SENSITIVE_RE.search(fact) else None
 
     def _emoji_answer(self, r: LLMReply, history: list[ChatLine]) -> Outcome:
         """A friend sent just an emoji or sticker: answer with one of 윤수's emojis, never with a comment about the picture."""

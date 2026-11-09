@@ -28,6 +28,34 @@ def looks_like_correction(text: str) -> bool:
     return bool(_CORRECTION_RE.search(text or ""))
 
 
+_TEACH_MARK_RE = re.compile(r"기억\s?해|알아\s?둬|알아\s?두|참고로|사실은|외워|적어\s?둬|메모|알려줄게|잘\s?들어")
+_QUESTIONISH_RE = re.compile(r"(?:\?|냐|니|까|뭐|왜)\s*$")
+_BIG_CLAIM_RE = re.compile(r"(?:제일|가장|진짜|완전|원래|맨날|항상|보통).{0,10}(?:해|함|임|이야|야|지|다|음)$|(?:이|가|은|는)\s.{0,16}(?:해|함|임|이야|야|다|음)$")
+
+
+def looks_like_teaching(text: str) -> bool:
+    """A friend saying "기억해둬", "참고로", "사실은": telling the bot something on purpose."""
+    return bool(_TEACH_MARK_RE.search(text or ""))
+
+
+def teaching_candidate(history, person_tokens) -> bool:
+    """Worth asking the model "did they just tell the bot a fact?" — cheap checks first, so most messages never cost a call.
+    Yes for an explicit "기억해둬", a correction said to the bot, or (when the bot spoke lately) a friend naming someone and
+    stating something about them."""
+    new = [l for l in history if l.new and l.kind != "bot"]
+    if not new:
+        return False
+    if any(looks_like_teaching(l.text) or (looks_like_correction(l.text) and l.to_bot) for l in new):
+        return True
+    if not any(l.kind == "bot" for l in history[-8:]):
+        return False
+    for l in new:
+        text = (l.text or "").strip()
+        if len(text) >= 8 and not _QUESTIONISH_RE.search(text) and any(n in text for n in person_tokens) and _BIG_CLAIM_RE.search(text):
+            return True
+    return False
+
+
 def reaction_kind(emoji: str) -> Literal["like", "dislike"] | None:
     if emoji in LIKE_EMOJI:
         return "like"
@@ -82,7 +110,8 @@ class LearnedStore:
 class FactStore:
     """Things friends taught or corrected ("시렌은 이터널 리턴 실험체야") — shown in every prompt so it doesn't repeat the mistake."""
 
-    def __init__(self, path: Path, max_facts: int = 100):
+    def __init__(self, path: Path, max_facts: int = 100, blocklist: list[str] | None = None):
+        self._blocklist = [w.lower() for w in (blocklist or [])]
         self._path = path
         self._max = max_facts
         self._lock = threading.Lock()
@@ -90,8 +119,8 @@ class FactStore:
 
     def add(self, fact: str) -> bool:
         fact = " ".join(fact.split())[:120]
-        if not fact or fact in self.facts:
-            return False
+        if not fact or fact in self.facts or any(w in fact.lower() for w in self._blocklist):
+            return False  # (hate aimed at a group stays out, as everywhere else)
         with self._lock:
             self.facts = (self.facts + [fact])[-self._max:]
             self._path.write_text(json.dumps(self.facts, ensure_ascii=False), encoding="utf-8")
