@@ -75,6 +75,7 @@ class Pending:
     view: str
     asked_at: float
     attempts: int = 0
+    about: tuple[str, int] | None = None  # the nickname asked for is a friend's (full name, id), not the asker's own
 
 
 class NicknameRegistrar:
@@ -84,8 +85,8 @@ class NicknameRegistrar:
         self._ttl = ttl_s
         self._pending: dict[tuple[int, int], Pending] = {}
 
-    def ask(self, channel_id: int, author_id: int, view: str) -> None:
-        self._pending[(channel_id, author_id)] = Pending(view, self._clock())
+    def ask(self, channel_id: int, author_id: int, view: str, about: tuple[str, int] | None = None) -> None:
+        self._pending[(channel_id, author_id)] = Pending(view, self._clock(), about=about)
 
     def pending(self, channel_id: int, author_id: int) -> Pending | None:
         p = self._pending.get((channel_id, author_id))

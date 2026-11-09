@@ -199,3 +199,28 @@ def test_the_chat_context_never_overrides_what_was_said():
     assert [p.name for p in req2("이리 내 전적 보여줘", speaker=3, context_targets=sungjun).targets] == ["최욱진"]
     assert [p.name for p in req2("이리 욱진이 전적 보여줘", speaker=2, context_targets=sungjun).targets] == ["최욱진"]
     assert [p.name for p in req2("이리 니 전적 보여줘", speaker=2, context_targets=sungjun).targets] == ["우윤수"]
+
+
+# --- a friend with no nickname on file: ask for it (the answer is saved for THEM, not the asker) -----------------------
+def ids_players(path=None):
+    rows = [{"discord_id": 1, "name": "우윤수", "nicknames": ["땝쭁쭁"]}, {"discord_id": 2, "name": "김성준", "nicknames": ["좝살떡"]}]
+    return ErPlayers.from_rows(rows, people_names=["김민호", "이희건", "최재열", "우윤수", "김성준"], persona_id=1,
+                               people_ids={"김민호": 5, "민호": 5, "이희건": 7, "희건": 7, "최재열": 9, "재열": 9})
+
+
+def test_asking_about_a_friend_without_a_nickname_says_who_to_ask_about():
+    r = detect_er_request("희건이 이리전적 다시 보여줄 수 있어?", 5, ids_players())
+    assert r.unresolved and r.ask_about == ("이희건", 7) and not r.needs_speaker_nick
+    r = detect_er_request("이리 재열이 티어 몇임", 5, ids_players())
+    assert r.ask_about == ("최재열", 9)
+
+
+def test_without_the_ids_it_is_still_just_a_shrug():
+    p = ErPlayers.from_rows([], people_names=["이희건"])
+    r = detect_er_request("희건이 이리전적 보여줘", 5, p)
+    assert r.unresolved and r.ask_about is None
+
+
+def test_someone_with_a_nickname_is_not_asked_about():
+    r = detect_er_request("성준이 이리전적 보여줘", 5, ids_players())
+    assert not r.unresolved and r.ask_about is None and [p.name for p in r.targets] == ["김성준"]

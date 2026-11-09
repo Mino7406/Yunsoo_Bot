@@ -457,6 +457,13 @@ class Responder:
     def er_nick_saved(self) -> Outcome:
         return Outcome([self._rng.choice(("ㅇㅋ", "알겠음", "외웠음"))], None, False)
 
+    def er_ask_nickname_of(self, full_name: str) -> Outcome:
+        """"희건이 닉 뭐임": a friend without a nickname on file was asked about."""
+        given = full_name[1:] if len(full_name) == 3 else full_name
+        ending = "이" if given and (ord(given[-1]) - 0xAC00) % 28 else ""  # 희건 -> 희건이, 재열 -> 재열이 (vowel-ending names go bare)
+        who = f"{given}{ending}"
+        return Outcome([self._rng.choice((f"{who} 이리 닉 뭐임", f"{who} 닉네임 뭔데", f"{who} 닉 알아야 보지"))], None, False)
+
     def er_ask_nickname(self) -> Outcome:
         return Outcome([self._rng.choice(ER_ASK_NICK)], None, False)
 

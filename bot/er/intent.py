@@ -53,6 +53,7 @@ class ErRequest:
     day: str | None = None  # "today" / "yesterday" / "2days": the games of that day only
     unresolved: bool = False  # asked about someone we have no Eternal Return nickname for
     needs_speaker_nick: bool = False  # ...and that someone is the asker themself (so we can simply ask them)
+    ask_about: tuple[str, int] | None = None  # ...a friend we know by name but not by nickname: (full name, Discord id), ask for it
 
 
 class ErPlayers:
@@ -100,6 +101,13 @@ class ErPlayers:
         """The real person the bot imitates (it speaks as him, so "you" means his stats)."""
         return self._by_discord.get(self._persona_id) if self._persona_id is not None else None
 
+    def unmapped_person_in(self, text: str) -> tuple[str, int] | None:
+        """A friend named in the text who has no Eternal Return nickname on file yet: (full name, Discord id)."""
+        for token, discord_id in self._people_ids.items():
+            if len(token) >= 2 and token in text and discord_id not in self._by_discord:
+                return self._full_names.get(discord_id, token), discord_id
+        return None
+
     def id_for_name(self, token: str) -> tuple[str, int] | None:
         """Who a name in a message means ("이희건", "희건이", "성준이가"): (full name, Discord id), or None if nobody by that name."""
         token = (token or "").strip()
@@ -145,7 +153,7 @@ def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_ga
     asks_you = bool(_YOU_RE.search(focus))
     wants_self = bool(_SELF_RE.search(focus))
     if not named and players.mentions_unmapped_person(focus):
-        return ErRequest(view, [], day=day, unresolved=True)
+        return ErRequest(view, [], day=day, unresolved=True, ask_about=players.unmapped_person_in(focus))
     targets = list(named)
     if not named and not asks_you and not wants_self:
         if called:

@@ -602,9 +602,10 @@ class YunsooBot(discord.Client):
                     log.info("nickname %s already belongs to %s: showing their stats", found, owner.name)
                     return await self._answer_er(history, (ErRequest(pend.view, [owner]), line), channel_id)
                 if found:
-                    player = self.registrar.register(self.er_players, line.author_id, line.author, found)
+                    who_name, who_id = pend.about if pend.about else (line.author, line.author_id)
+                    player = self.registrar.register(self.er_players, who_id, who_name, found)
                     self.registrar.drop(channel_id, line.author_id)
-                    log.info("registered Eternal Return nickname %s for %s", found, line.author)
+                    log.info("registered Eternal Return nickname %s for %s", found, who_name)
                     return await self._answer_er(history, (ErRequest(pend.view, [player]), line), channel_id)
             if self.registrar.failed_attempt(channel_id, line.author_id) >= 2:
                 self.registrar.drop(channel_id, line.author_id)
@@ -647,6 +648,9 @@ class YunsooBot(discord.Client):
     async def _answer_er(self, history: list[ChatLine], found, channel_id: int = 0) -> Outcome:
         """Look the player(s) up, post the cards, add 윤수's take. Anything that goes wrong is just a shrug."""
         req, line = found
+        if req.ask_about is not None and self.registrar is not None:
+            self.registrar.ask(channel_id, line.author_id, req.view, about=req.ask_about)  # the next thing they say is that friend's nickname
+            return self.responder.er_ask_nickname_of(req.ask_about[0])
         if req.needs_speaker_nick and self.registrar is not None:
             self.registrar.ask(channel_id, line.author_id, req.view)  # the next thing they say may be the nickname
             return self.responder.er_ask_nickname()

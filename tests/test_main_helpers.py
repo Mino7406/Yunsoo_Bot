@@ -602,3 +602,33 @@ def test_owner_of_a_nickname():
     from bot.er.intent import ErPlayers
     p = ErPlayers.from_rows([{"discord_id": 1, "name": "우윤수", "nicknames": ["땝쭁쭁"]}], people_names=[])
     assert p.owner_of("땝쭁쭁").name == "우윤수" and p.owner_of("없는닉") is None
+
+
+def test_the_answer_about_a_friend_is_saved_for_that_friend(tmp_path):
+    import asyncio
+    import json
+    from bot.er.intent import ErPlayers
+    bot, Svc, path = _reg_bot(tmp_path, found=("由比ヶ浜結衣",))
+    bot.er_players = ErPlayers.load(path, people_names=["김민호", "이희건"], persona_id=1,
+                                    people_ids={"김민호": 5, "민호": 5, "이희건": 7, "희건": 7})
+    h = _say("희건이 이리전적 다시 보여줄 수 있어?")
+    req = bot._er_request(h, 5)
+    assert req[0].ask_about == ("이희건", 7)
+    out = asyncio.run(bot._answer_er(h, req, 5))
+    assert "희건" in out.messages[0] and "닉" in out.messages[0] and out.files == []          # "희건이 닉 뭐임"
+    assert bot.registrar.pending(5, 5).about == ("이희건", 7)
+    out = asyncio.run(bot._nickname_followup(5, _say("由比ヶ浜結衣")))
+    assert out.files and Svc.looked_up == [("recent", "由比ヶ浜結衣")]
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    assert rows[-1] == {"discord_id": 7, "name": "이희건", "nicknames": ["由比ヶ浜結衣"]}      # saved for 희건, not for 민호
+    assert bot.er_players.for_discord(5) is None
+
+
+def test_asking_about_a_friend_and_giving_a_nickname_someone_else_owns_saves_nothing(tmp_path):
+    import asyncio
+    from bot.er.intent import ErPlayers
+    bot, Svc, path = _reg_bot(tmp_path, found=("땝쭁쭁",))
+    bot.er_players = ErPlayers.load(path, people_names=["김민호", "이희건"], persona_id=1, people_ids={"이희건": 7, "희건": 7})
+    bot.registrar.ask(5, 5, "recent", about=("이희건", 7))
+    out = asyncio.run(bot._nickname_followup(5, _say("땝쭁쭁")))
+    assert out.files and bot.er_players.for_discord(7) is None                                # shows 윤수's stats, 희건 gets nothing
