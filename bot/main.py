@@ -26,7 +26,8 @@ from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.settings import is_admin, save_settings
 from bot.settings_ui import SettingsView, settings_embed
-from bot.gameinfo import detect_info_question
+from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, detect_info_question
+from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
 from bot.unprompted import UnpromptedSchedule, choose_kind
 from bot.engage import should_answer
 from bot.flow import FlowTracker
@@ -42,7 +43,9 @@ from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Teaching, describe as describe_account, detect_query, detect_teaching, _clean_account, _ID_CHARS
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
+from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
+from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
 from bot.er.trends import GALLERIES, RECENT_PAGES, TrendWatcher, detect_trend_request, google_trends
 from bot.games.common import FeedWatcher, http_text, pick_patch
 from bot.games.others import MapleStory, Overwatch, Warframe
@@ -256,6 +259,7 @@ class YunsooBot(discord.Client):
         self.game_watchers: dict[str, FeedWatcher] = {}     # a new patch note per game
         self._game_next: dict[str, float] = {}              # game -> when its patch list is read next
         self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
+        self.learned_memes: LearnedMemes | None = None      # memes and slang picked up from those galleries
         self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
         self._acct_pending: dict[tuple[int, int], tuple[str, float]] = {}  # (channel, person) -> (game, asked at): their next words are the nickname
 
@@ -304,6 +308,12 @@ class YunsooBot(discord.Client):
                     log.warning("%s patch note watch: %s", adapter.key, e)
                 except Exception:
                     log.exception("%s patch note watch failed", adapter.key)
+            if self.learned_memes is not None and self.learned_memes.due():
+                self.learned_memes.last_run = time.time() - (22 * 3600 - 3600)  # a failed try is repeated in an hour, not every round
+                try:
+                    await asyncio.to_thread(self._learn_memes)
+                except Exception:
+                    log.exception("meme learning failed")
             if time.monotonic() - last_gallery >= GALLERY_POLL_S:
                 last_gallery = time.monotonic()
                 try:
@@ -318,6 +328,35 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("could not announce coupon %s", coupon.code)
             await asyncio.sleep(COUPON_POLL_S)
+
+    def _learn_memes(self) -> None:
+        """Once a day: collect what keeps coming up in the galleries' titles, ask one short LLM call which of it are memes, keep them."""
+        complete = getattr(getattr(self.responder, "_provider", None), "complete", None)
+        if complete is None:
+            return
+        titles: dict[str, list] = {}
+        for key, watcher in self.trend_watchers.items():
+            try:
+                g = watcher._gallery
+                titles[key] = [*g.rows(recommended=True), *g.rows()]
+            except NewsError:
+                continue
+        names = set(self.charinfo.names()) if self.charinfo is not None else set()
+        for a in self.game_adapters:
+            try:
+                names |= set(a.heroes()[:300])
+            except Exception:
+                pass
+        cands = meme_candidates(titles, names, [m.name for m in self.learned_memes.as_memes()])
+        if not cands:
+            self.learned_memes.merge([], set())
+            return
+        found = parse_memes(complete(MEME_SYSTEM, meme_prompt(cands), 1500), cands)
+        seen = {c.phrase for c in cands}
+        new = self.learned_memes.merge(found, seen)
+        memes_mod.set_learned(self.learned_memes.as_memes())
+        log.info("meme learning: %d candidates, %d new memes, %d kept: %s", len(cands), new, len(self.learned_memes.memes),
+                 [f["phrase"] for f in found])
 
     async def _post_everywhere(self, text: str) -> int:
         """Post a plain notice in every bot channel; returns in how many it went out (0 = try again next round)."""
@@ -877,6 +916,18 @@ class YunsooBot(discord.Client):
             log.exception("%s %s crashed", adapter.key, req.kind)
         return Outcome([self._rng.choice(("지금 못 불러옴. 사이트 터졌나", "그건 지금 안 열림", "나중에 다시 해보셈"))], None, False)
 
+    def _info_question(self, text: str):
+        """A question about a game's terms. The game may only show through character names ("마커스 매그너스 맷돌 돌리기가
+        뭔지알아?" is Eternal Return): two or more characters, or one that is not also an ordinary word, point to it."""
+        found = detect_info_question(text)
+        if found is not None or self.charinfo is None or not _INFO_WORDS.search(text):
+            return found
+        names = [n for n in find_character_names(text, self.charinfo.names()) if n not in _ER_AMBIGUOUS]
+        if names:
+            game = GAMES["eternal_return"]
+            return InfoQuestion("eternal_return", game.name, game.domains)
+        return None
+
     def _trend_request(self, history: list[ChatLine], channel_id: int):
         """"요즘 이리갤 뭐 얘기함", "롤갤 분위기", "요즘 인터넷 뭐가 유행임": the galleries (game keys, "internet" = everything) asked about."""
         if not self.trend_watchers:
@@ -1051,7 +1102,7 @@ class YunsooBot(discord.Client):
             return
         history = await self._history(channel, frozenset(batch), session.start_id)
         new_texts = [l.text for l in history if l.new]
-        question = detect_info_question(" ".join(strip_invocation(t) for t in new_texts))
+        question = self._info_question(" ".join(strip_invocation(t) for t in new_texts))
         # a message right after the bot spoke is said to the bot, even without its name
         after_bot = {history[i].msg_id for i in range(1, len(history)) if history[i - 1].kind == "bot"}
         if any(is_dismissal(l.text, l.to_bot or l.msg_id in after_bot) for l in history if l.new and l.kind != "bot"):
@@ -1202,6 +1253,8 @@ def main() -> None:
     bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory()]
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
     bot.accounts = GameAccounts(cfg.persona_dir / "game_accounts.json")
+    bot.learned_memes = LearnedMemes(cfg.persona_dir / "learned_memes.json")
+    memes_mod.set_learned(bot.learned_memes.as_memes())
     heroes_of = {a.key: a.heroes for a in bot.game_adapters}
     heroes_of["eternal_return"] = bot.charinfo.names
     blocked = load_blocklist()

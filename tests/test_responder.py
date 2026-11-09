@@ -447,3 +447,39 @@ def test_echo_question_is_caught_even_behind_a_laugh():
     assert is_echo_question(["ㅋㅋ ㅋㅋ 빵댕이는 또 뭐임"], hist)
     assert not is_echo_question(["ㅋㅋ 엉덩이 말하는거임"], hist)    # answering, not asking
     assert not is_echo_question(["ㅋㅋ 그게 뭐임"], hist)            # no word of theirs repeated
+
+
+def test_not_knowing_means_searching_first_and_only_then_saying_so():
+    from bot.llm import LLMReply, SearchAnswer
+    from bot.persona import ChatLine
+    hist = [ChatLine("민호", "마커스 매그너스 맷돌 돌리기가 뭔지알아?", "human", new=True, msg_id=7)]
+
+    class Brain(FakeSearch):
+        pass
+
+    # the chat model brushes it off -> the web is asked instead, and its answer is what goes out
+    p = Brain(LLMReply(True, ["ㅋㅋ 그 얘기는 안 함", "패치노트나 보셈"], None), search=SearchAnswer(["매그너스 스킬을 연속으로 써서 도는 거임"], "https://namu.wiki/w/x"))
+    out = responder(p).respond(hist)
+    assert out.messages[0] == "매그너스 스킬을 연속으로 써서 도는 거임" and p.search_calls            # searched, and answered from it
+
+    # the search finds nothing: it is said plainly, once
+    p2 = Brain(LLMReply(True, ["모르겠음"], None), search=SearchAnswer(["그건 모르겠음"], None))
+    out2 = responder(p2).respond(hist)
+    assert out2.messages == ["그건 모르겠음"] and len(p2.search_calls) == 1
+
+    # a failed search never loops: the original reply stands
+    p3 = Brain(LLMReply(True, ["ㅋㅋ 그 얘기는 안 함"], None), LLMReply(True, ["ㅋㅋ 그 얘기는 안 함"], None), search=LLMUnavailable("down"))
+    out3 = responder(p3).respond(hist)
+    assert out3.messages and len(p3.search_calls) == 1
+
+    # plain chatter that is not a question is not searched, even if the reply is dismissive
+    chat = [ChatLine("민호", "ㅋㅋ 오늘 피곤", "human", new=True, msg_id=8)]
+    p4 = Brain(LLMReply(True, ["모르겠음 ㅋㅋ"], None), search=SearchAnswer(["x"], None))
+    responder(p4).respond(chat)
+    assert not p4.search_calls
+
+    # once per message
+    p5 = Brain(LLMReply(True, ["그 얘기는 안 함"], None), search=SearchAnswer(["그건 모르겠음"], None))
+    r5 = responder(p5)
+    r5.respond(hist)
+    assert r5.search_instead(hist) is None and len(p5.search_calls) == 1

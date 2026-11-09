@@ -167,3 +167,14 @@ def test_trend_with_nothing_available_is_a_shrug(tmp_path):
     bot.trend_watchers = {"lol": Down()}
     out = asyncio.run(bot._answer_trend([], ["lol"]))
     assert len(out.messages) == 1 and "갤러리" in out.messages[0] or "트렌드" in out.messages[0]
+
+
+def test_a_game_term_question_is_searched_when_only_character_names_show_the_game(tmp_path):
+    from bot.gameinfo import detect_info_question
+    assert detect_info_question("마커스 매그너스 맷돌 돌리기가 뭔지알아?").game == "eternal_return"   # 마커스 is one of its keywords
+    assert detect_info_question("그게 뭔지 알아?") is None                                           # no game anywhere
+    bot = make_bot(tmp_path)
+    bot.charinfo = SimpleNamespace(names=lambda: ["매그너스", "아야", "리오"])
+    assert bot._info_question("매그너스 맷돌 뭔지알아?").game == "eternal_return"                       # a character that is not also a word
+    assert bot._info_question("아야 뭔지알아?") is None                                               # "아야" is also "ouch"
+    assert bot._info_question("매그너스 밥먹음") is None                                              # no question

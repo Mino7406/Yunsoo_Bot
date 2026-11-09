@@ -103,9 +103,17 @@ MEMES: tuple[Meme, ...] = (
 )
 
 
+LEARNED: list[Meme] = []  # picked up from the galleries (bot/er/memelearn.py); the built-in ones above always come first
+
+
+def set_learned(memes: list[Meme]) -> None:
+    LEARNED[:] = memes
+
+
 def memes_in(text: str) -> list[Meme]:
     """The memes in a message, most distinctive first, at most MAX_SHOWN."""
     hits = [m for m in MEMES if m.pattern.search(text or "")]
+    hits += [m for m in LEARNED if m.pattern.search(text or "") and m not in hits]
     return hits[:MAX_SHOWN]
 
 

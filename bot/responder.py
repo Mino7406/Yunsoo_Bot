@@ -54,6 +54,25 @@ _ENGLISH_QUOTE_RE = re.compile(r"(?:[A-Za-z'’-]+[ ]+){3,}[A-Za-z'’-]+[.,!?]*
 _ASKING_WHY_RE = re.compile(
     r"[\s,]*(?:근데|그런데|아니)?\s*(?:왜|뭘|뭐)\s*(?:그렇게\s*)?(?:물음|물어봄|물어보냐|물어봐|물어|묻냐|묻는데|궁금해함|궁금함|궁금해|궁금하냐)[?!~ㅋ\s]*$")
 # replies that pick a fight or turn the question around instead of answering ("어제자는 왜 찾음", "먼저 까고 얘기하셈")
+_UNKNOWN_RE = re.compile(r"모르겠|모름|몰라|처음\s?(?:들|봄|듣)|뭔지\s?모|잘\s?모|그\s?얘기는\s?안|얘기는\s?안\s?함|패치\s?노트나|찾아\s?봐라|검색\s?해\s?봐라|뭔\s?소린지|무슨\s?말인지|뭔데\s?[?？]?$")
+_NOT_FOUND_RE = re.compile(r"모르겠|모름|못\s?찾|없음|확인\s?못")
+_ASKING_RE = re.compile(r"[?？]|뭐|뭔|뭘|누구|언제|어디|왜|어떻게|알아|몰라|인지|뜻|무슨|몇|얼마")
+
+
+def admits_ignorance(messages: list[str]) -> bool:
+    """A reply that says it does not know, or brushes the question off ("그 얘기는 안 함", "패치노트나 보셈")."""
+    return any(_UNKNOWN_RE.search(m) for m in messages)
+
+
+def asks_something(history: list[ChatLine]) -> bool:
+    """The new messages ask something (a question mark or a question word), as opposed to plain chatter."""
+    return any(l.new and l.kind != "bot" and _ASKING_RE.search(l.text) for l in history)
+
+
+def _search_key(history: list[ChatLine]) -> tuple:
+    return tuple(l.msg_id for l in history if l.new and l.kind != "bot")
+
+
 _CHALLENGE_RE = re.compile(
     r"(?:왜|뭘|어디서|누가)[^?]{0,8}?(?:찾|물음|묻|물어|궁금|주워|던지|하자는|어쩌라|난리|시비)"
     r"|뭘\s?하자는|뭐\s?하자는|어쩌라는|뭔\s?소리|무슨\s?소리|뭐라는"
@@ -331,6 +350,11 @@ class Responder:
         wrong_fact = denies_warframe(messages)
         reason = ("wrong-fact" if wrong_fact else "challenge" if is_deflecting(messages)
                   else "question-chain" if self._question_chain(messages, history) else "fixated" if stuck else "echo" if echo else None)
+        # not knowing something is no reason to stay quiet: search first, and only if that finds nothing say 모르겠음
+        if (admits_ignorance(messages) or reason in ("echo", "challenge")) and asks_something(history):
+            looked = self.search_instead(history)
+            if looked is not None:
+                return looked
         if reason:
             self.stats["redone"] += 1
             log.info("redoing the reply (%s): %s", reason, messages)
@@ -454,11 +478,27 @@ class Responder:
             return Outcome([], None, False, None, None, r.learn)
         return Outcome([pick], None, False, self._reply_target(r, history), None, r.learn)
 
-    def answer_game(self, history: list[ChatLine], q: InfoQuestion) -> Outcome:
-        """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat."""
+    def search_instead(self, history: list[ChatLine]) -> Outcome | None:
+        """The chat model did not know (or asked what the friend meant): look it up on the web and answer from that. Returns
+        None if the search finds nothing, and the normal reply goes on from there."""
+        if getattr(self._provider, "search_answer", None) is None or getattr(self, "_searched_for", None) == _search_key(history):
+            return None
+        self._searched_for = _search_key(history)  # once per message: a search is the expensive call
+        self.stats["searched_instead"] = self.stats.get("searched_instead", 0) + 1
+        log.info("did not know: searching the web instead")
+        out = self.answer_game(history, InfoQuestion("other", "", ()), fallback=False)
+        if out is None or not out.messages:
+            return None
+        if any(_NOT_FOUND_RE.search(m) for m in out.messages):
+            return Outcome(out.messages[:1], None, False)  # it looked and still does not know: say so plainly, once
+        return out
+
+    def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True) -> Outcome | None:
+        """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat (or, with
+        fallback=False, returns None so the caller can decide)."""
         search = getattr(self._provider, "search_answer", None)
         if search is None:
-            return self.respond(history)
+            return self.respond(history) if fallback else None
         today = datetime.date.today().isoformat()
         game = f"게임: {q.game_name}\n" if q.game_name else ""
         head = (
@@ -496,7 +536,7 @@ class Responder:
             return Outcome([QUOTA_MESSAGE], None, True)
         except (LLMBlocked, LLMUnavailable) as e:
             log.warning("search failed, chatting instead: %s", e)
-            return self.respond(history)
+            return self.respond(history) if fallback else None
         msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES]
         if ans.source:
             msgs.append(f"출처: <{ans.source}>")

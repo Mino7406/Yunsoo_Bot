@@ -102,6 +102,18 @@ class GeminiProvider:
             required=["reply", "messages"],
         )
 
+    def complete(self, system: str, prompt: str, max_tokens: int = 1500) -> str:
+        """Free-form text (no chat JSON schema): used for jobs like summing up what the galleries are saying."""
+        from google.genai import errors
+
+        config = self._types.GenerateContentConfig(system_instruction=system, max_output_tokens=max_tokens, safety_settings=self._safety)
+        try:
+            return (self._client.models.generate_content(model=self._model, contents=prompt, config=config).text or "").strip()
+        except errors.ClientError as e:
+            raise (LLMRateLimited(str(e)) if e.code == 429 else e) from e
+        except errors.ServerError as e:
+            raise LLMUnavailable(str(e)) from e
+
     def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
         from google.genai import errors  # images are not sent to Gemini
 
@@ -213,6 +225,24 @@ class ClaudeProvider:
             messages=[{"role": "user", "content": content}],
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": self.SCHEMA}},
         )
+
+    def complete(self, system: str, prompt: str, max_tokens: int = 1500) -> str:
+        """Free-form text (no chat JSON schema): used for jobs like summing up what the galleries are saying."""
+        import anthropic
+
+        try:
+            resp = self._client.messages.create(model=self._model, max_tokens=max_tokens, system=system,
+                                                messages=[{"role": "user", "content": prompt}], output_config={"effort": "low"})
+        except anthropic.RateLimitError as e:
+            raise LLMRateLimited(str(e)) from e
+        except anthropic.BadRequestError as e:
+            if "credit balance" in str(e).lower():
+                raise LLMRateLimited(str(e)) from e
+            raise
+        except (anthropic.InternalServerError, anthropic.APIConnectionError) as e:
+            raise LLMUnavailable(str(e)) from e
+        self._log_usage(resp)
+        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
 
     def search_answer(self, system: str, prompt: str, domains: tuple[str, ...]) -> SearchAnswer:
         """Answer a factual question with Claude's web search (trusted domains first when given)."""
