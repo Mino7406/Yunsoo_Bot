@@ -693,7 +693,9 @@ class YunsooBot(discord.Client):
         history = await self._history(channel, frozenset(batch), session.start_id)
         new_texts = [l.text for l in history if l.new]
         question = detect_info_question(" ".join(strip_invocation(t) for t in new_texts))
-        if any(is_dismissal(l.text, l.to_bot) for l in history if l.new and l.kind != "bot"):
+        # a message right after the bot spoke is said to the bot, even without its name
+        after_bot = {history[i].msg_id for i in range(1, len(history)) if history[i - 1].kind == "bot"}
+        if any(is_dismissal(l.text, l.to_bot or l.msg_id in after_bot) for l in history if l.new and l.kind != "bot"):
             # "이제 꺼져": say bye in 윤수's voice and leave the conversation
             async with channel.typing():
                 outcome = await asyncio.to_thread(self.responder.farewell, history)

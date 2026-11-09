@@ -28,6 +28,7 @@ _DISMISS_RE = re.compile(r"꺼1?져(?!\s*있)|꺼지셈|ㄲㅈ|이제\s*가라|�
 # so they only count when the message is addressed to the bot (its name used as a call, or a reply to it).
 _DISMISS_BROAD_RE = re.compile(
     r"나가\s?(?:있어|있으|있자|있을래|라|줘|주세요|봐|요)|나가\s?있|빠져(?!\s?있)|빠지(?:라|셈|렴|세요|줘)|조용히\s?(?:해|하셈|좀|하라)|"
+    r"(?:^|[\s,.~!])나가[\s~!.ㅋㅎ]*$|"  # a bare "이제 됐으니깐 나가"
     r"입\s?닥|닥쳐|그만\s?(?:해|하셈|하라|하자)|비켜|사라져|좀\s?나가|(?:저리|좀|잠깐)\s?가\s?있")
 
 

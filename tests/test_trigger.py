@@ -116,6 +116,13 @@ def test_a_reply_to_the_bot_without_its_name_counts_when_flagged_as_addressed():
     assert not _dismissed("점심 뭐먹냐", addressed=True)
 
 
+def test_a_bare_naga_counts_only_when_addressed():
+    assert _dismissed("어 이제 됐으니깐 나가", addressed=True)
+    assert _dismissed("나가 ㅋㅋ", addressed=True)
+    assert not _dismissed("어 이제 됐으니깐 나가")
+    assert not _dismissed("나가서 먹자", addressed=True)
+
+
 from bot.trigger import mentions_bot as _mentions, refers_to_real as _real
 
 
