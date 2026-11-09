@@ -43,6 +43,7 @@ from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
+from bot import factlearn
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
 from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
@@ -264,6 +265,8 @@ class YunsooBot(discord.Client):
         self._game_next: dict[str, float] = {}              # game -> when its patch list is read next
         self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
         self.learned_memes: LearnedMemes | None = None      # memes and slang picked up from those galleries
+        self.fact_state: factlearn.State | None = None      # where the chat-reading fact learner stopped
+        self.fact_pending: factlearn.Pending | None = None  # facts it found that a person still has to approve
         self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
         self._acct_pending: dict[tuple[int, int], tuple] = {}  # (channel, person) -> (game, asked at, how long): their next words are the nickname
         self._acct_asked: dict[tuple[int, str], float] = {}    # (person, game) -> when they were last asked on someone's behalf
@@ -313,6 +316,12 @@ class YunsooBot(discord.Client):
                     log.warning("%s patch note watch: %s", adapter.key, e)
                 except Exception:
                     log.exception("%s patch note watch failed", adapter.key)
+            if self.fact_state is not None and self.data.settings.get("fact_learning_enabled", True) and self.fact_state.due(time.time()):
+                self.fact_state.save(time.time())  # not again for hours, whatever happens
+                try:
+                    await self._learn_facts_from_chat()
+                except Exception:
+                    log.exception("learning facts from the chat failed")
             if self.learned_memes is not None and self.data.settings.get("meme_learning_enabled") and self.learned_memes.due():
                 self.learned_memes.last_run = time.time()  # not a second try for at least an hour, whatever happens
                 try:
@@ -333,6 +342,43 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("could not announce coupon %s", coupon.code)
             await asyncio.sleep(COUPON_POLL_S)
+
+    async def _learn_facts_from_chat(self) -> None:
+        """Read the recent chat once and keep what friends said about themselves (with proof); the rest waits for approval."""
+        complete = getattr(getattr(self.responder, "_provider", None), "complete", None)
+        people = getattr(self.data, "people", None)
+        if complete is None or self.facts is None or people is None:
+            return
+        roster = [n for n in people.names() if n != "우윤수"]  # the real 윤수 is written "우윤수(본체)" so the bot's own name is not mixed in
+        lines: list[factlearn.Line] = []
+        for ch_id in sorted(self.cfg.bot_channel_ids):
+            channel = self.get_channel(ch_id)
+            if channel is None or not hasattr(channel, "history"):
+                continue
+            msgs = [m async for m in channel.history(limit=factlearn.MAX_LINES)]
+            msgs.reverse()
+            seen = self.fact_state.last_ids.get(str(ch_id), 0)
+            if sum(1 for m in msgs if m.id > seen and not m.author.bot) < factlearn.MIN_NEW_MESSAGES:
+                continue  # nothing much was said since last time
+            lines += [factlearn.Line(m.author.id, self._name(m.author), _message_text(m), human=not m.author.bot) for m in msgs if _message_text(m)]
+            self.fact_state.last_ids[str(ch_id)] = msgs[-1].id
+        self.fact_state.save(time.time())
+        if not lines:
+            log.info("fact learning: not enough new chat")
+            return
+        known = list(self.facts.facts)
+        raw = await asyncio.to_thread(complete, factlearn.SYSTEM, factlearn.prompt_for(lines, roster, known), 1200)
+        found = factlearn.parse(raw, lines, roster, known, load_blocklist())
+        saved = waiting = 0
+        for f in found:
+            if f.about_self and await asyncio.to_thread(self.facts.add, f.fact):
+                self.data.facts = self.facts.facts
+                saved += 1
+                log.info("learned a fact from the chat: %s (%s: \"%s\")", f.fact, f.by, f.quote)
+            elif not f.about_self and self.fact_pending.add(f):
+                waiting += 1
+                log.info("fact waiting for approval: %s (%s: \"%s\")", f.fact, f.by, f.quote)
+        log.info("fact learning: read %d lines, %d facts offered, %d saved, %d waiting", len(lines), len(found), saved, waiting)
 
     def _learn_memes(self) -> None:
         """Once a day: collect what keeps coming up in the galleries' titles, ask one short LLM call which of it are memes, keep them."""
@@ -1281,6 +1327,8 @@ def main() -> None:
     bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory()]
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
     bot.accounts = GameAccounts(cfg.persona_dir / "game_accounts.json")
+    bot.fact_state = factlearn.State(cfg.persona_dir / "factlearn_state.json")
+    bot.fact_pending = factlearn.Pending(cfg.persona_dir / "facts_pending.json")
     bot.learned_memes = LearnedMemes(cfg.persona_dir / "learned_memes.json")
     memes_mod.set_learned(bot.learned_memes.as_memes())
     heroes_of = {a.key: a.heroes for a in bot.game_adapters}
