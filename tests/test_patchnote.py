@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from bot.er.news import NewsError, OfficialNews
-from bot.er.patchnote import MAX_CHUNKS, PatchNotes, PatchRequest, chunks, detect_patch_request, patch_day
+from bot.er.patchnote import PatchNotes, PatchRequest, detect_patch_request, patch_day
 
 TODAY = date(2026, 11, 9)
 
@@ -45,27 +45,6 @@ def test_versions_months_and_previous():
     assert ask("이리 패치노트").day is None
 
 
-# --- cutting for Discord -------------------------------------------------------
-
-def test_chunks_fit_discord_and_keep_lines_whole():
-    body = "\n".join(f"{i}번째 줄 " + "가" * 90 for i in range(60))
-    msgs = chunks("제목", "https://x/1", body)
-    assert msgs[0] == "**제목**\n<https://x/1>"
-    assert all(len(m) <= 2000 for m in msgs)
-    assert "\n".join(msgs[1:]).startswith("0번째 줄")
-
-
-def test_long_note_is_cut_with_a_link():
-    msgs = chunks("제목", "https://x/1", "\n".join("가" * 500 for _ in range(200)))
-    assert len(msgs) == MAX_CHUNKS + 2
-    assert msgs[-1].startswith("(길어서") and "https://x/1" in msgs[-1]
-
-
-def test_one_huge_line_is_split():
-    msgs = chunks("제목", "https://x/1", ("단어 " * 1500).strip())
-    assert all(len(m) <= 2000 for m in msgs)
-
-
 # --- finding the right note ----------------------------------------------------
 
 POSTS = [  # newest first, like the site: (id, title, created)
@@ -97,10 +76,11 @@ def make_notes(posts=POSTS, per_page=3):
 
 
 def test_latest_is_the_newest_regular_note_not_a_hotfix():
-    notes, _ = make_notes()
+    notes, calls = make_notes()
     r = notes.lookup(PatchRequest(), TODAY)
     assert r.post.id == 3924 and r.exact
-    assert r.messages[1] == "본문 3924"
+    assert r.messages == ["**2026.10.29 - 12.7 패치노트**\nhttps://site/3924"]   # the title and the link, no text
+    assert calls["article"] == 0                      # the article is never even fetched
 
 
 def test_previous_and_hotfix_flag():

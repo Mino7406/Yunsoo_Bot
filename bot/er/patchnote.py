@@ -1,5 +1,5 @@
-"""Eternal Return patch notes on request: "이리 패치노트 보여줘" shows the newest, "이리 10월 15일 패치노트" the one
-closest to that date (a patch version like "12.5 패치노트" works too). The text comes straight from the official site."""
+"""Eternal Return patch notes on request: "이리 패치노트 보여줘" gives the link to the newest, "이리 10월 15일 패치노트"
+the one closest to that date (a patch version like "12.5 패치노트" works too). Only the title and the official link are sent."""
 import re
 import time
 from dataclasses import dataclass
@@ -9,8 +9,6 @@ from bot.er.intent import _GAME_RE
 from bot.er.news import KST, NewsError, OfficialNews, Post
 
 MAX_PAGES = 12          # 15 posts a page: a few years back, never an endless crawl
-CHUNK_CHARS = 1900      # a Discord message holds 2000
-MAX_CHUNKS = 6          # ~11k characters: a whole normal patch note, then a link
 LIST_TTL_S = 600
 
 _PATCH_RE = re.compile(r"패치\s?노트|패치\s?내용|패치\s?내역|업데이트\s?(?:내용|내역|노트)|업뎃\s?(?:내용|내역|노트)")
@@ -105,31 +103,6 @@ def patch_day(post: Post) -> date:
     return post.day
 
 
-def chunks(title: str, url: str, body: str) -> list[str]:
-    """The note as Discord-sized messages: a title first, then whole lines up to the cap, then a link for the rest."""
-    pieces: list[str] = []
-    cur = ""
-    for line in body.split("\n"):
-        while len(line) > CHUNK_CHARS:  # a single huge line: split it at a space
-            at = line.rfind(" ", 0, CHUNK_CHARS)
-            at = at if at > 0 else CHUNK_CHARS
-            if cur:
-                pieces.append(cur)
-                cur = ""
-            pieces.append(line[:at])
-            line = line[at:].lstrip()
-        if cur and len(cur) + 1 + len(line) > CHUNK_CHARS:
-            pieces.append(cur)
-            cur = ""
-        cur = f"{cur}\n{line}" if cur else line
-    if cur:
-        pieces.append(cur)
-    out = [f"**{title}**\n<{url}>", *pieces[:MAX_CHUNKS]]
-    if len(pieces) > MAX_CHUNKS:
-        out.append(f"(길어서 여기까지. 나머지는 <{url}>)")
-    return out
-
-
 @dataclass(frozen=True)
 class PatchResult:
     post: Post
@@ -199,8 +172,7 @@ class PatchNotes:
         return self._result(best, exact)
 
     def _result(self, post: Post, exact: bool) -> PatchResult:
-        body = self._news.text(post.id)
-        return PatchResult(post, patch_day(post), exact, chunks(post.title, post.url, body))
+        return PatchResult(post, patch_day(post), exact, [f"**{post.title}**\n{post.url}"])  # just the link: Discord shows its preview
 
 
 def _version_of(post: Post) -> str | None:
