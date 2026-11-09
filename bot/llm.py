@@ -202,17 +202,20 @@ class ClaudeProvider:
             raise LLMUnavailable(str(e)) from e
         if resp.stop_reason == "refusal":
             raise LLMBlocked("refusal")
-        texts, source = [], None
+        texts, final, source = [], [], None
         for b in resp.content:
             btype = getattr(b, "type", "")
             if btype == "text":
                 texts.append(b.text)
+                final.append(b.text)
                 for c in getattr(b, "citations", None) or []:
                     source = source or getattr(c, "url", None)
-            elif btype == "web_search_tool_result" and source is None:
-                results = b.content if isinstance(getattr(b, "content", None), list) else []
-                source = next((getattr(r, "url", None) for r in results if getattr(r, "url", None)), None)
-        lines = [l.strip() for l in "".join(texts).splitlines() if l.strip()]
+            elif btype == "web_search_tool_result":
+                final = []  # whatever was said before/between searches ("검색해볼게") is not part of the answer
+                if source is None:
+                    results = b.content if isinstance(getattr(b, "content", None), list) else []
+                    source = next((getattr(r, "url", None) for r in results if getattr(r, "url", None)), None)
+        lines = [l.strip() for l in "".join(final or texts).splitlines() if l.strip()]
         if not lines:
             raise LLMBlocked("empty output")
         return SearchAnswer(lines[:MAX_MESSAGES], source)

@@ -292,3 +292,51 @@ def test_reaction_prefers_models_situational_pick_over_duck():
         r._data.settings.update(reaction_enabled=True, reaction_probability=1.0)
         ducks += r.respond(HIST).reaction == "🦆"
     assert ducks < 80   # was ~50%; a fitting pick should win most of the time
+
+
+class CaptureSearch(FakeSearch):
+    def search_answer(self, system, prompt, domains):
+        self.systems = getattr(self, "systems", []) + [system]
+        return super().search_answer(system, prompt, domains)
+
+
+def _game_history():
+    return [ChatLine("민호", "하이 윤수", "human", msg_id=1), ChatLine("윤수봇", "왜", "bot", msg_id=2),
+            ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True, msg_id=3)]
+
+
+def test_game_answer_speaks_with_the_persona_and_sees_the_conversation():
+    from bot.gameinfo import detect_info_question
+    from bot.llm import SearchAnswer
+    p = CaptureSearch(search=SearchAnswer(["이번 건 Icebind임"], None))
+    responder(p).answer_game(_game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
+    system, prompt = p.systems[0], p.search_calls[0][0]
+    assert "STYLE_GUIDE_TEXT" in system              # same voice as normal chat, not a bare instruction
+    assert "ㅇㅇ" in system                           # his real short replies
+    assert "검색해보니" in system and "금지" in system  # told not to narrate the lookup
+    assert "윤수봇(너): 왜" in prompt                 # bot lines are marked, so the answer continues the chat
+
+
+def test_game_answer_is_cleaned_to_plain_chat_lines():
+    from bot.gameinfo import detect_info_question
+    from bot.llm import SearchAnswer
+    raw = ["- **이번 업뎃은 Icebind임** https://x.example/a", "검색해보니 3월 패치라고 함", "2. 근데 별로임"]
+    p = FakeSearch(search=SearchAnswer(raw, None))
+    out = responder(p).answer_game(_game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
+    assert out.messages == ["이번 업뎃은 Icebind임", "3월 패치라고 함"]   # capped at two lines
+
+
+def test_game_answer_at_most_two_lines_and_no_duck_in_text():
+    from bot.gameinfo import detect_info_question
+    from bot.llm import SearchAnswer
+    raw = ["이번 업뎃은 Icebind임 🦆 추가된 건 많음", "핫픽스도 나옴", "다음은 12월임"]
+    out = responder(FakeSearch(search=SearchAnswer(raw, "https://namu.wiki/w/x"))).answer_game(
+        _game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
+    assert out.messages == ["이번 업뎃은 Icebind임 추가된 건 많음", "핫픽스도 나옴", "출처: <https://namu.wiki/w/x>"]
+
+
+def test_game_answer_drops_quoted_english_but_keeps_names():
+    from bot.responder import _plain_chat_line
+    assert _plain_chat_line("아비게일은 버프임Abigail is underperforming across most metrics. 확인해라") == "아비게일은 버프임 확인해라"
+    assert _plain_chat_line("다음은 Warframe: Tau (December 2026)임") == "다음은 Warframe: Tau (December 2026)임"
+    assert _plain_chat_line("Icebind 같이 들어옴") == "Icebind 같이 들어옴"

@@ -296,11 +296,10 @@ def _random_lines(data: PersonaData, rng: random.Random, n: int = N_RANDOM_LINES
     return picks
 
 
-def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
-                 farewell: bool = False, rng: random.Random | None = None) -> tuple[str, str]:
-    rng = rng or random.Random()
-    query = retrieval_query(history)
-    parts = [RULES, "[말투 설명서]\n" + data.style_guide.strip(),
+def voice_head(data: PersonaData, rng: random.Random) -> list[str]:
+    """Who 윤수 is and how he talks: style guide, his usual one-liners, taught facts, friends, random real lines.
+    Shared by normal chat and game-search answers so both sound like the same person."""
+    parts = ["[말투 설명서]\n" + data.style_guide.strip(),
              "[윤수가 실제로 제일 많이 쓴 한마디들]\n" + ", ".join(data.short_replies[:30])]
     if data.facts:
         parts.append("[친구들이 알려준 사실] — 친구들이 정정해 준 것. 무조건 이걸 따르고 다시 틀리지 마라\n"
@@ -312,6 +311,31 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if lines:
         parts.append("[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
                      + "\n".join(f"- {l}" for l in lines))
+    return parts
+
+
+def voice_tail(data: PersonaData, index: ExampleIndex, query: str) -> list[str]:
+    """Real 윤수 exchanges similar to what is being said now, and what friends said not to repeat."""
+    parts = []
+    examples = index.search(query)
+    if examples:
+        parts.append("[실제 윤수 대화 예시]\n" + "\n\n".join(_render_example(e) for e in examples))
+    if data.disliked:
+        parts.append("[친구들이 별로라고 한 네 답 — 이런 말이나 비슷한 말은 하지 마]\n"
+                     + "\n".join(f"- {t}" for t in data.disliked[-20:]))
+    return parts
+
+
+def render_history(history: list[ChatLine]) -> str:
+    """The chat as the model sees it: ▶ new lines, who is the bot / the real 윤수, #numbers."""
+    return "\n".join(_render_line(l, n) for n, l in enumerate(history, 1))
+
+
+def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
+                 farewell: bool = False, rng: random.Random | None = None) -> tuple[str, str]:
+    rng = rng or random.Random()
+    query = retrieval_query(history)
+    parts = [RULES, *voice_head(data, rng)]
     if data.settings.get("emoji_enabled", True) and data.emojis:
         shown = " ".join(e["emoji"] + (f"({EMOJI_HINTS[e['emoji']]})" if e["emoji"] in EMOJI_HINTS else "")
                          for e in data.emojis)
@@ -327,12 +351,7 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if liked and not farewell:
         parts.append("[친구들이 웃겼다고 한 네 답] — 이런 결로 받아치면 먹힌다 (그대로 베끼진 말고)\n"
                      + "\n\n".join(_render_example(e) for e in liked))
-    examples = index.search(query)
-    if examples:
-        parts.append("[실제 윤수 대화 예시]\n" + "\n\n".join(_render_example(e) for e in examples))
-    if data.disliked:
-        parts.append("[친구들이 별로라고 한 네 답 — 이런 말이나 비슷한 말은 하지 마]\n"
-                     + "\n".join(f"- {t}" for t in data.disliked[-20:]))
+    parts += voice_tail(data, index, query)
     if farewell:
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))
     system = "\n\n".join(parts)

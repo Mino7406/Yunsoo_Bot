@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, retrieval_query
+from bot.persona import (ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+                         retrieval_query, voice_head, voice_tail)
 from bot.trigger import is_invocation, strip_invocation
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
@@ -33,11 +34,24 @@ def pick_gif(gifs: dict[str, dict], query: str, rng: random.Random) -> str | Non
     return rng.choice([url for score, url in scored if score == best])
 
 
+_ENGLISH_QUOTE_RE = re.compile(r"(?:[A-Za-z'’-]+[ ]+){3,}[A-Za-z'’-]+[.,!?]*")  # 5+ English words in a row = a quoted patch note
+_BULLET_RE = re.compile(r"^\s*(?:[-*•>]|\d+[.)])\s+")
+_LOOKUP_TALK_RE = re.compile(r"^(?:검색\s?해\s?보니|찾아\s?보니|확인\s?해\s?보니|검색\s?결과)[,:]?\s*")
+
+
+def _plain_chat_line(text: str) -> str:
+    """A search answer line as a chat message: no links, markdown, list markers or 'I looked it up' preamble."""
+    text = _ENGLISH_QUOTE_RE.sub(" ", _URL_RE.sub("", text)).replace("**", "").replace("__", "").replace("`", "")
+    text = _BULLET_RE.sub("", text.strip())
+    return " ".join(_LOOKUP_TALK_RE.sub("", text).replace(_DUCK, " ").split())
+
+
 _DUCK = "🦆"
 _CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
 _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 3
+MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
 MAX_IMAGES = 3  # images per LLM call (cost)
 GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
 DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
@@ -165,19 +179,29 @@ class Responder:
             return self.respond(history)
         today = datetime.date.today().isoformat()
         game = f"게임: {q.game_name}\n" if q.game_name else ""
-        system = (
-            "너는 친구 우윤수처럼 말하는 디스코드 봇이다. 친구가 게임 정보를 물었다. 웹 검색으로 사실을 확인하고 답해라.\n"
+        head = (
+            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 게임 정보를 물었다. "
+            "웹 검색으로 사실을 확인하되, 답은 검색 결과를 읽어 주는 게 아니라 게임 잘 아는 친구가 채팅에서 툭 말해 주는 것처럼 해라.\n"
             f"오늘 날짜: {today}. 최신 정보를 찾아라.\n" + game +
+            "\n[검색]\n"
             "- 나무위키와 디시인사이드 해당 게임 갤러리 같은 한국 커뮤니티를 먼저 보고, 필요하면 공식 사이트로 확인해라.\n"
             "- 검색어는 한국어로 짧게 (예: 워프레임 토리드 빌드, 이터널리턴 1티어 실험체). site: 같은 연산자는 쓰지 마라.\n"
             "- 글 날짜를 꼭 봐라. 오늘 기준 1년 넘은 패치노트·빌드는 최신인 척 쓰지 마라. 최신 걸 못 찾으면 모른다고 해라.\n"
-            "- 1~2줄로만. 영어 원문 인용, 장황한 설명, 출처 외 링크 금지.\n"
-            "- 정보는 정확하게. 검색으로 확인 못 한 건 지어내지 말고 모른다고 해라.\n"
-            "- 말투는 윤수처럼 반말·음슴체로 무심하게, 1~3줄로 짧게. 존댓말·친절한 설명조·목록·마크다운 금지.\n"
+            "- 정보는 정확하게. 검색으로 확인 못 한 건 지어내지 마라.\n"
+            "\n[말하는 법] — 이게 제일 중요하다\n"
+            "- 검색 전후의 중간 멘트 없이 최종 답만 써라.\n"
+            "- 검색한 티를 내지 마라. '검색해보니', '찾아보니', '~에 따르면', '알려줄게', '정보는 다음과 같다' 같은 말 금지. 원래 알던 것처럼 말해라.\n"
+            "- 물은 것의 핵심(이름·수치·날짜) 하나만 툭. 한 줄은 40자 안팎, 많아야 2줄. 아는 걸 전부 쏟아내지 마라 — 더 궁금하면 친구가 또 물어본다.\n"
+            "- 목록·번호·마크다운·괄호 해설·영어 원문·🦆 금지.\n"
+            "- 앞 대화 흐름에 이어서 말해라. 윤수봇(너)이 한 말이 있으면 그 연장선으로 받아라. 질문한 사람 이름을 굳이 부르지 마라.\n"
+            "- 정보만 읽지 말고, 윤수식으로 짧게 한마디 얹어도 된다 (핀잔, 딴지, 고지식한 정정). 단, 정보보다 길면 안 된다.\n"
+            "- 확인 못 했으면 '그건 모르겠음'처럼 윤수답게 짧게 인정해라. 변명이나 사과는 하지 마라.\n"
+            "- 반말·음슴체, 무심하게. 존댓말·친절한 설명조 금지.\n"
             "- 출처 링크는 쓰지 마라 (따로 붙인다)."
         )
-        convo = "\n".join(f"{'▶ ' if l.new else ''}{l.author}: {l.text}" for l in history[-8:])
-        prompt = f"[최근 대화]\n{convo}\n\n▶ 질문에 답해라."
+        parts = [head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history))]
+        system = "\n\n".join(parts)
+        prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n▶ 새 메시지의 게임 질문에 윤수로서 답해라."
         self.stats["calls"] += 1
         try:
             ans = search(system, prompt, q.domains)
@@ -187,8 +211,7 @@ class Responder:
         except (LLMBlocked, LLMUnavailable) as e:
             log.warning("search failed, chatting instead: %s", e)
             return self.respond(history)
-        msgs = [_URL_RE.sub("", m).replace("**", "").strip() for m in ans.messages]
-        msgs = [m for m in msgs if m]
+        msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_SEARCH_LINES]
         if ans.source:
             msgs.append(f"출처: <{ans.source}>")
         return Outcome(msgs, None, False)

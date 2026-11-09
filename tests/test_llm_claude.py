@@ -124,3 +124,14 @@ def test_claude_describe_image_returns_short_caption():
 def test_claude_describe_image_failure_returns_empty():
     p, _ = provider(api_error(anthropic.BadRequestError, 400, "Could not fetch image"))
     assert p.describe_image("https://cdn.discordapp.com/x.png") == ""
+
+
+def test_claude_search_answer_drops_talk_before_the_search():
+    cite = SimpleNamespace(url="https://namu.wiki/w/x", title="t")
+    resp = SimpleNamespace(stop_reason="end_turn", content=[
+        SimpleNamespace(type="text", text="검색해볼게", citations=None),
+        SimpleNamespace(type="server_tool_use"),
+        SimpleNamespace(type="web_search_tool_result", content=[SimpleNamespace(type="web_search_result", url="https://namu.wiki/w/x")]),
+        SimpleNamespace(type="text", text="이번엔 이거임", citations=[cite])])
+    p, _ = provider(resp)
+    assert p.search_answer("sys", "q", domains=()).messages == ["이번엔 이거임"]
