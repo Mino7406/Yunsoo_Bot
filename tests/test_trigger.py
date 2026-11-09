@@ -131,3 +131,32 @@ def test_a_name_inside_a_sentence_is_not_always_a_call(text, expected):
 def test_the_real_person_is_recognised_in_a_message():
     assert _real("진짜 윤수씨 말로 직접 전하래") and _real("본체 윤수") and _real("진짜우윤수")
     assert not _real("윤수야 뭐해") and not _real("진짜 웃기네")
+
+
+@_pytest.mark.parametrize("text", [
+    "윤수씨는 진짜윤수 어떻게 생각해", "윤수씨는 뭐 좋아해", "윤수님은 어떻게 생각하세요", "윤수씨도 이리 해?", "엄윤수씨는 요즘 뭐함",
+    "윤수형은 워프 얼마나 했음", "야 윤수씨는 어떻게 생각해",
+])
+def test_name_plus_title_plus_topic_particle_and_a_question_is_asking_the_bot(text):
+    assert is_called(text), text
+    assert _mentions(text), text
+
+
+@_pytest.mark.parametrize("text", [
+    "윤수씨는 어제 롤하더라", "윤수씨가 어떻게 생각하는지 모름", "윤수는 안 왔냐", "윤수는 어제 뭐했냐", "윤수씨는 자는 중", "진짜 윤수씨는 어떻게 생각해",
+])
+def test_the_same_shape_without_a_question_or_about_someone_else_is_not_a_call(text):
+    assert not is_called(text), text
+
+
+def test_asking_the_bot_what_it_thinks_of_the_real_yunsoo_is_answered_not_skipped():
+    from bot.persona import ChatLine, ExampleIndex
+    from bot.llm import LLMReply
+    from bot.responder import Responder
+    from tests.test_persona import data
+    from tests.test_responder import Fake
+    import random
+    d = data()
+    r = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["본체? 워프에 미친 놈임"], None)), rng=random.Random(0))
+    h = [ChatLine("루마", "윤수씨는 진짜윤수 어떻게 생각해", "human", new=True, msg_id=1)]
+    assert r.respond(h).messages == ["본체? 워프에 미친 놈임"]                         # the text names the real 윤수, but it is asked of the bot

@@ -75,10 +75,16 @@ _CALL_START_RE = re.compile(rf"^\s*(?P<filler>(?:{_FILLER}[\s~!.,]*)*)(?P<name>{
 _CALL_END_RE = re.compile(rf"\S\s+(?P<name>{_ALL})(?P<voc>(?:씨|님|형|누나)?[야아]?)[~!?.,]*\s*$")
 # attached particles / titles mean the name is being talked ABOUT ("윤수가", "윤수한테", "윤수봇이")
 _ABOUT_RE = re.compile(rf"(?:{_ALL})(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나|처럼|보다|만|까지|부터|라고|라는)")
-_ASKING_RE = re.compile(r"뭐|왜|어디|언제|누구|어케|어떻게|있냐|없냐|자냐|하냐|했냐|이냐|냐\??$|니\??$|\?|봐봐|봐라|와봐|알려|말해|해봐|ㄱ$|ㄱㄱ|하셈|보셈|좀|그만|빠져|비켜|나가|조용히|닥쳐|사라져")
+_ASKING_RE = re.compile(r"뭐|왜|어디|언제|누구|어케|어떻게|있냐|없냐|자냐|하냐|했냐|이냐|냐\??$|니\??$|\?|봐봐|봐라|와봐|알려|말해|해봐|ㄱ$|ㄱㄱ|하셈|보셈|좀|그만|빠져|비켜|나가|조용히|닥쳐|사라져|생각|어때|어떠|얼마|몇")
 _PAST_RE = re.compile(r"어제|아까|저번|그때|예전|옛날|전에|했었|하더라|더라|했는데|하던")
 _DIRECT_MAX_REST = 14  # "윤수 뭐함" is to the bot; a long sentence after the name is usually about him
 _BOT_NAME_RE = re.compile(r"윤수봇(?![가-힣])(?!(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나))")
+
+
+# "윤수씨는 진짜윤수 어떻게 생각해": a name with a title and a topic particle, then a question = "and you, 윤수씨?" (said to the bot)
+_ABSENCE_RE = re.compile(r"안\s?왔|왔냐|어디\s?갔|없냐|있냐|자냐|안\s?옴|언제\s?와")  # asking whether someone is around: about him, not to him
+_TOPIC_CALL_RE = re.compile(
+    rf"^\s*(?:{_FILLER}[\s~!.,]*)*(?P<name>{_ALL})(?:씨|님|형|누나)(?:는|은|도)\s+(?P<rest>.+)$")
 
 
 def is_called(text: str, real_active: bool = False) -> bool:
@@ -91,6 +97,10 @@ def is_called(text: str, real_active: bool = False) -> bool:
         return True
     if real_active:
         return False
+    topic = _TOPIC_CALL_RE.match(text)
+    if (topic and _ASKING_RE.search(topic.group("rest")) and not _PAST_RE.search(topic.group("rest"))
+            and not _ABSENCE_RE.search(topic.group("rest"))):
+        return True
     m = _CALL_START_RE.match(text)
     if m:
         rest = text[m.end():].strip()
