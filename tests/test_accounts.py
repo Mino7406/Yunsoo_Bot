@@ -210,3 +210,15 @@ def test_every_way_of_asking_for_a_maple_name_is_understood():
     for t in ("오교굣 메이플 전적", "메이플 재밌음", "새로운 메이플 정보 알려줘", "요즘 메이플 전적 보여줘", "내 메이플 전적 해줘", "희건이 메이플 장비 보여줘"):
         assert q(t) is None or q(t).nick is None, t
     assert q("내 메이플 전투력 보여줘").people == [me] and q("희건이 메이플 장비 보여줘").people == [(1, "이희건")]
+
+
+def test_a_steam_profile_link_is_the_account_not_the_word_link():
+    from bot.games.accounts import detect_query, detect_teachings
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    t = "이게 내 스팀 프로필 링크야 :\nhttps://steamcommunity.com/id/20201541213/\n\n플레이타임이 가장 많은 게임을 알려줘. 가능하다면 이 사용자의 게임 플레이 성향을 보고서형식으로 작성해봐"
+    got = detect_teachings(t, me, roster, names)
+    assert [(x.person_id, x.game, x.account) for x in got] == [(2, "steam", "20201541213")]
+    rest = t.replace("20201541213", " ")                                         # what main.py asks after taking the account out
+    q = detect_query(rest, me, roster, names)
+    assert q is not None and q.game == "steam" and q.people == [me]               # and the same message asks for it
+    assert detect_teachings("희건이 스팀 링크 https://steamcommunity.com/id/abc 보여줘", me, roster, names) == []   # someone else's link is no teaching

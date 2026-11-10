@@ -36,7 +36,8 @@ _ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
 _RIOT_ID = r"[A-Za-z0-9가-힣_.\-][A-Za-z0-9가-힣_.\- ]{0,22}#[A-Za-z0-9]{2,6}"  # Riot IDs may hold spaces: "Hide on bush#KR1"
 _ID_ANY = rf"(?:{_RIOT_ID}|{_ID_CHARS})"
 _NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음",
-            "어떻게", "어떤", "무슨", "뭘", "누구", "누가", "왜", "언제", "어디서", "어느"}   # question words: "메이플 닉네임이 어떻게 ○○임" asks, it does not teach
+            "어떻게", "어떤", "무슨", "뭘", "누구", "누가", "왜", "언제", "어디서", "어느",
+            "링크", "주소", "프로필", "링크야", "주소야", "프로필링크", "아이디", "계정", "닉", "닉네임"}   # the word for an account is no account name   # question words: "메이플 닉네임이 어떻게 ○○임" asks, it does not teach
 _BARE_CHAT = {"잠시만", "잠깐", "잠만", "기다려", "기다려봐", "아니", "아니야", "응", "네", "넵", "ㅇㅋ", "ㅇㅇ", "ㄴㄴ", "노노", "그래", "맞아", "맞음", "고마워", "감사", "굿", "ㄳ", "근데", "그럼", "일단", "글쎄", "모름", "몰라요", "왜요", "뭐요", "없어요", "비밀임"}
 _BARE_ENDING = re.compile(r"(?:음|함|임|다|요|지|네|냐|까|해|줘|어|야|죠|니|나|군|듯|걸|데|서|면|고)$")
 _NICK_STOP = {"내", "니", "네", "너", "너의", "나", "제", "저", "윤수", "윤수봇", "엄윤수", "진짜", "본체", "요즘", "최근", "오늘", "혹시", "그럼", "일단", "이거", "그거", "다른", "내가", "니가", "네가",
@@ -190,6 +191,11 @@ def _steam_ref_in(text: str) -> str | None:
 def detect_teachings(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[Teaching]:
     """Everything a message teaches ("내 롤 닉은 A#KR1 이고 옵치는 B#1234"): each account once, in the order said. Falls back to the
     single-account forms (id first, "로 함") when the plain wording found none."""
+    link = _STEAM_URL.search(text)
+    if link and re.search(rf"{_SELF}\s*(?:스팀|[Ss]team)", text) and re.search(r"링크|주소|프로필|아이디|계정|id", text, re.I):
+        return [Teaching(speaker[0], speaker[1], "steam", link.group(1))]   # "이게 내 스팀 프로필 링크야: <link>": the id in the link is the account
+    if link and _ASKS_TO_SHOW.search(_STEAM_URL.sub(" ", text)):
+        return []   # a link handed over to look at ("희건이 스팀 링크 … 보여줘"), not an account to remember
     text = _STEAM_URL.sub(lambda m: m.group(1), text)   # "스팀 주소는 https://steamcommunity.com/id/gaben" = the id
     if _ER_RE.search(text):
         return []
