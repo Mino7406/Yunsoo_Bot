@@ -183,3 +183,11 @@ def test_a_maple_name_said_outright_is_looked_up_and_a_question_word_is_no_name(
     assert detect_query("내 메이플 전적 보여줘", me, roster, names).nick is None
     assert detect_query("희건이 메이플 전적 보여줘", me, roster, names).nick is None
     assert detect_teaching("메이플 닉네임이 어떻게 오교곳임", me, roster, names) is None
+
+
+def test_talk_about_maple_is_not_a_name_lookup():
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    for t in ("전적 이미지가 뭐야? 거기서 내 메이플 캐릭터의 레벨이나 전투력을 조회할 수 있어?", "메이플스토리 캐릭터도 정보나 전적 확인 가능해?"):
+        q = detect_query(t, me, roster, names)
+        assert q is None or q.nick is None, t
+    assert detect_query("오교굣 메이플 전적 보여줘", me, roster, names).nick == "오교굣"
