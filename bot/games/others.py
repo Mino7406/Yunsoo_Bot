@@ -126,6 +126,16 @@ class Warframe:
             return out
         return self._cache.get("weapons", DAY, load)
 
+    def weapon_name(self, unique: str) -> str | None:
+        """The Korean name of a weapon from its internal path ("/Lotus/Weapons/..."), for a player's profile."""
+        def load():
+            out = {}
+            for w in json.loads(self._get(f"{WF_API}/weapons?language=ko")):
+                if w.get("uniqueName") and w.get("name"):
+                    out[w["uniqueName"]] = w["name"].strip()
+            return out
+        return self._cache.get("weapon_names", DAY, load).get(unique)
+
     def heroes(self) -> list[str]:
         return [*self._frames(), *self._weapons()]
 

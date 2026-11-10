@@ -42,7 +42,8 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
+from bot.games import wfprofile
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import factlearn
 from bot import memes as memes_mod
@@ -1115,13 +1116,28 @@ class YunsooBot(discord.Client):
             if pend and time.time() - pend[1] > (pend[2] if len(pend) > 2 else ACCOUNT_ASK_S):
                 self._acct_pending.pop((channel_id, line.author_id), None)
                 pend = None
-            if pend:  # the answer to "롤 닉 뭐임"
+            if pend and str(pend[0]).startswith("wfid:"):  # the answer to "워프 코드 알려주셈": a 24-character code
+                _, pkey, pkind = (str(pend[0]).split(":") + ["warframe", "summary"])[:3]
+                code = detect_wf_code(text, speaker, roster, names, pending_key=pkey)
+                if code is not None:
+                    self._acct_pending.pop((channel_id, line.author_id), None)
+                    return await self._wf_save_and_show(code, pkind)
+            if pend and not str(pend[0]).startswith("wfid:"):  # the answer to "롤 닉 뭐임"
                 acc = parse_pending_answer(text)
                 if acc:
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
                     log.info("account learned after asking: %s %s", speaker[1], pend[0])
                     return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), await asyncio.to_thread(describe_account, speaker[1], platform_key(pend[0], text), acc)], None, False)
+            wf_code = detect_wf_code(text, speaker, roster, names)
+            if wf_code is not None:  # before the nickname teaching: "워프 아이디 <24자리>" is a code, not a nickname
+                return await self._wf_save_and_show(wf_code, "summary")
+            wf_req = detect_wf_stats(text, speaker, roster, names, chat_is_warframe=self._chat_is_warframe(history))
+            if wf_req is not None:
+                real = self.cfg.target_user_id
+                if real and _ABOUT_REAL.search(line.text):  # "니 워프 전적": the real 우윤수's own account
+                    wf_req = type(wf_req)([(real, names.get(real) or people.name_for(real, "우윤수"))], wf_req.key, wf_req.kind)
+                return await self._wf_stats(wf_req, channel_id, line.author_id)
             teaching = detect_teaching(text, speaker, roster, names)
             if teaching is not None:
                 changed = await asyncio.to_thread(self.accounts.learn, teaching)
@@ -1169,6 +1185,57 @@ class YunsooBot(discord.Client):
                             out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
                 return Outcome(out, None, False) if out else None
         return None
+
+    def _chat_is_warframe(self, history: list[ChatLine]) -> bool:
+        """Was the chat just about Warframe? (so "내 무기 사용 빈도 보여줘" needs no game name)"""
+        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
+        return getattr(context_adapter(before, self.game_adapters), "key", None) == "warframe"
+
+    def _wf_fetch_lines(self, key: str, code: str, kind: str) -> list[str]:
+        """The profile's lines for one account code. Never raises: a failure is a line saying so."""
+        try:
+            profile = wfprofile.fetch(code, key)
+        except wfprofile.ProfileError as e:
+            log.warning("warframe profile %s: %s", key, e)
+            return [wfprofile.error_line(e)]
+        except Exception:
+            log.exception("warframe profile crashed")
+            return [wfprofile.error_line(wfprofile.ProfileError("unavailable"))]
+        adapter = next((a for a in self.game_adapters if getattr(a, "key", None) == "warframe"), None)
+
+        def name_of(unique: str) -> str:
+            try:
+                return (adapter.weapon_name(unique) if adapter else None) or wfprofile.fallback_name(unique)
+            except Exception:
+                return wfprofile.fallback_name(unique)
+
+        return wfprofile.weapon_lines(profile, name_of) if kind == "weapons" else wfprofile.summary_lines(profile, name_of)
+
+    async def _wf_save_and_show(self, code, kind: str) -> Outcome:
+        await asyncio.to_thread(self.accounts.learn_id, code.person_id, code.person_name, code.key, code.code)
+        log.info("warframe code saved for %s (%s)", code.person_name, code.key)
+        out = [f"ㅇㅋ {code.person_name} {ACCOUNT_LABELS.get(code.key, code.key)} 코드 외웠음"]
+        out += await asyncio.to_thread(self._wf_fetch_lines, code.key, code.code, kind)
+        return Outcome(out, None, False)
+
+    async def _wf_stats(self, req, channel_id: int, author_id: int) -> Outcome:
+        """Someone's own Warframe numbers. If their code is not on file yet they are asked for it, and their next words are it."""
+        out: list[str] = []
+        for pid, pname in req.people:
+            ids = self.accounts.ids(pid)
+            keys = [req.key] if req.key in ids else ["warframe"] if "warframe" in ids and req.key != "warframe" else                 [k for k in WARFRAME_KEYS if k in ids] if req.key == "warframe" else []
+            if not keys:
+                label = ACCOUNT_LABELS.get(req.key, "워프")
+                self._acct_pending[(channel_id, pid)] = (f"wfid:{req.key}:{req.kind}", time.time(), ACCOUNT_ASK_FOR_OTHER_S if pid != author_id else ACCOUNT_ASK_S)
+                who = "" if pid == author_id else f"<@{pid}> "
+                out.append(f"{who}{label} 코드(24자리) 아직 모름. 알려주면 바로 뽑아줌 ('내 워프 코드는 ○○')")
+                continue
+            for k in keys:
+                lines = await asyncio.to_thread(self._wf_fetch_lines, k, ids[k], req.kind)
+                if len(keys) > 1:
+                    lines = [f"[{pname} {ACCOUNT_LABELS.get(k, k)}]", *lines]
+                out += lines
+        return Outcome(out, None, False)
 
     async def _answer_patch(self, req) -> Outcome:
         try:

@@ -215,6 +215,21 @@ class GameAccounts:
         self._save()
         return True
 
+    def learn_id(self, person_id: int, person_name: str, key: str, code: str) -> bool:
+        """Remember a Warframe account code (key = warframe / warframe_pc / warframe_mobile). False if it was already known."""
+        entry = self._data.setdefault(str(person_id), {"name": person_name, "accounts": {}})
+        entry["name"] = person_name
+        ids = entry.setdefault("ids", {})
+        code = code.lower()
+        if ids.get(key) == code:
+            return False
+        ids[key] = code
+        self._save()
+        return True
+
+    def ids(self, person_id: int) -> dict[str, str]:
+        return dict(self._data.get(str(person_id), {}).get("ids", {}))
+
     def accounts(self, person_id: int) -> dict[str, str]:
         return dict(self._data.get(str(person_id), {}).get("accounts", {}))
 
@@ -265,3 +280,67 @@ def describe(name: str, game: str, account: str, get=http_text) -> str:
         both = [profile_url("lol", account), profile_url("valorant", account)]
         return head + "\n" + "\n".join(f"<{u}>" for u in both if u)
     return head + (f"\n<{url}>" if url else "")
+
+
+# ------------------------------------------------------------------------------------------- Warframe account code + own numbers
+_WF_WORD = re.compile(r"워프레임|워프(?![가-힣])|와프(?![가-힣])|레후레임")
+_ID_HEX = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])")
+_WF_STAT = re.compile(r"전적|프로필|통계|무기|장비|사용\s?빈도|사용률|많이\s?(?:쓴|쓰|씀)|자주\s?(?:쓴|쓰|씀)|마스터리|(?<![A-Za-z])[Mm][Rr](?![A-Za-z])|랭크|플레이\s?시간|접속\s?시간|클리어|미션|킬\s?수|몇\s?시간")
+_WF_WEAPONS = re.compile(r"무기|사용\s?빈도|사용률|많이\s?(?:쓴|쓰|씀)|자주\s?(?:쓴|쓰|씀)|장비|주력")
+_WF_GENERAL = re.compile(r"올리는|올려|올릴|방법|어떻게|추천|파밍|공략|빌드|세팅|모드|드랍|언제|패치|이벤트|뭐가\s?좋|뭐\s?써야|리셋")
+
+
+@dataclass(frozen=True)
+class WfCode:
+    person_id: int
+    person_name: str
+    key: str      # warframe / warframe_pc / warframe_mobile
+    code: str
+
+
+@dataclass(frozen=True)
+class WfRequest:
+    people: list[tuple[int, str]]
+    key: str      # which account: warframe (any platform on file), warframe_pc, warframe_mobile
+    kind: str     # "weapons" or "summary"
+
+
+def _people_in(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[tuple[int, str]]:
+    people: list[tuple[int, str]] = []
+    for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text):
+        pid = roster.get(token) or roster.get(re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", token))
+        if pid is not None and (pid, names.get(pid, token)) not in people:
+            people.append((pid, names.get(pid, token)))
+    if re.search(rf"(?:^|\s){_SELF}(?![가-힣])", text) and speaker not in people:
+        people.insert(0, speaker)
+    return people
+
+
+def detect_wf_code(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], pending_key: str | None = None) -> WfCode | None:
+    """"내 워프 코드는 5f3a…(24자리)", "내 모바일 워프 id …", "종률이 워프 코드 …": a Warframe account code and whose it is.
+    `pending_key`: the bot just asked for it, so a bare code is the answer."""
+    m = _ID_HEX.search(text)
+    if not m or (pending_key is None and not _WF_WORD.search(text)):
+        return None
+    key = platform_key("warframe", text)
+    if pending_key and key == "warframe":
+        key = pending_key
+    people = _people_in(text.replace(m.group(0), " "), speaker, roster, names)
+    who = people[0] if people else speaker
+    return WfCode(who[0], who[1], key, m.group(0).lower())
+
+
+def detect_wf_stats(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], chat_is_warframe: bool = False) -> WfRequest | None:
+    """"내 워프 전적 보여줘", "종률이 워프 무기 사용 빈도", "내 모바일 워프 마스터리 몇임": a request for someone's own Warframe
+    numbers. General game questions ("마스터리 올리는 법") are not: they name no person and ask how."""
+    if _ER_RE.search(text) or not (_WF_WORD.search(text) or chat_is_warframe) or not _WF_STAT.search(text) or _WF_GENERAL.search(text):
+        return None
+    if not _SHOW.search(text) and not re.search(r"[?？]|뭐|몇|얼마|높|많", text):
+        return None
+    people = _people_in(text, speaker, roster, names)
+    if not people:
+        # no one named: the one asking. Only the chat is about Warframe, so it takes a clear ask for their own numbers
+        if not _WF_WORD.search(text) and not re.search(r"보유|전적|프로필|마스터리|플레이\s?시간|클리어|사용\s?빈도|사용률|많이\s?(?:쓴|쓰|씀)", text):
+            return None
+        people = [speaker]
+    return WfRequest(people[:3], platform_key("warframe", text), "weapons" if _WF_WEAPONS.search(text) else "summary")
