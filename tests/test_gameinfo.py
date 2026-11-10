@@ -129,7 +129,7 @@ def test_question_without_a_game_name_follows_the_chat_game():
 def test_saved_accounts_reach_the_prompt_and_no_fake_fetching():
     from bot.persona import ACCOUNTS_HEAD, RULES
     assert "다시 묻거나" in ACCOUNTS_HEAD
-    assert "뽑는 중" in RULES and "대신 조회" in RULES
+    assert "뽑는 중" in RULES and "대신 조회" in RULES and "조회 기능은 아직 없다" in RULES
 
 
 def test_warframe_mobile_and_pc_accounts_are_kept_apart():
