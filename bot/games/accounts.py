@@ -34,7 +34,11 @@ _SELF = r"(?:내|제|나|저|저의|나의|내가\s?쓰는|제가\s?쓰는)"
 _ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
 _RIOT_ID = r"[A-Za-z0-9가-힣_.\-][A-Za-z0-9가-힣_.\- ]{0,22}#[A-Za-z0-9]{2,6}"  # Riot IDs may hold spaces: "Hide on bush#KR1"
 _ID_ANY = rf"(?:{_RIOT_ID}|{_ID_CHARS})"
-_NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음"}
+_NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음",
+            "어떻게", "어떤", "무슨", "뭘", "누구", "누가", "왜", "언제", "어디서", "어느"}   # question words: "메이플 닉네임이 어떻게 ○○임" asks, it does not teach
+_BARE_CHAT = {"잠시만", "잠깐", "잠만", "기다려", "기다려봐", "아니", "아니야", "응", "네", "넵", "ㅇㅋ", "ㅇㅇ", "ㄴㄴ", "노노", "그래", "맞아", "맞음", "고마워", "감사", "굿", "ㄳ", "근데", "그럼", "일단", "글쎄", "모름", "몰라요", "왜요", "뭐요", "없어요", "비밀임"}
+_BARE_ENDING = re.compile(r"(?:음|함|임|다|요|지|네|냐|까|해|줘|어|야|죠|니|나|군|듯|걸|데|서|면|고)$")
+_NICK_STOP = {"내", "니", "네", "너", "너의", "나", "제", "저", "윤수", "윤수봇", "엄윤수", "진짜", "본체", "요즘", "최근", "오늘", "혹시", "그럼", "일단", "이거", "그거", "다른", "내가", "니가", "네가"}
 _SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘|좀|해봐|봐봐")
 _WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id")
 _ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑", "한테", "네", "내", "제"}
@@ -59,6 +63,7 @@ class Teaching:
 class Query:
     people: list[tuple[int, str]]   # (discord id, real name)
     game: str | None
+    nick: str | None = None         # "오교곳 메이플 전적": a public MapleStory name said outright, looked up without saving
 
 
 def _clean_account(raw: str) -> str | None:
@@ -93,12 +98,18 @@ def platform_key(game: str, text: str) -> str:
     return game
 
 
-def parse_pending_answer(text: str) -> str | None:
+def parse_pending_answer(text: str, bare_ok: bool = False) -> str | None:
     """The nickname in the reply to "워프레임 닉 뭐임": just the name ("Tenno7"), or a sentence around it ("닉네임은 Tenno7 야",
-    "내 워프레임 닉은 불꽃머리임"). A bare Korean word ("잠시만", "알겠음") is chat, not a name: Korean-only names need the wording."""
+    "내 워프레임 닉은 불꽃머리임"). A bare Korean word ("잠시만", "알겠음") is chat, not a name: Korean-only names need the wording,
+    unless the bot just asked (bare_ok) and the reply is one short word that does not read as chat ("오교곳")."""
     m = _ANSWER.match(text.strip())
     if not m:
         return None
+    if bare_ok and not m.group("word"):
+        word = m.group("id")
+        if (re.fullmatch(r"[가-힣]{2,12}", word) and word == text.strip().strip(".~!?ㅋㅎ ") and word not in _BARE_CHAT
+                and word not in _NOT_IDS and not _BARE_ENDING.search(word)):
+            return word
     acc = _clean_account(m.group("id"))
     if acc is None:
         return None
@@ -201,11 +212,33 @@ def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int],
     return None
 
 
+_NICK = r"[가-힣A-Za-z0-9_]{2,12}"
+_MAPLE_STATS = r"(?:전적|정보|캐릭터?|프로필|랭킹|랭크|레벨|스펙)"
+
+
+def _maple_nick_in(text: str, roster: dict[str, int]) -> str | None:
+    """"오교곳 메이플 전적 보여줘" / "메이플 오교곳 전적": a name that is not a friend, said right beside the game word."""
+    for rx in (rf"(?P<n>{_NICK})\s*(?:의\s*)?메이플(?:스토리)?\s*(?:닉\s*)?{_MAPLE_STATS}",
+               rf"메이플(?:스토리)?\s*(?:닉(?:네임)?\s*)?(?P<n>{_NICK})\s*(?:의\s*)?{_MAPLE_STATS}"):
+        for m in re.finditer(rx, text):
+            n = m.group("n")
+            if n in _NICK_STOP or n in _CONNECTORS or n in roster or n in _NOT_IDS or n in _BARE_CHAT or re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", n) in roster:
+                continue
+            if re.fullmatch(_MAPLE_STATS, n) or re.fullmatch(r"닉(?:네임)?|메이플(?:스토리)?|보여줘|알려줘", n):
+                continue
+            return n
+    return None
+
+
 def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> Query | None:
     """"종률이 메이플 보여줘", "내 롤 계정 뭐였지": whose account(s), and which game (None = every game on file)."""
     if _ER_RE.search(text) or not _SHOW.search(text) or not _WHAT.search(text):
         return None
     game = game_in(text)
+    if game == "maple":
+        nick = _maple_nick_in(text, roster)
+        if nick:
+            return Query([], game, nick)
     people: list[tuple[int, str]] = []
     for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text):
         pid = roster.get(token) or roster.get(re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", token))

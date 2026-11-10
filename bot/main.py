@@ -1123,7 +1123,7 @@ class YunsooBot(discord.Client):
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     return await self._wf_save_and_show(code, pkind)
             if pend and not str(pend[0]).startswith("wfid:"):  # the answer to "롤 닉 뭐임"
-                acc = parse_pending_answer(text)
+                acc = parse_pending_answer(text, bare_ok=True)   # the bot just asked: one short word ("오교곳") is the nick
                 if acc:
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
@@ -1158,6 +1158,9 @@ class YunsooBot(discord.Client):
             if query is not None and real and _ABOUT_REAL.search(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
                 query = Query([(real, names.get(real) or people.name_for(real, "우윤수"))], query.game)
+            if query is not None and query.nick:   # "오교곳 메이플 전적 보여줘": the ranking is public, no need to know whose it is
+                shown, pics = await self._show_account(query.nick, "maple", query.nick)
+                return Outcome([*learned_lines, *shown], None, False, files=pics)
             if query is not None:
                 out: list[str] = []
                 pics: list[tuple[str, bytes]] = []

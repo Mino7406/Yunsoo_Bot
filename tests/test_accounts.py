@@ -166,3 +166,20 @@ def test_stats_asked_in_many_phrasings(text, speaker):
 def test_a_chat_line_is_not_taken_for_an_account():
     assert detect_teaching("그거 내 롤 닉이야", _HEEGUN, _ROSTER, _NAMES) is None
     assert detect_teaching("철수 롤 닉 Foo123", _HEEGUN, _ROSTER, _NAMES) is None  # not a friend on the roster
+
+
+def test_a_bare_korean_nick_is_taken_only_right_after_the_bot_asked():
+    from bot.games.accounts import parse_pending_answer as p
+    assert p("오교곳") is None and p("오교곳", bare_ok=True) == "오교곳"
+    for chat in ("잠시만", "알겠음", "ㅇㅋ", "점심 뭐먹지", "뭐임", "아니야"):
+        assert p(chat, bare_ok=True) is None, chat
+
+
+def test_a_maple_name_said_outright_is_looked_up_and_a_question_word_is_no_name():
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    q = detect_query("오교곳 메이플 전적 보여줘", me, roster, names)
+    assert q is not None and q.nick == "오교곳"
+    assert detect_query("메이플 오교곳 전적 보여줘", me, roster, names).nick == "오교곳"
+    assert detect_query("내 메이플 전적 보여줘", me, roster, names).nick is None
+    assert detect_query("희건이 메이플 전적 보여줘", me, roster, names).nick is None
+    assert detect_teaching("메이플 닉네임이 어떻게 오교곳임", me, roster, names) is None
