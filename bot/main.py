@@ -42,7 +42,7 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import factlearn
 from bot import memes as memes_mod
@@ -1045,10 +1045,10 @@ class YunsooBot(discord.Client):
             log.exception("%s %s crashed", adapter.key, req.kind)
         return Outcome([self._rng.choice(("지금 못 불러옴. 사이트 터졌나", "그건 지금 안 열림", "나중에 다시 해보셈"))], None, False)
 
-    def _info_question(self, text: str):
+    def _info_question(self, text: str, context: list[str] | None = None):
         """A question about a game's terms. The game may only show through character names ("마커스 매그너스 맷돌 돌리기가
         뭔지알아?" is Eternal Return): two or more characters, or one that is not also an ordinary word, point to it."""
-        found = detect_info_question(text)
+        found = detect_info_question(text, context)
         if found is not None or self.charinfo is None or not _INFO_WORDS.search(text):
             return found
         names = [n for n in find_character_names(text, self.charinfo.names()) if n not in _ER_AMBIGUOUS]
@@ -1119,9 +1119,9 @@ class YunsooBot(discord.Client):
                 acc = parse_pending_answer(text)
                 if acc:
                     self._acct_pending.pop((channel_id, line.author_id), None)
-                    await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], pend[0], acc))
+                    await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
                     log.info("account learned after asking: %s %s", speaker[1], pend[0])
-                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), await asyncio.to_thread(describe_account, speaker[1], pend[0], acc)], None, False)
+                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), await asyncio.to_thread(describe_account, speaker[1], platform_key(pend[0], text), acc)], None, False)
             teaching = detect_teaching(text, speaker, roster, names)
             if teaching is not None:
                 changed = await asyncio.to_thread(self.accounts.learn, teaching)
@@ -1139,6 +1139,8 @@ class YunsooBot(discord.Client):
                 for pid, pname in query.people:
                     accs = self.accounts.accounts(pid)
                     games = [query.game] if query.game else list(accs)
+                    if query.game == "warframe":
+                        games = [g for g in WARFRAME_KEYS if g in accs] or ["warframe"]  # every platform on file
                     if query.game == "lol" and "lol" not in accs and "riot" in accs:
                         games = ["riot"]  # one Riot ID covers LoL and Valorant
                     if query.game == "valorant" and "valorant" not in accs and "riot" in accs:
@@ -1224,6 +1226,20 @@ class YunsooBot(discord.Client):
         log.info("ER %s for %s", req.view, [r.nickname for _, r in subjects])
         return await asyncio.to_thread(self.responder.answer_er, history, subjects)
 
+    def _know_accounts(self, history: list[ChatLine]) -> None:
+        """Tell the responder which game nicknames the people in this conversation already gave (so it never asks again)."""
+        know = getattr(self.responder, "know_accounts", None)
+        if know is None or self.accounts is None or self.data is None or getattr(self.data, "people", None) is None:
+            return
+        people, notes, seen = self.data.people, [], set()
+        for l in history:
+            if l.kind == "bot" or not l.author_id or l.author_id in seen:
+                continue
+            seen.add(l.author_id)
+            name = people.name_for(l.author_id, l.author)
+            notes += [f"{name} {ACCOUNT_LABELS.get(g, g)}: {a}" for g, a in self.accounts.accounts(l.author_id).items()]
+        know(notes)
+
     def _recall(self, channel_id: int) -> None:
         recall = getattr(self.responder, "recall", None)
         if recall is not None:
@@ -1264,7 +1280,9 @@ class YunsooBot(discord.Client):
             return
         history = await self._history(channel, frozenset(batch), session.start_id)
         new_texts = [l.text for l in history if l.new]
-        question = self._info_question(" ".join(strip_invocation(t) for t in new_texts))
+        self._know_accounts(history)
+        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
+        question = self._info_question(" ".join(strip_invocation(t) for t in new_texts), before)
         # a message right after the bot spoke is said to the bot, even without its name
         after_bot = {history[i].msg_id for i in range(1, len(history)) if history[i - 1].kind == "bot"}
         if any(is_dismissal(l.text, l.to_bot or l.msg_id in after_bot) for l in history if l.new and l.kind != "bot"):

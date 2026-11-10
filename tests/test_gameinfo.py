@@ -116,3 +116,35 @@ def test_you_addressed_to_the_bot_means_the_real_yunsoo_account():
 def test_persona_rules_spell_out_who_na_and_ni_mean():
     from bot.persona import RULES
     assert "나/내" in RULES and "니/네/너" in RULES
+
+
+def test_question_without_a_game_name_follows_the_chat_game():
+    ctx = ["프라임 파츠 보유 여부랑 아케인도 대충 보임", "워프레임 계정 연동 되나봄"]
+    q = detect_info_question("보유 무기 중 사용 빈도도 볼 수 있음?", ctx)
+    assert q and q.game == "warframe"
+    assert detect_info_question("보유 무기 중 사용 빈도도 볼 수 있음?") is None      # no chat game: nothing to search
+    assert detect_info_question("점심 뭐 먹음", ctx) is None                          # not an info question
+
+
+def test_saved_accounts_reach_the_prompt_and_no_fake_fetching():
+    from bot.persona import ACCOUNTS_HEAD, RULES
+    assert "다시 묻거나" in ACCOUNTS_HEAD
+    assert "뽑는 중" in RULES and "대신 조회" in RULES
+
+
+def test_warframe_mobile_and_pc_accounts_are_kept_apart():
+    from bot.games.accounts import detect_teaching, detect_query
+    sp, roster, names = (1, "철수"), {"철수": 1}, {1: "철수"}
+    assert detect_teaching("내 모바일 워프 닉은 Groovy7", sp, roster, names).game == "warframe_mobile"
+    assert detect_teaching("내 워프 pc 닉 _Groovy", sp, roster, names).game == "warframe_pc"
+    assert detect_teaching("내 워프레임 닉은 Tenno7", sp, roster, names).game == "warframe"
+    assert detect_query("내 모바일 워프 닉 뭐임", sp, roster, names).game == "warframe_mobile"
+    assert detect_query("내 워프 닉 뭐임", sp, roster, names).game == "warframe"
+
+
+def test_pending_warframe_answer_picks_the_platform():
+    from bot.games.accounts import parse_pending_answer, platform_key
+    assert parse_pending_answer("모바일 닉은 Groovy7") == "Groovy7"
+    assert platform_key("warframe", "모바일 닉은 Groovy7") == "warframe_mobile"
+    assert platform_key("warframe", "pc 닉 _Groovy") == "warframe_pc"
+    assert platform_key("warframe", "Tenno7") == "warframe" and platform_key("lol", "모바일") == "lol"

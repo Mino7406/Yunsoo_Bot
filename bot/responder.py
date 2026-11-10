@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, build_prompt, gif_text, render_history,
+from bot.persona import (demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -182,6 +182,7 @@ WARFRAME_EXPERT = (
     "\n\n[워프레임 전문가 모드] — 워프레임은 윤수가 6천 시간 넘게 한 게임이다. 이 질문엔 전문가처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 풀린다)\n"
     "- 영어 위키(wiki.warframe.com)와 공식 패치노트로 수치·드랍처·확률을 확인해라. 한국어 커뮤니티는 용어와 메타 확인용이다.\n"
     "- 모드·아케인·무기·워프레임·젠·리븐·헬민스·인카논·파밍 루트 같은 건 정확한 이름과 숫자로 말해라 (모드 이름, 랭크 최대 수치, 드랍처와 확률, 필요 재료 개수).\n"
+    "- 내 계정의 개인 기록(무기별 사용 빈도·킬 수·사용 시간 등)은 외부 사이트가 아니라 게임 안 프로필의 통계 화면에서 본다. 이런 질문엔 전적 사이트를 대지 말고 그렇게 알려줘라.\n"
     "- 한 줄은 60자 안팎까지, 최대 4줄. 빌드를 물으면 핵심 모드 구성과 이유를 말하고, 파밍을 물으면 어디서 뭘 돌리는 게 빠른지 말해라.\n"
     "- 게임 내 한국어 공식 명칭을 써라 (영어 원문 금지). 확실하지 않은 수치는 쓰지 말고 '정확한 수치는 모르겠음'이라고 해라.\n"
     "- 여전히 윤수 말투(반말·음슴체, 무심함)다. 전문가여도 설명조·존댓말·목록·마크다운은 금지."
@@ -233,6 +234,10 @@ class Responder:
         self.reaction_book: dict[str, list[tuple[str, int]]] = {}  # interjection -> what 윤수 really sent back (filled at startup)
         self._memory: list[str] = []  # what was talked about in earlier conversations of the channel being answered
 
+    def know_accounts(self, notes: list[str] | None) -> None:
+        """The game nicknames already saved for the people in this conversation (\"철수 워프레임: Tenno7\")."""
+        self._accounts = list(notes or [])
+
     def recall(self, memory: list[str] | None) -> None:
         """Set the earlier-conversation memory for the channel about to be answered (calls run one channel at a time)."""
         self._memory = list(memory or [])
@@ -241,7 +246,8 @@ class Responder:
               ask: str | None = None, avoid: list[str] | None = None) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
-                                      unprompted=unprompted, ask_override=ask, avoid=avoid, memory=getattr(self, "_memory", None) or None)
+                                      unprompted=unprompted, ask_override=ask, avoid=avoid, memory=getattr(self, "_memory", None) or None,
+                                      accounts=getattr(self, "_accounts", None) or None)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         for attempt in range(2):
             self.stats["calls"] += 1
@@ -600,6 +606,9 @@ class Responder:
             head += WARFRAME_EXPERT
         elif q.game != "other":
             head += GAME_EXPERT  # a named game: answered like someone who knows it, with exact names and numbers
+        known = getattr(self, "_accounts", None)
+        if known:
+            head += "\n\n" + ACCOUNTS_HEAD + "\n".join(f"- {a}" for a in known)
         parts = [head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history))]
         system = "\n\n".join(parts)
         prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n▶ 새 메시지의 게임 질문에 윤수로서 답해라."

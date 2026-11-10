@@ -41,6 +41,7 @@ _INFO_RE = re.compile(
     r"뭐임|뭐냐|뭐야|뭐 바뀜|뭐바뀜|뭐 나옴|언제|누구|어떻게|몇|어디|얼마|알려|정보|공략|티어|메타|패치|업뎃|업데이트|"
     r"신규|출시|시즌|빌드|추천|확률|드랍|드롭|파밍|위치|조합|스펙|이름|샘플|파티|짜\s?줘|짜\s?봐|구성|"
     r"얘기해|애기해|말해|설명|알아봐|모딩|모드|아케인|국룰|세팅|셋팅|정리|"
+    r"빈도|사용률|통계|볼\s?수\s?(?:있|없)|확인\s?(?:할|가능|되)|"
     r"뭔지|뭐지|뭔뜻|무슨\s?뜻|뜻이|뜻\s?알|무슨\s?소리|알아\s?[?？]|알아$|알아\s?ㅋ|아냐|아나\?|알고\s?있|아는\s?사람|들어봤")
 _SEARCH_RE = re.compile(r"검색|찾아봐|찾아 봐|찾아줘")
 # a game this table does not list, but asked about like one ("신작 게임 티어표 알려줘"): searched on the open web
@@ -69,13 +70,20 @@ def _mentions(text: str, keyword: str) -> bool:
     return re.search(r"(?:^|\s)" + re.escape(keyword), text) is not None
 
 
-def detect_info_question(text: str) -> InfoQuestion | None:
+def detect_info_question(text: str, context: list[str] | None = None) -> InfoQuestion | None:
+    """`context`: the lines said just before. A question that names no game ("보유 무기 중 사용 빈도도 볼 수 있음?") is about
+    the game the chat was just on."""
     text = text.strip()
     if not text:
         return None
     for key, game in GAMES.items():
         if any(_mentions(text, k) for k in game.keywords) and _INFO_RE.search(text):
             return InfoQuestion(key, game.name, game.domains)
+    if context and _INFO_RE.search(text) and re.search(r"[?？]|뭐|어떻게|있[음나냐어]|알려", text):
+        for prev in reversed(context):
+            for key, game in GAMES.items():
+                if any(_mentions(prev, k) for k in game.keywords):
+                    return InfoQuestion(key, game.name, game.domains)
     if _SEARCH_RE.search(text) or _FRESH_RE.search(text) or (_GAMEY_RE.search(text) and _INFO_RE.search(text)):
         return InfoQuestion("other", "", ())
     return None

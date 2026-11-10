@@ -11,6 +11,8 @@ from pathlib import Path
 from bot.er.intent import _GAME_RE as _ER_RE
 from bot.games.common import Cache, http_text
 
+WARFRAME_KEYS = ("warframe", "warframe_pc", "warframe_mobile")  # no platform said / PC / mobile: separate accounts since cross-save ended
+
 # game key -> (words that name its account, label)
 _TERMS: tuple[tuple[str, str, str], ...] = (
     ("overwatch", r"배틀\s?태그|배넷|배틀넷|(?:옵치|오버워치)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "옵치"),
@@ -18,10 +20,15 @@ _TERMS: tuple[tuple[str, str, str], ...] = (
     ("lol", r"롤\s?(?:닉네임|닉|계정|아이디|이름|네임|id)|소환사\s?(?:명|이름|닉)|리그\s?오브\s?레전드\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "롤"),
     ("valorant", r"발로(?:란트)?\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "발로란트"),
     ("maple", r"메이플(?:스토리)?\s?(?:닉네임|닉|계정|아이디|이름|네임|본캐|캐릭터|캐릭)|메이플\s?(?=[가-힣A-Za-z0-9_]{2,12}\s?(?:이야|임|이다|야|이에요)\b)", "메이플"),
+    ("warframe_mobile", r"(?:모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프 모바일"),
+    ("warframe_pc", r"(?:(?:[Pp][Cc]|피씨)\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?(?:[Pp][Cc]|피씨))\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프 PC"),
     ("warframe", r"(?:워프레임|워프|와프)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프레임"),
 )
 _GAME_WORDS = {"overwatch": r"옵치|오버워치|배틀\s?태그|배넷", "lol": r"롤(?![가-힣])|리그\s?오브(?:\s?레전드)?|소환사", "valorant": r"발로(?:란트)?(?![가-힣])",
-               "riot": r"라이엇", "maple": r"메이플", "warframe": r"워프레임|워프(?![가-힣])|와프(?![가-힣])"}
+               "riot": r"라이엇", "maple": r"메이플",
+               "warframe_mobile": r"모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일",
+               "warframe_pc": r"(?:[Pp][Cc]|피씨)\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?(?:[Pp][Cc]|피씨)",
+               "warframe": r"워프레임|워프(?![가-힣])|와프(?![가-힣])"}
 LABELS = {k: lab for k, _, lab in _TERMS}
 _SELF = r"(?:내|제|나|저|저의|나의|내가\s?쓰는|제가\s?쓰는)"
 _ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
@@ -72,8 +79,18 @@ def _clean_account(raw: str) -> str | None:
 
 
 _ANSWER = re.compile(
-    r"^(?:내\s*)?(?:(?:워프레임|워프|와프|롤|메이플스토리|메이플|발로란트|발로|옵치|오버워치|배틀\s?태그|라이엇)\s*)?"
-    r"(?P<word>닉네임|닉|아이디|계정|id)?\s*(?:은|는|이|가|:|=)?\s*(?P<id>[A-Za-z0-9가-힣_#.\-]{2,30})\s*(?:이에요|예요|이야|이다|임|야)?\s*[.~!?ㅋㅎ]*$", re.I)
+    r"^(?:내\s*)?(?:(?:모바일|[Pp][Cc]|피씨)\s*)?(?:(?:워프레임|워프|와프|롤|메이플스토리|메이플|발로란트|발로|옵치|오버워치|배틀\s?태그|라이엇)\s*)?"
+    r"(?:모바일|[Pp][Cc]|피씨)?\s*(?P<word>닉네임|닉|아이디|계정|id)?\s*(?:은|는|이|가|:|=)?\s*(?P<id>[A-Za-z0-9가-힣_#.\-]{2,30})\s*(?:이에요|예요|이야|이다|임|야)?\s*[.~!?ㅋㅎ]*$", re.I)
+
+
+def platform_key(game: str, text: str) -> str:
+    """"모바일 닉은 Foo" / "pc 닉 Foo" while a Warframe nick is being asked: which of the separate Warframe accounts it is."""
+    if game == "warframe":
+        if re.search(r"모바일", text):
+            return "warframe_mobile"
+        if re.search(r"(?<![A-Za-z])[Pp][Cc](?![A-Za-z])|피씨", text):
+            return "warframe_pc"
+    return game
 
 
 def parse_pending_answer(text: str) -> str | None:

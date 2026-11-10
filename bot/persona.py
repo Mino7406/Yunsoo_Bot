@@ -596,6 +596,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 핵심(이름·숫자·날짜·이유) 한두 개를 정확하게, 반말·음슴체로 1~2줄. 설명조·존댓말·목록은 쓰지 마라. 놀리는 한마디는 얹어도 되지만 정보보다 길면 안 된다.
 - 틀린 정보를 지어내는 게 제일 나쁘다. 확실하지 않으면 '정확히는 모르겠음'이라고 하고 아는 선까지만 말해라. 오늘 날짜·날씨·주가·환율·뉴스처럼 계속 바뀌는 건 모를 수 있다고 인정해라.
 - 계산(더하기·곱하기·퍼센트·단위 변환)은 틀리지 않게 천천히 계산해서 답만 말해라.
+- 지금 못 하는 일을 하는 척하지 마라. 친구 개인 계정의 게임 기록(워프레임 무기 사용 빈도·플레이 시간·마스터리, 전적 등)을 대신 조회하거나 '뽑는 중', '찾는 중', '가져오는 중', '잠깐만'이라고 말하지 마라. 그런 말을 하면 답이 안 오고 대화가 끊긴다. 못 하는 건 '그건 내가 못 봄, 게임 안 프로필 통계에서 보셈'처럼 바로 말하고 어디서 보는지만 알려줘라.
 
 [인터넷 밈]
 - 친구들은 인터넷 밈·유행어(어쩔티비, 안물안궁, 알빠노, 킹받네, 엄준식, 롤첩 등)를 자주 던진다. 뜻을 되묻지 마라('그게 뭐임' 금지). 아래 '[방금 말에 나온 인터넷 밈·유행어]'가 있으면 그 뜻대로 받아라.
@@ -641,6 +642,10 @@ def _random_lines(data: PersonaData, rng: random.Random, n: int = N_RANDOM_LINES
                 picks.append(r)
                 break
     return picks
+
+
+ACCOUNTS_HEAD = ("[이 대화 사람들이 이미 알려줘서 외우고 있는 게임 닉네임] — 이미 저장돼 있다. 닉네임을 다시 묻거나 '정확히 쳐라', "
+"'닉 오타 나면 못 찾는다' 같은 말을 하지 마라. 필요하면 이 닉네임을 그대로 말해라.\n")
 
 
 def voice_static(data: PersonaData) -> list[str]:
@@ -711,7 +716,8 @@ def render_history(history: list[ChatLine]) -> str:
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
                  farewell: bool = False, rng: random.Random | None = None,
                  unprompted: bool = False, ask_override: str | None = None,
-                 avoid: list[str] | None = None, memory: list[str] | None = None) -> tuple[str, str]:
+                 avoid: list[str] | None = None, memory: list[str] | None = None,
+                 accounts: list[str] | None = None) -> tuple[str, str]:
     rng = rng or random.Random()
     query = retrieval_query(history)
     curated = curated_examples_section()
@@ -749,6 +755,8 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[친구들끼리 실제로 주고받는 대화] — 친구들이 서로 말을 이어가는 방식, 요즘 화제, 유행어를 참고하는 용도다. "
                      "이건 윤수의 말이 아니다: 너는 윤수로서만 말해라.\n"
                      + "\n\n".join("\n".join(f"{l['author']}: {l['text']}" for l in s) for s in picks))
+    if accounts:
+        parts.append(ACCOUNTS_HEAD + "\n".join(f"- {a}" for a in accounts))
     if memory:
         parts.append("[지난번에 이 채널에서 나눈 얘기 — 네 기억] 위쪽 대화보다 전에 있었던 일이다. 지금 얘기와 이어지면 "
                      "'아까 ~라며', '어제 ~한다며'처럼 자연스럽게 꺼내도 된다 (억지로 꺼내진 마라, 없는 일을 지어내지도 마라)\n"
