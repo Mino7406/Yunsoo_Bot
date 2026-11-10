@@ -25,6 +25,8 @@ MAX_EMOJIS = 20
 
 def load_blocklist(path: Path = HERE / "blocklist.txt") -> list[str]:
     words = []
+    if not path.exists():  # the list is kept out of git; no file means no filter
+        return words
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
