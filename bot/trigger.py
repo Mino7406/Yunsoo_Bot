@@ -3,17 +3,18 @@ import re
 
 NICKNAMES: tuple[str, ...] = ("엄윤수", "우윤수", "윤수봇", "윤수")
 
-_INVOKE_RE = re.compile(r"^\s*하이[\s~!.,]*(?:" + "|".join(NICKNAMES) + ")")
+_INVOKE_RE = re.compile(r"^[ \t]*하이[\s~!.,]*(?:" + "|".join(NICKNAMES) + ")", re.M)   # on any line: a question, a line break, then "하이 엄윤수, 부탁" is a call too
 
 
 def is_invocation(text: str) -> bool:
-    return bool(_INVOKE_RE.match(text))
+    return bool(_INVOKE_RE.search(text))
 
 
 def strip_invocation(text: str) -> str:
     """'하이 엄윤수 점심 뭐먹냐' / '윤수야 점심 뭐먹냐' / '야 윤수봇 뭐함' -> the part after the calling."""
     if is_invocation(text):
-        return _INVOKE_RE.sub("", text, count=1).lstrip(" ~!.,야아")
+        out = _INVOKE_RE.sub("", text, count=1)
+        return re.sub(r"(?m)^[ \t~!.,]+", "", out).lstrip(" ~!.,야아")   # (also the ", " left at the start of a line the call stood on)
     m = _CALL_START_RE.match(text)
     if m:
         return text[m.end():].lstrip(" ~!.,")

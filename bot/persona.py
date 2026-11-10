@@ -812,7 +812,14 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                "소재도 매번 달라야 한다 (게임 하자는 말로만 쏠리지 마라).")
     else:
         ask = "▶ 새 메시지에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
-        if any(l.new and is_called(l.text) for l in history):
+        called = [l for l in history if l.new and is_called(l.text)]
+        said = [strip_invocation(l.text).strip(" ~!.,?") for l in called]
+        if called and any(len(s) >= 4 for s in said):
+            # "하이 엄윤수, <질문/부탁>": the call is only how they got his attention, the point is what they asked
+            ask = ("누가 '하이 윤수'처럼 너를 불러서 바로 무언가를 묻거나 시켰다. 부르는 말에는 대꾸하지 마라: '왜 날 부름', '왜' 같은 인사만 하고 끝내면 "
+                   "안 된다. 그 뒤에 한 질문·부탁·명령에 윤수답게 제대로 답해라 (알면 정확하게, 모르면 모른다고, 못 하는 건 못 한다고, 1~3줄). "
+                   "이상한 요구나 떠보는 질문이면 눈치껏 받아치되 대꾸는 반드시 해라.\n" + ask)
+        elif called:
             ask = ("누가 '하이 윤수'처럼 너를 불렀다. 한 줄로 귀찮은 듯 툭 받아쳐라 (바로 작별하지 말 것). 이런 느낌: "
                    "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
                    "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)

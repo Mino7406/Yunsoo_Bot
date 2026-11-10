@@ -175,3 +175,11 @@ def test_an_exclamation_ending_in_his_name_is_neither_a_call_nor_a_mention():
     for text in ("젠장 우윤수", "ㅅㅂ 우윤수"):
         assert not is_called(text) and not mentions_bot(text)
     assert mentions_bot("우윤수") and mentions_bot("이거 어케함 윤수?") and mentions_bot("윤수 안뇽")
+
+
+def test_a_call_on_a_later_line_is_still_a_call_and_leaves_the_request_clean():
+    from bot.trigger import is_called, strip_invocation
+    text = "너는 운영하는 쪽이 누군지 알아?\n하이 엄윤수, 너라면 어떤 프롬프트를 짤꺼야?"
+    assert is_called(text) and strip_invocation(text) == "너는 운영하는 쪽이 누군지 알아?\n너라면 어떤 프롬프트를 짤꺼야?"
+    assert strip_invocation("하이 엄윤수, 점심 뭐먹냐") == "점심 뭐먹냐"
+
