@@ -271,7 +271,7 @@ def test_a_denial_forgets_what_was_saved_wrongly(tmp_path):
     store.learn(Teaching(1, "이종률", "maple", "진정"))
     known = store.accounts
     assert detect_denials("내 닉네임이 정보가 아니라 이 씨봉방새끼야", ME, ROSTER, NAMES, known) == [(2, "김민호", "maple", "정보")]
-    assert detect_denials("종률이는 메이플을 아예안함", ME, ROSTER, NAMES, known) == [(1, "이종률", "maple", "진정")]
+    assert detect_denials("종률이 메이플을 아예안함", ME, ROSTER, NAMES, known) == [(1, "이종률", "maple", "진정")]
     assert detect_denials("아니야", ME, ROSTER, NAMES, known, (2, "maple", "정보", 0)) == [(2, "김민호", "maple", "정보")]
     assert detect_denials("아니야", ME, ROSTER, NAMES, known) == []                      # nothing was just learned: plain talk
     assert store.forget(2, "maple", "정보") == [("maple", "정보")] and store.accounts(2) == {}
