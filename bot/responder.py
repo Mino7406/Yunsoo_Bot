@@ -217,6 +217,19 @@ def is_empty_agreement(messages: list[str]) -> bool:
     return bool(messages) and all(_EMPTY_AGREEMENT_RE.match(m) for m in messages)
 
 
+_STICKER_ASK_RE = re.compile(r"(?:스티커|[가-힣]{1,6}콘)")
+_STICKER_VERB_RE = re.compile(r"(?:달아|붙여|보내|써|쓰|올려|날려|줘|주라|줄래|해라)")
+
+
+def sticker_request(history: list[ChatLine]) -> str | None:
+    """The text of a friend's message asking the bot to send a sticker ("윤수봇 잘자콘 달아줘"), else None."""
+    for l in reversed([l for l in history if l.new and l.kind != "bot"]):
+        t = _STICKER_ONLY_RE.sub("", l.text or "")
+        if t.strip() and _STICKER_ASK_RE.search(t) and _STICKER_VERB_RE.search(t):
+            return t
+    return None
+
+
 def sticker_only_turn(history: list[ChatLine]) -> bool:
     """What the friends just sent is only stickers (no words): the natural answer is a sticker too."""
     new = [l for l in history if l.new and l.kind != "bot"]
@@ -329,6 +342,13 @@ class Responder:
         names = list(getattr(self._data, "sticker_names", []) or [])
         if not s.get("sticker_enabled", True) or not names:
             return None
+        asked = sticker_request(history)
+        if asked is not None:  # "잘자콘 달아줘": a friend asked for one by name, so it always goes out (never just "달아줌" in words)
+            if name in names:
+                return name
+            text = re.sub(r"\s+", "", asked)
+            hit = [n for n in names if (k := re.sub(r"(스티커|콘)$|\s+", "", n)) and k in text]
+            return max(hit, key=len) if hit else self._rng.choice(names)
         if sticker_only_turn(history):
             if self._rng.random() >= float(s.get("sticker_reply_probability", 0.5)):
                 return None

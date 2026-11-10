@@ -79,6 +79,15 @@ def test_a_friends_sticker_is_answered_with_a_sticker_much_more_readily():
     assert r.respond(say("[스티커:꺼져라]")).sticker in NAMES
 
 
+def test_asking_for_a_sticker_always_gets_it_even_at_zero_probability():
+    from bot.responder import sticker_request
+    assert sticker_request(say("윤수봇 잘자콘 달아줘")) and not sticker_request(say("잘자콘 귀엽다")) and not sticker_request(say("[스티커:잘자]"))
+    out = make(LLMReply(True, ["ㅇㅋ 잘자콘 달아줌"], None), probability=0.0).respond(say("윤수봇 잘자콘 달아줘"))
+    assert out.sticker == "잘자" and out.messages == []                       # the one named in the request, not a random one
+    out = make(LLMReply(True, ["ㅇㅋ"], None), probability=0.0, enabled=False).respond(say("윤수봇 잘자콘 달아줘"))
+    assert out.sticker is None                                                  # the switch still wins
+
+
 def test_the_model_is_told_which_stickers_exist():
     d = data()
     d.sticker_names = list(NAMES)
