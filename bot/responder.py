@@ -419,7 +419,7 @@ class Responder:
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         if not r.reply:
-            aimed = any(l.new and l.to_bot for l in history)
+            aimed = any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) for l in history)  # called by name counts too
             if aimed and self._data.settings.get("emoji_enabled", True):
                 # said to the bot but nothing worth saying back: 윤수's lone 🦆 instead of silence
                 return Outcome([_DUCK], None, False, self._reply_target(r, history), None, r.learn)
