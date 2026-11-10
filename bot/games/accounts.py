@@ -38,7 +38,7 @@ _ID_ANY = rf"(?:{_RIOT_ID}|{_ID_CHARS})"
 _NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음",
             "어떻게", "어떤", "무슨", "뭘", "누구", "누가", "왜", "언제", "어디서", "어느",
             "링크", "주소", "프로필", "링크야", "주소야", "프로필링크", "아이디", "계정", "닉", "닉네임"}   # the word for an account is no account name   # question words: "메이플 닉네임이 어떻게 ○○임" asks, it does not teach
-_BARE_CHAT = {"잠시만", "잠깐", "잠만", "기다려", "기다려봐", "아니", "아니야", "응", "네", "넵", "ㅇㅋ", "ㅇㅇ", "ㄴㄴ", "노노", "그래", "맞아", "맞음", "고마워", "감사", "굿", "ㄳ", "근데", "그럼", "일단", "글쎄", "모름", "몰라요", "왜요", "뭐요", "없어요", "비밀임"}
+_BARE_CHAT = {"잠시만", "잠깐", "잠만", "기다려", "기다려봐", "아니", "아니야", "응", "네", "넵", "ㅇㅋ", "ㅇㅇ", "ㄴㄴ", "노노", "그래", "맞아", "맞음", "고마워", "감사", "진정", "멈춰", "그만", "안함", "안해", "아예", "굿", "ㄳ", "근데", "그럼", "일단", "글쎄", "모름", "몰라요", "왜요", "뭐요", "없어요", "비밀임"}
 _BARE_ENDING = re.compile(r"(?:음|함|임|다|요|지|네|냐|까|해|줘|어|야|죠|니|나|군|듯|걸|데|서|면|고)$")
 _NICK_STOP = {"내", "니", "네", "너", "너의", "나", "제", "저", "윤수", "윤수봇", "엄윤수", "진짜", "본체", "요즘", "최근", "오늘", "혹시", "그럼", "일단", "이거", "그거", "다른", "내가", "니가", "네가",
               "캐릭터", "캐릭", "본캐", "부캐", "이미지", "전적", "정보", "레벨", "전투력", "스펙", "랭킹", "랭크", "프로필", "이름", "닉네임", "거기", "여기", "걔", "그분", "누구", "뭐"}
@@ -73,6 +73,16 @@ class Query:
     nick: str | None = None         # "오교곳 메이플 전적": a public MapleStory name said outright, looked up without saving
 
 
+# what a request is made of, never an account: "내 메이플 캐릭터 조회해줘" (조회해줘), "내 메이플 캐릭터 정보 알려줘" (정보)
+_REQUEST_WORD = re.compile(r"^(?:조회|검색|확인|보여|알려|찾아|출력|뽑아|띄워|가르쳐|궁금)\S{0,4}$|(?:해줘|해봐|봐줘|봐봐|해주세요|해줄래)$")
+_STAT_WORD = re.compile(r"(?:전적|정보|캐릭터?|프로필|랭킹|랭크|레벨|스펙|능력치|스탯|장비|템|아이템|세트|심볼|인기도|전투력|유니온|무릉(?:도장)?|헥사|스타포스|어빌리티|"
+                        r"본캐|부캐|닉네임|닉|계정|아이디|이름|네임|링크|주소)(?:이|가|은|는|을|를|좀)?")
+
+
+def _is_request_word(acc: str) -> bool:
+    return bool(_REQUEST_WORD.search(acc) or _STAT_WORD.fullmatch(acc))
+
+
 def _clean_account(raw: str) -> str | None:
     strip = " .,~!?'\"“”‘’()[]"
     acc = raw.strip(strip)
@@ -85,7 +95,7 @@ def _clean_account(raw: str) -> str | None:
                 acc = acc[:-len(ending)]
                 break
     acc = acc.strip(strip)
-    if len(acc) < 2 or acc in _NOT_IDS or acc in ("이", "그", "저"):
+    if len(acc) < 2 or acc in _NOT_IDS or acc in ("이", "그", "저") or _is_request_word(acc):
         return None
     return acc
 
@@ -192,7 +202,29 @@ def _steam_ref_in(text: str) -> str | None:
     return None
 
 
-def detect_teachings(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[Teaching]:
+_NAME_APART = re.compile(rf"(?:^|\s)(?P<who>\S+?)?\s*(?P<term>닉네임|닉|캐릭터|캐릭|본캐)\s*(?:은|는|이|가|:|=)\s*(?P<id>{_ID_CHARS})")
+
+
+def _name_apart(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], game: str | None) -> Teaching | None:
+    """The game is said in one place and the name in another: "내 메이플 캐릭터 조회해줘 닉네임은 반마겸상안함 이야", or (the chat just
+    being about that game) "내 캐릭터는 반마겸상안함이야". Only the speaker's own or a friend's by name."""
+    if game is None:
+        return None
+    for m in _NAME_APART.finditer(text):
+        raw = m.group("who")
+        if raw and (raw in _CONNECTORS or raw in _BARE_CHAT or _REQUEST_WORD.search(raw)):
+            raw = None   # "조회해줘 닉네임은 ○○": the word before it is the end of the request, not an owner
+        who = _find_person(raw, speaker, roster, names) if raw else speaker
+        raw_id = m.group("id")
+        if raw_id.endswith("이야") and len(raw_id) >= 5 and _has_batchim(raw_id[-3]):
+            raw_id = raw_id[:-2]   # "반마겸상안함이야": after a final consonant it is 이야, not a name that ends in 이
+        acc = _clean_account(raw_id)
+        if who and acc and not re.search(r"뭐|어디|알려|보여", m.group("id")):
+            return Teaching(who[0], who[1], game, acc)
+    return None
+
+
+def detect_teachings(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], chat_game: str | None = None) -> list[Teaching]:
     """Everything a message teaches ("내 롤 닉은 A#KR1 이고 옵치는 B#1234"): each account once, in the order said. Falls back to the
     single-account forms (id first, "로 함") when the plain wording found none."""
     link = _STEAM_URL.search(text)
@@ -210,7 +242,7 @@ def detect_teachings(text: str, speaker: tuple[int, str], roster: dict[str, int]
             result.append(t)
     if result:
         return result
-    one = detect_teaching(text, speaker, roster, names)
+    one = detect_teaching(text, speaker, roster, names) or _name_apart(text, speaker, roster, names, game_in(text) or chat_game)
     return [one] if one else []
 
 

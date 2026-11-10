@@ -90,3 +90,9 @@ def test_the_internet_as_a_whole_and_google_searches():
     feed = ("<rss><channel><title>Daily Search Trends</title><item><title>정지선</title><ht:approx_traffic>2000+</ht:approx_traffic></item>"
             "<item><title>lg전자</title><ht:approx_traffic>500+</ht:approx_traffic></item></channel></rss>")
     assert google_trends(lambda url: feed) == [("정지선", "2000+"), ("lg전자", "500+")]   # the feed's own title is not a search
+
+
+def test_a_search_result_showing_up_is_no_trend_question():
+    # real chat: "환산 주스탯에 내가 검색해도 진작에 뜨고 …" in a maple chat got the 메갤 gallery's posts as an answer
+    assert detect_trend_request("환산 주스탯에 내가 검색해도 진작에 뜨고 분석도 다했겠다 느려터진 구세대 ai같으니라고", "maple") is None
+    assert detect_trend_request("요즘 뜨고 있는 거 뭐임", "maple") == ["maple"]

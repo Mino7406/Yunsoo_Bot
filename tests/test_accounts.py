@@ -232,3 +232,33 @@ def test_talk_about_what_the_bot_did_is_no_request_even_while_the_chat_is_on_war
     assert detect_wf_stats("내 프로필 보여줘", me, roster, names, chat_is_warframe=True) is not None          # a plain ask while the chat is on Warframe still works
     assert detect_wf_stats("내 메이플 프로필 보여줘", me, roster, names, chat_is_warframe=True) is None         # but not when it names another game
     assert detect_query("내 스팀 플레이타임 보여줘", me, roster, names).game == "steam"
+
+
+def test_a_request_word_is_never_saved_as_the_name():
+    # real chat: "내 메이플 캐릭터 조회해줘" saved 조회해줘 and "내 메이플 캐릭터 정보 알려줘" saved 정보 as the nickname
+    from bot.games.accounts import detect_teachings
+    for text in ("내 메이플 캐릭터 조회해줘 ㅠㅠ", "내 메이플 캐릭터 정보 알려줘", "내 메이플 캐릭터 전적 보여줘", "내 메이플 캐릭터 조회해줘"):
+        assert detect_teachings(text, ME, ROSTER, NAMES) == []
+        assert detect_query(text, ME, ROSTER, NAMES) == Query([ME], "maple")
+
+
+def test_the_nickname_said_after_the_request_is_taught_and_looked_up():
+    from bot.games.accounts import detect_teachings
+    text = "내 메이플 캐릭터 조회해줘 닉네임은 반마겸상안함 이야"
+    assert detect_teachings(text, ME, ROSTER, NAMES) == [Teaching(2, "김민호", "maple", "반마겸상안함")]
+
+
+def test_a_correction_in_a_maple_chat_teaches_the_new_name():
+    from bot.games.accounts import detect_teachings
+    text = "내 닉네임이 정보가 아니라 이 씨봉방새끼야 내 캐릭터는 반마겸상안함이야 다시."
+    assert detect_teachings(text, ME, ROSTER, NAMES) == []                                # no game said, the chat unknown: nothing
+    assert detect_teachings(text, ME, ROSTER, NAMES, "maple") == [Teaching(2, "김민호", "maple", "반마겸상안함")]
+
+
+def test_calm_down_is_not_the_answer_to_a_nick_question():
+    # real chat: a friend pinged about a lookup he never asked for said "진정" and it was saved as his MapleStory name
+    from bot.games.accounts import parse_pending_answer
+    for word in ("진정", "진정해", "안함", "아예안함"):
+        assert parse_pending_answer(word, bare_ok=True) is None
+    assert parse_pending_answer("오교곳", bare_ok=True) == "오교곳"
+    assert parse_pending_answer("진정", bare_ok=False) is None

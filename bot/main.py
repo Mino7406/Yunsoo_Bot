@@ -1149,7 +1149,9 @@ class YunsooBot(discord.Client):
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     return await self._wf_save_and_show(code, pkind)
             if pend and not str(pend[0]).startswith("wfid:"):  # the answer to "롤 닉 뭐임"
-                acc = parse_pending_answer(text, bare_ok=True)   # the bot just asked: one short word ("오교곳") is the nick
+                # the bot just asked the speaker: one short word ("오교곳") is the nick. Asked on someone's behalf (a friend pinged
+                # about a lookup he never requested) a bare word is just chat ("진정" = calm down), so it takes the wording ("내 닉은 ○○")
+                acc = parse_pending_answer(text, bare_ok=len(pend) < 3 or pend[2] <= ACCOUNT_ASK_S)
                 if acc:
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
@@ -1170,7 +1172,8 @@ class YunsooBot(discord.Client):
                 return await self._wf_stats(wf_req, channel_id, line.author_id)
             learned_lines: list[str] = []
             qtext = text
-            for teaching in detect_teachings(text, speaker, roster, names):
+            chat_game = "maple" if any("메이플" in l.text for l in history[-8:]) else None   # "내 캐릭터는 ○○이야" in a chat about MapleStory
+            for teaching in detect_teachings(text, speaker, roster, names, chat_game):
                 changed = await asyncio.to_thread(self.accounts.learn, teaching)
                 if teaching.person_id is not None:
                     log.info("account %s: %s %s -> %s", "learned" if changed else "already known", teaching.person_name, teaching.game, teaching.account)
