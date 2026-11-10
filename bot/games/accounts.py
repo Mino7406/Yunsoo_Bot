@@ -332,6 +332,41 @@ def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], na
     return Query(people[:3], game)
 
 
+_DENY = r"(?:아니(?!\s?[?？]$)|아냐|아님|틀렸|잘못)"
+_BARE_DENIAL = re.compile(r"^(?:윤수봇\s*)?(?:아니|아냐|아님|그거\s?아니|그게\s?아니|그거\s?아냐|잘못|틀렸|틀림|아니라고|아니야|아니거든)[\s가-힣.!~ㅋㅎ]{0,12}$")
+_NOT_PLAYING = re.compile(rf"(?P<game>{'|'.join(_GAME_WORDS.values())})\s*(?:은|는|을|를|이|가|도)?\s*(?:아예\s?|전혀\s?|진짜\s?)?(?:안\s?(?:함|해|한다|하는|해요|하는데|함ㅋ+)|못\s?함)")
+
+
+def detect_denials(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str],
+                   known, last_taught: tuple | None = None) -> list[tuple[int, str, str | None, str | None]]:
+    """What a friend says is wrong about what the bot remembers: "내 닉네임이 정보가 아니라 …" (the saved name, then a "no"),
+    "최재열은 메이플을 아예 안함" (does not play it), or a bare "아니야" right after the bot learned something. `known(pid)` gives a
+    person's accounts. Returns (person id, person name, game, account), game None = nothing specific (never happens here)."""
+    out: list[tuple[int, str, str | None, str | None]] = []
+    people = _people_in(text, speaker, roster, names) or [speaker]
+    for pid, pname in people:
+        for game, acc in known(pid).items():
+            if re.search(re.escape(acc) + rf"[이가은는을를로라고]{{0,3}}\s*(?:내\s*)?(?:닉네임|닉|캐릭터|캐릭|계정|아이디|본캐)?[이가은는]?\s*{_DENY}", text):
+                out.append((pid, pname, game, acc))
+    m = _NOT_PLAYING.search(text)
+    if m and not re.search(r"\?|뭐|왜", text[m.end():m.end() + 3]):
+        key = game_in(m.group("game"))
+        for pid, pname in people:
+            for game, acc in known(pid).items():
+                if key and (game == key or (key == "warframe" and game in WARFRAME_KEYS) or (key == "riot" and game in ("lol", "valorant"))):
+                    out.append((pid, pname, game, acc))
+    if not out and last_taught and _BARE_DENIAL.match(text.strip()):
+        pid, game, acc = last_taught[:3]
+        if known(pid).get(game) == acc:
+            out.append((pid, names.get(pid, speaker[1]), game, acc))
+    seen, uniq = set(), []
+    for d in out:
+        if d[:3] not in seen:
+            seen.add(d[:3])
+            uniq.append(d)
+    return uniq
+
+
 class GameAccounts:
     def __init__(self, path):
         self._path = Path(path)
@@ -376,6 +411,21 @@ class GameAccounts:
 
     def accounts(self, person_id: int) -> dict[str, str]:
         return dict(self._data.get(str(person_id), {}).get("accounts", {}))
+
+    def forget(self, person_id: int, game: str | None = None, account: str | None = None) -> list[tuple[str, str]]:
+        """Drop what was remembered wrongly: one game's account (all games when `game` is None), only if it is `account` when given.
+        Returns what was dropped as (game, account)."""
+        entry = self._data.get(str(person_id))
+        if not entry:
+            return []
+        accs = entry.get("accounts", {})
+        gone = [(g, a) for g, a in list(accs.items())
+                if (game is None or g == game) and (account is None or a == account)]
+        for g, _ in gone:
+            del accs[g]
+        if gone:
+            self._save()
+        return gone
 
 
 # ------------------------------------------------------------------------------------------------------------ showing them

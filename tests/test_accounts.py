@@ -262,3 +262,17 @@ def test_calm_down_is_not_the_answer_to_a_nick_question():
         assert parse_pending_answer(word, bare_ok=True) is None
     assert parse_pending_answer("오교곳", bare_ok=True) == "오교곳"
     assert parse_pending_answer("진정", bare_ok=False) is None
+
+
+def test_a_denial_forgets_what_was_saved_wrongly(tmp_path):
+    from bot.games.accounts import detect_denials
+    store = GameAccounts(tmp_path / "a.json")
+    store.learn(Teaching(2, "김민호", "maple", "정보"))
+    store.learn(Teaching(1, "이종률", "maple", "진정"))
+    known = store.accounts
+    assert detect_denials("내 닉네임이 정보가 아니라 이 씨봉방새끼야", ME, ROSTER, NAMES, known) == [(2, "김민호", "maple", "정보")]
+    assert detect_denials("종률이는 메이플을 아예안함", ME, ROSTER, NAMES, known) == [(1, "이종률", "maple", "진정")]
+    assert detect_denials("아니야", ME, ROSTER, NAMES, known, (2, "maple", "정보", 0)) == [(2, "김민호", "maple", "정보")]
+    assert detect_denials("아니야", ME, ROSTER, NAMES, known) == []                      # nothing was just learned: plain talk
+    assert store.forget(2, "maple", "정보") == [("maple", "정보")] and store.accounts(2) == {}
+    assert store.forget(2, "maple", "정보") == []

@@ -43,8 +43,9 @@ from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot import webread
-from bot.games import cards, gameprofiles, wfprofile
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_query, detect_teachings, parse_pending_answer
+from bot.games import accounts as accounts_mod, cards, gameprofiles, intent, wfprofile
+from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import factlearn
 from bot import memes as memes_mod
@@ -286,6 +287,8 @@ class YunsooBot(discord.Client):
         self._acct_history: list[ChatLine] = []
         self._card_facts: list[str] = []                    # what the stats cards just drawn said, for the verdict under them
         self._acct_pending: dict[tuple[int, int], tuple] = {}  # (channel, person) -> (game, asked at, how long): their next words are the nickname
+        self._last_taught: dict[tuple[int, int], tuple] = {}   # (channel, speaker) -> (person id, game, account, when): what the bot just learned, a "아니야" undoes it
+        self._acct_confirm: dict[tuple[int, int], tuple] = {}  # (channel, speaker) -> (Teaching, when): a name the model was only fairly sure of, waiting for "응"
         self._acct_asked: dict[tuple[int, str], float] = {}    # (person, game) -> when they were last asked on someone's behalf
 
     async def setup_hook(self) -> None:
@@ -1156,6 +1159,7 @@ class YunsooBot(discord.Client):
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
                     log.info("account learned after asking: %s %s", speaker[1], pend[0])
+                    self._last_taught[(channel_id, line.author_id)] = (speaker[0], platform_key(pend[0], text), acc, time.time())
                     shown, pics = await self._show_account(speaker[1], platform_key(pend[0], text), acc)
                     verdict = await self._verdict(history, f"{speaker[1]}의 {ACCOUNT_LABELS.get(platform_key(pend[0], text), pend[0])} 전적", pics)
                     return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), *shown, *verdict], None, False, files=pics)
@@ -1172,18 +1176,52 @@ class YunsooBot(discord.Client):
                 return await self._wf_stats(wf_req, channel_id, line.author_id)
             learned_lines: list[str] = []
             qtext = text
+            # was the bot just asking "○○ 맞음?" about a name it was only fairly sure of?
+            confirm = self._acct_confirm.pop((channel_id, line.author_id), None)
+            if confirm and time.time() - confirm[1] < ACCOUNT_ASK_S:
+                if re.match(r"^(?:응|ㅇㅇ|ㅇㅋ|맞|그래|넵|네|예|ㅇ|웅|yes)", text.strip(), re.I):
+                    t = confirm[0]
+                    await asyncio.to_thread(self.accounts.learn, t)
+                    self._last_taught[(channel_id, line.author_id)] = (t.person_id, t.game, t.account, time.time())
+                    return Outcome([f"ㅇㅋ {t.person_name} {ACCOUNT_LABELS.get(t.game, t.game)} {t.account} 외웠음"], None, False)
+            last = self._last_taught.get((channel_id, line.author_id))
+            last = last if last and time.time() - last[3] < ACCOUNT_ASK_S else None
             chat_game = "maple" if any("메이플" in l.text for l in history[-8:]) else None   # "내 캐릭터는 ○○이야" in a chat about MapleStory
-            for teaching in detect_teachings(text, speaker, roster, names, chat_game):
+            plan = await self._account_plan(text, speaker, roster, names, history, last)
+            if plan is None:   # the model could not be asked: the old pattern detection
+                denials = detect_denials(text, speaker, roster, names, self.accounts.accounts, last)
+                teachings = detect_teachings(text, speaker, roster, names, chat_game)
+                unsure: list[Teaching] = []
+                find_query = lambda qt, allow_nick: detect_query(qt, speaker, roster, names, allow_nick=allow_nick)
+            else:
+                denials, teachings, unsure = plan.denials, plan.teachings, plan.unsure
+                find_query = lambda qt, allow_nick: plan.query if plan.query is not None and (allow_nick or not plan.query.nick) else None
+            # "내 닉네임이 정보가 아니라 …", "최재열은 메이플 아예 안함", or a bare "아니야" right after it learned: that data was wrong, forget it
+            for pid, pname, game, acc in denials:
+                for g, a in await asyncio.to_thread(self.accounts.forget, pid, game, acc):
+                    log.info("account forgotten on denial: %s %s %s", pname, g, a)
+                    learned_lines.append(f"ㅇㅋ {pname} {ACCOUNT_LABELS.get(g, g)} {a} 잘못 외운 거 잊음")
+                    self._last_taught.pop((channel_id, line.author_id), None)
+            for teaching in teachings:
                 changed = await asyncio.to_thread(self.accounts.learn, teaching)
                 if teaching.person_id is not None:
                     log.info("account %s: %s %s -> %s", "learned" if changed else "already known", teaching.person_name, teaching.game, teaching.account)
                     word = "외웠음" if changed else "알고 있음"
                     learned_lines.append(f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}")
+                    self._last_taught[(channel_id, line.author_id)] = (teaching.person_id, teaching.game, teaching.account, time.time())
+                    if changed and teaching.game == "maple":
+                        note = await asyncio.to_thread(self._maple_unseen_note, teaching.account)
+                        if note:
+                            learned_lines.append(note)
                     # the same message may also ask for it ("내 오버워치 이름은 Mino#31848 인데 전적 알려줘"): the accounts just taught are no part of the question
                     qtext = qtext.replace(teaching.account, " ")
-            if learned_lines and detect_query(qtext, speaker, roster, names, allow_nick=False) is None:
+            if unsure and not teachings:
+                t = unsure[0]
+                self._acct_confirm[(channel_id, line.author_id)] = (t, time.time())
+                return Outcome([f"{t.person_name} {ACCOUNT_LABELS.get(t.game, t.game)} 닉 {t.account} 맞음? 맞으면 '응'"], None, False)
+            if learned_lines and find_query(qtext, False) is None:
                 return Outcome(learned_lines, None, False)
-            query = detect_query(qtext, speaker, roster, names, allow_nick=not learned_lines)   # (a name just taught is not also a lookup)
+            query = find_query(qtext, not learned_lines)   # (a name just taught is not also a lookup)
             real = self.cfg.target_user_id
             if query is not None and real and _ABOUT_REAL.search(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
@@ -1234,6 +1272,26 @@ class YunsooBot(discord.Client):
                     out += await self._verdict(history, f"{who}의 {ACCOUNT_LABELS.get(query.game, '게임') if query.game else '게임'} 전적", pics)
                 return Outcome(out, None, False, files=pics) if out else None
         return None
+
+    async def _account_plan(self, text, speaker, roster, names, history, last):
+        """The model's reading of the message (teach / query / deny, checked against the message and what is on file), or None when it
+        is not worth or not possible to ask (no model, no game-account word, a link or Eternal Return talk): then the patterns decide."""
+        complete = getattr(getattr(self.responder, "_provider", None), "complete", None)
+        if complete is None or not intent.GATE.search(text) and not (last and intent.BARE_DENIAL.search(text)):
+            return None
+        if "steamcommunity.com" in text or ACCOUNT_ER_RE.search(text):
+            return None
+        recent = [f"{l.author}: {l.text}" for l in history[-8:] if l.text]
+        last_bot = next((l.text for l in reversed(history) if l.kind == "bot"), None)
+        return await asyncio.to_thread(intent.classify, complete, text, speaker, roster, names, self.accounts.accounts, recent, last_bot)
+
+    def _maple_unseen_note(self, nick: str) -> str | None:
+        """A line of doubt when a just-saved MapleStory name is not on the official ranking (it may be a typo, or a character that
+        is just unranked); None when it is there or the check could not run."""
+        try:
+            return None if accounts_mod.maple_data(nick) else f"근데 {nick}은 메이플 랭킹에서 안 보임. 오타면 다시 알려주셈"
+        except Exception:
+            return None
 
     async def _show_account(self, name: str, game: str, account: str):
         """A friend's game account as a stats card where there is data to draw (else the link and why): (lines, [(file name, png)])."""
