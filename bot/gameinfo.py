@@ -30,7 +30,7 @@ GAMES: dict[str, Game] = {
                   ("namu.wiki", "gall.dcinside.com", "maplestory.nexon.com", "www.inven.co.kr")),
     "valorant": Game("발로란트 (VALORANT)", ("발로란트", "발로", "valorant", "스파이크 설치"),
                      ("namu.wiki", "gall.dcinside.com", "op.gg", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
-    "pokemon_champions": Game("포켓몬 챔피언스 (Pokémon Champions)", ("포켓몬 챔피언스", "포켓몬챔피언스", "포챔", "pokemon champions"),
+    "pokemon_champions": Game("포켓몬 챔피언스 (Pokémon Champions)", ("포켓몬 챔피언스", "포켓몬챔피언스", "포챔", "포켓몬", "pokemon champions"),
                               ("namu.wiki", "gall.dcinside.com", "op.gg", "pokemon.com")),
 }
 # short nicknames that are also the start of ordinary words ("롤케이크", "발로차다"): only the word itself or with a particle
@@ -39,7 +39,7 @@ _STRICT_SHORT = {"롤", "발로"}
 # words that make it a request for information rather than chat ("옵치 하자" is not, "옵치 메타 알려줘" is)
 _INFO_RE = re.compile(
     r"뭐임|뭐냐|뭐야|뭐 바뀜|뭐바뀜|뭐 나옴|언제|누구|어떻게|몇|어디|얼마|알려|정보|공략|티어|메타|패치|업뎃|업데이트|"
-    r"신규|출시|시즌|빌드|추천|확률|드랍|드롭|파밍|위치|조합|스펙|이름|"
+    r"신규|출시|시즌|빌드|추천|확률|드랍|드롭|파밍|위치|조합|스펙|이름|샘플|파티|짜\s?줘|짜\s?봐|구성|"
     r"얘기해|애기해|말해|설명|알아봐|모딩|모드|아케인|국룰|세팅|셋팅|정리|"
     r"뭔지|뭐지|뭔뜻|무슨\s?뜻|뜻이|뜻\s?알|무슨\s?소리|알아\s?[?？]|알아$|알아\s?ㅋ|아냐|아나\?|알고\s?있|아는\s?사람|들어봤")
 _SEARCH_RE = re.compile(r"검색|찾아봐|찾아 봐|찾아줘")

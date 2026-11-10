@@ -100,3 +100,8 @@ def test_unlisted_game_stats_question_is_searched_openly():
 
 def test_overwatch_searches_op_gg():
     assert "op.gg" in GAMES["overwatch"].domains
+
+
+def test_pokemon_sample_request_is_a_game_question():
+    q = detect_info_question("포켓몬 샘플 좀 짜줘")
+    assert q and q.game == "pokemon_champions"

@@ -111,11 +111,12 @@ def build_trend(concept: list[GalleryRow], recent: list[GalleryRow], names: list
     pool = {r.no: r for r in [*cand, *concept]}
     counts: Counter[str] = Counter()
     chars: Counter[str] = Counter()
+    name_res = {n: re.compile(rf"(?<![가-힣]){re.escape(n)}") for n in set(names) if len(n) >= 2}  # compiled once, not per gallery row
     for r in pool.values():
         for t in _tokens(r.title):
             counts[t] += 1
-        for n in names:
-            if len(n) >= 2 and re.search(rf"(?<![가-힣]){re.escape(n)}", r.title):
+        for n, rx in name_res.items():
+            if n in r.title and rx.search(r.title):
                 chars[n] += 1
     words = [(w, c) for w, c in counts.most_common(40) if c >= 3 and w not in chars][:8]
     return Trend(concept, hot, words, chars.most_common(5) if chars else [])
