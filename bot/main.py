@@ -42,8 +42,8 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot.games import wfprofile
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, describe as describe_account, detect_query, detect_teaching, parse_pending_answer
+from bot.games import gameprofiles, wfprofile
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_query, detect_teaching, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import factlearn
 from bot import memes as memes_mod
@@ -1128,7 +1128,8 @@ class YunsooBot(discord.Client):
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
                     log.info("account learned after asking: %s %s", speaker[1], pend[0])
-                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), await asyncio.to_thread(describe_account, speaker[1], platform_key(pend[0], text), acc)], None, False)
+                    shown, pics = await self._show_account(speaker[1], platform_key(pend[0], text), acc)
+                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), *shown], None, False, files=pics)
             wf_code = detect_wf_code(text, speaker, roster, names)
             if wf_code is not None:  # before the nickname teaching: "워프 아이디 <24자리>" is a code, not a nickname
                 return await self._wf_save_and_show(wf_code, "summary")
@@ -1152,6 +1153,7 @@ class YunsooBot(discord.Client):
                 query = Query([(real, names.get(real) or people.name_for(real, "우윤수"))], query.game)
             if query is not None:
                 out: list[str] = []
+                pics: list[tuple[str, bytes]] = []
                 for pid, pname in query.people:
                     accs = self.accounts.accounts(pid)
                     games = [query.game] if query.game else list(accs)
@@ -1164,7 +1166,9 @@ class YunsooBot(discord.Client):
                     shown = False
                     for g in games:
                         if g in accs:
-                            out.append(await asyncio.to_thread(describe_account, pname, g, accs[g]))
+                            lines, files = await self._show_account(pname, g, accs[g])
+                            out += lines
+                            pics += [(f"{len(pics)}_{n}", b) for n, b in files]
                             shown = True
                     if not shown:
                         if pid == speaker[0] and query.game:
@@ -1183,24 +1187,28 @@ class YunsooBot(discord.Client):
                                 log.info("asked %s for their %s account on behalf of %s", pname, query.game, speaker[1])
                         else:
                             out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
-                return Outcome(out, None, False) if out else None
+                return Outcome(out, None, False, files=pics) if out else None
         return None
+
+    async def _show_account(self, name: str, game: str, account: str):
+        """A friend's game account as a stats card where there is data to draw (else the link and why): (lines, [(file name, png)])."""
+        return await asyncio.to_thread(gameprofiles.show, name, game, account, self.cfg.henrik_api_key)
 
     def _chat_is_warframe(self, history: list[ChatLine]) -> bool:
         """Was the chat just about Warframe? (so "내 무기 사용 빈도 보여줘" needs no game name)"""
         before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
         return getattr(context_adapter(before, self.game_adapters), "key", None) == "warframe"
 
-    def _wf_fetch_lines(self, key: str, code: str, kind: str) -> list[str]:
-        """The profile's lines for one account code. Never raises: a failure is a line saying so."""
+    def _wf_fetch(self, key: str, code: str, kind: str) -> tuple[list[str], list[tuple[str, bytes]]]:
+        """The profile card for one account code: (lines, files). Never raises: a failure is a line saying so."""
         try:
             profile = wfprofile.fetch(code, key)
         except wfprofile.ProfileError as e:
             log.warning("warframe profile %s: %s", key, e)
-            return [wfprofile.error_line(e)]
+            return [wfprofile.error_line(e)], []
         except Exception:
             log.exception("warframe profile crashed")
-            return [wfprofile.error_line(wfprofile.ProfileError("unavailable"))]
+            return [wfprofile.error_line(wfprofile.ProfileError("unavailable"))], []
         adapter = next((a for a in self.game_adapters if getattr(a, "key", None) == "warframe"), None)
 
         def name_of(unique: str) -> str:
@@ -1209,21 +1217,33 @@ class YunsooBot(discord.Client):
             except Exception:
                 return wfprofile.fallback_name(unique)
 
-        return wfprofile.weapon_lines(profile, name_of) if kind == "weapons" else wfprofile.summary_lines(profile, name_of)
+        try:
+            png = wfprofile.card(profile, name_of, kind, adapter.weapon_image_url if adapter else None)
+        except Exception:
+            log.exception("warframe card crashed")
+            return (wfprofile.weapon_lines(profile, name_of) if kind == "weapons" else wfprofile.summary_lines(profile, name_of)), []
+        return [f"{profile.name or '?'} 워프레임 프로필"], [(f"warframe_{key}.png", png)]
 
     async def _wf_save_and_show(self, code, kind: str) -> Outcome:
         await asyncio.to_thread(self.accounts.learn_id, code.person_id, code.person_name, code.key, code.code)
         log.info("warframe code saved for %s (%s)", code.person_name, code.key)
-        out = [f"ㅇㅋ {code.person_name} {ACCOUNT_LABELS.get(code.key, code.key)} 코드 외웠음"]
-        out += await asyncio.to_thread(self._wf_fetch_lines, code.key, code.code, kind)
-        return Outcome(out, None, False)
+        lines, files = await asyncio.to_thread(self._wf_fetch, code.key, code.code, kind)
+        return Outcome([f"ㅇㅋ {code.person_name} {ACCOUNT_LABELS.get(code.key, code.key)} 코드 외웠음", *lines], None, False, files=files)
 
     async def _wf_stats(self, req, channel_id: int, author_id: int) -> Outcome:
-        """Someone's own Warframe numbers. If their code is not on file yet they are asked for it, and their next words are it."""
+        """Someone's own Warframe numbers as a card. If their code is not on file yet they are asked for it, and their next words are it."""
         out: list[str] = []
+        pics: list[tuple[str, bytes]] = []
         for pid, pname in req.people:
             ids = self.accounts.ids(pid)
-            keys = [req.key] if req.key in ids else ["warframe"] if "warframe" in ids and req.key != "warframe" else                 [k for k in WARFRAME_KEYS if k in ids] if req.key == "warframe" else []
+            if req.key in ids:
+                keys = [req.key]
+            elif req.key != "warframe" and "warframe" in ids:
+                keys = ["warframe"]
+            elif req.key == "warframe":
+                keys = [k for k in WARFRAME_KEYS if k in ids]
+            else:
+                keys = []
             if not keys:
                 label = ACCOUNT_LABELS.get(req.key, "워프")
                 self._acct_pending[(channel_id, pid)] = (f"wfid:{req.key}:{req.kind}", time.time(), ACCOUNT_ASK_FOR_OTHER_S if pid != author_id else ACCOUNT_ASK_S)
@@ -1231,11 +1251,12 @@ class YunsooBot(discord.Client):
                 out.append(f"{who}{label} 코드(24자리) 아직 모름. 알려주면 바로 뽑아줌 ('내 워프 코드는 ○○')")
                 continue
             for k in keys:
-                lines = await asyncio.to_thread(self._wf_fetch_lines, k, ids[k], req.kind)
+                lines, files = await asyncio.to_thread(self._wf_fetch, k, ids[k], req.kind)
                 if len(keys) > 1:
                     lines = [f"[{pname} {ACCOUNT_LABELS.get(k, k)}]", *lines]
                 out += lines
-        return Outcome(out, None, False)
+                pics += [(f"{len(pics)}_{n}", b) for n, b in files]
+        return Outcome(out, None, False, files=pics)
 
     async def _answer_patch(self, req) -> Outcome:
         try:

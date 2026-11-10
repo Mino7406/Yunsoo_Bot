@@ -115,10 +115,109 @@ class Warframe:
             return out
         return self._cache.get("frames", DAY, load)
 
+    def _weapons_raw(self) -> list[dict]:
+        """The weapons list from warframestat.us (several MB): downloaded once a day and shared."""
+        return self._cache.get("weapons_raw", DAY, lambda: json.loads(self._get(f"{WF_API}/weapons?language=ko")))
+
     def _weapons(self) -> dict[str, dict]:
         def load():
             out = {}
-            for w in json.loads(self._get(f"{WF_API}/weapons?language=ko")):
+            for w in self._weapons_raw():
+                name = (w.get("name") or "").strip()
+                if name and name not in out:
+                    out[name] = {k: w.get(k) for k in ("type", "category", "totalDamage", "criticalChance", "criticalMultiplier", "procChance",
+                                                       "fireRate", "magazineSize", "reloadTime", "masteryReq", "multishot")}
+            return out
+        return self._cache.get("weapons", DAY, load)
+
+    def _weapon_index(self) -> dict[str, tuple[str, str]]:
+        def load():
+            out = {}
+            for w in self._weapons_raw():
+                if w.get("uniqueName") and w.get("name"):
+                    out[w["uniqueName"]] = (w["name"].strip(), w.get("imageName") or "")
+            return out
+        return self._cache.get("weapon_names", DAY, load)
+
+    def weapon_name(self, unique: str) -> str | None:
+        """The Korean name of a weapon from its internal path ("/Lotus/Weapons/..."), for a player's profile."""
+        hit = self._weapon_index().get(unique)
+        return hit[0] if hit else None
+
+    def weapon_image_url(self, unique: str) -> str | None:
+        hit = self._weapon_index().get(unique)
+        return f"https://cdn.warframestat.us/img/{hit[1]}" if hit and hit[1] else None
+
+    def heroes(self) -> list[str]:
+        names = set(_OW_KNOWN)
+        for _, page in self._pages():
+            names |= {htmllib.unescape(n) for n in _OW_NAME.findall(page)}
+        return sorted(names)
+
+    def _sections(self) -> dict[str, tuple[PatchEntry, list[str]]]:
+        """Each dated patch (a month page holds several) with its own lines."""
+        def load():
+            out: dict[str, tuple[PatchEntry, list[str]]] = {}
+            for url, page in self._pages():
+                cur_key = None
+                for line in html_lines(page):
+                    m = _OW_HEADING.search(line)
+                    if m:
+                        day = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                        cur_key = f"ow-{day.isoformat()}"
+                        out.setdefault(cur_key, (PatchEntry(cur_key, f"오버워치 패치 노트 - {day.year}년 {day.month}월 {day.day}일", url, day), []))
+                    elif cur_key:
+                        out[cur_key][1].append(line)
+            return out
+        return self._cache.get("sections", 600, load)
+
+    def patches(self) -> list[PatchEntry]:
+        return sorted((e for e, _ in self._sections().values()), key=lambda e: e.day or date.min, reverse=True)
+
+    def patch_text(self, entry: PatchEntry) -> list[str]:
+        return self._sections().get(entry.key, (entry, []))[1]
+
+    def facts(self, name: str) -> str:
+        return f"[{name}]\n(공식 영웅 정보 자료는 없고, 아래 패치노트 변경 내용만 근거다)"
+
+
+# ---------------------------------------------------------------------------------------------------------------- Warframe
+WF_API = "https://api.warframestat.us"
+WF_FEED = "https://forums.warframe.com/forum/3-pc-update-notes.xml"
+_ITEM = re.compile(r"<item>(.*?)</item>", re.S)
+
+
+def _tag(block: str, tag: str) -> str:
+    m = re.search(rf"<{tag}[^>]*>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</{tag}>", block, re.S)
+    return htmllib.unescape(m.group(1)).strip() if m else ""
+
+
+class Warframe:
+    key = "warframe"
+    label = "워프"
+    subject = "워프레임"
+    aliases: dict[str, str] = {}
+
+    def __init__(self, get=http_text):
+        self._get = get
+        self._cache = Cache()
+
+    def _frames(self) -> dict[str, dict]:
+        def load():
+            out = {}
+            for f in json.loads(self._get(f"{WF_API}/warframes?language=ko")):
+                name = re.sub(r"^<[^>]+>\s*", "", f.get("name", "")).strip()
+                if name:
+                    out[name] = {"health": f.get("health"), "shield": f.get("shield"), "armor": f.get("armor"), "power": f.get("power"),
+                                 "sprint": f.get("sprintSpeed"), "desc": (f.get("description") or "")[:80],
+                                 "abilities": [(a.get("name", ""), (a.get("description") or "")[:60]) for a in f.get("abilities", [])]}
+            return out
+        return self._cache.get("frames", DAY, load)
+
+    def _weapons(self) -> dict[str, dict]:
+        def load():
+            out = {}
+            for w in self._weapons_raw():
                 name = (w.get("name") or "").strip()
                 if name and name not in out:
                     out[name] = {k: w.get(k) for k in ("type", "category", "totalDamage", "criticalChance", "criticalMultiplier", "procChance",
@@ -130,7 +229,7 @@ class Warframe:
         """The Korean name of a weapon from its internal path ("/Lotus/Weapons/..."), for a player's profile."""
         def load():
             out = {}
-            for w in json.loads(self._get(f"{WF_API}/weapons?language=ko")):
+            for w in self._weapons_raw():
                 if w.get("uniqueName") and w.get("name"):
                     out[w["uniqueName"]] = w["name"].strip()
             return out

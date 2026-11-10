@@ -134,6 +134,10 @@ def test_ids_are_kept_per_person_and_platform(tmp_path):
     assert s.accounts(2) == {} and s.ids(9) == {}                       # codes are not nicknames
 
 
+def is_png(outcome) -> bool:
+    return bool(outcome.files) and all(data[1:4] == b"PNG" for _, data in outcome.files)
+
+
 def fake_fetch(monkeypatch):
     calls = []
 
@@ -148,12 +152,12 @@ def test_flow_a_code_is_taught_and_shows_the_numbers(tmp_path, monkeypatch):
     calls = fake_fetch(monkeypatch)
     bot = make_bot(tmp_path)
     out = flow(bot, f"내 워프 코드는 {CODE}")
-    assert out.messages[0] == "ㅇㅋ 김민호 워프레임 코드 외웠음" and out.messages[1] == "_Groovy 마스터리 30"
+    assert out.messages == ["ㅇㅋ 김민호 워프레임 코드 외웠음", "_Groovy 워프레임 프로필"] and is_png(out)          # a picture, not a bare link
     assert bot.accounts.ids(2) == {"warframe": CODE} and bot.accounts.accounts(2) == {}
     assert calls == [("warframe", CODE)]
-    assert flow(bot, "내 워프 전적 보여줘").messages[0] == "_Groovy 마스터리 30"
-    assert flow(bot, "내 워프 무기 사용 빈도 보여줘").messages[0].startswith("_Groovy 무기 사용 많은 순")
-    assert flow(bot, "민호 워프 마스터리 몇임", author="이종률", author_id=1).messages[0] == "_Groovy 마스터리 30"   # someone else asks
+    assert is_png(flow(bot, "내 워프 전적 보여줘"))
+    assert is_png(flow(bot, "내 워프 무기 사용 빈도 보여줘"))
+    assert is_png(flow(bot, "민호 워프 마스터리 몇임", author="이종률", author_id=1))                          # someone else asks
 
 
 def test_flow_without_a_code_asks_and_the_next_message_is_the_code(tmp_path, monkeypatch):
@@ -161,8 +165,10 @@ def test_flow_without_a_code_asks_and_the_next_message_is_the_code(tmp_path, mon
     bot = make_bot(tmp_path)
     ask = flow(bot, "워프레임 보유 무기 중 사용 빈도 보여줘").messages           # no code yet
     assert len(ask) == 1 and "코드(24자리)" in ask[0] and "내 워프 코드는" in ask[0]
-    out = flow(bot, CODE).messages                                        # the bare code is the answer
-    assert out[0] == "ㅇㅋ 김민호 워프레임 코드 외웠음" and out[1].startswith("_Groovy 무기 사용")   # the question's kind is kept
+    reply = flow(bot, CODE)                                               # the bare code is the answer
+    out = reply.messages
+    assert is_png(reply)
+    assert out[0] == "ㅇㅋ 김민호 워프레임 코드 외웠음" and out[1] == "_Groovy 워프레임 프로필"
     assert bot.accounts.ids(2) == {"warframe": CODE}
     assert flow(bot, CODE) is None                                        # no longer pending
 
@@ -183,10 +189,11 @@ def test_flow_pc_and_mobile_codes_are_separate(tmp_path, monkeypatch):
     flow(bot, f"내 모바일 워프 코드는 {CODE2}")
     assert bot.accounts.ids(2) == {"warframe_pc": CODE, "warframe_mobile": CODE2}
     calls.clear()
-    both = flow(bot, "내 워프 전적 보여줘").messages                            # no platform said: both
-    assert both[0] == "[김민호 워프 PC]" and "[김민호 워프 모바일]" in both and len(calls) == 2
+    both = flow(bot, "내 워프 전적 보여줘")                                    # no platform said: both
+    assert both.messages[0] == "[김민호 워프 PC]" and "[김민호 워프 모바일]" in both.messages and len(calls) == 2 and len(both.files) == 2
     calls.clear()
-    assert flow(bot, "내 모바일 워프 전적 보여줘").messages[0] == "_Groovy 마스터리 30" and calls == [("warframe_mobile", CODE2)]
+    one = flow(bot, "내 모바일 워프 전적 보여줘")
+    assert one.messages == ["_Groovy 워프레임 프로필"] and is_png(one) and calls == [("warframe_mobile", CODE2)]
 
 
 def test_flow_failures_are_said_not_swallowed(tmp_path, monkeypatch):
@@ -204,7 +211,7 @@ def test_flow_failures_are_said_not_swallowed(tmp_path, monkeypatch):
 
 
 def test_the_nickname_flow_is_untouched(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "describe_account", lambda name, game, acc: f"{name} {game}: {acc}")
+    monkeypatch.setattr(main.gameprofiles, "show", lambda name, game, acc, key="", get=None: ([f"{name} {game}: {acc}"], []))
     bot = make_bot(tmp_path)
     assert flow(bot, "내 워프 닉은 Tenno7").messages == ["ㅇㅋ 김민호 워프레임 Tenno7 외웠음"]
     assert flow(bot, "내 워프 닉 뭐임").messages == ["김민호 warframe: Tenno7"]

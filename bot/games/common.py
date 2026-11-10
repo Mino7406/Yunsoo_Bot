@@ -23,8 +23,8 @@ MAX_CACHED = 24        # downloads kept per client: the VPS has little memory
 MAX_PATCH_LINES = 8    # lines of a patch note kept per hero and patch
 
 
-def http_text(url: str) -> str:
-    req = urllib.request.Request(url, headers=HEADERS)
+def http_text(url: str, headers: dict[str, str] | None = None) -> str:
+    req = urllib.request.Request(url, headers={**HEADERS, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
             raw = r.read()
@@ -33,6 +33,24 @@ def http_text(url: str) -> str:
             return raw.decode("utf-8", "replace")
     except (urllib.error.URLError, TimeoutError, OSError, EOFError) as e:
         raise NewsError(f"{url}: {e}") from e
+
+
+MAX_IMAGE_BYTES = 2_000_000
+
+
+def http_bytes(url: str) -> bytes:
+    """An image (or any file) as bytes; NewsError on any failure. Capped, so one odd URL cannot fill the VPS memory."""
+    req = urllib.request.Request(url, headers=HEADERS)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            raw = r.read(MAX_IMAGE_BYTES + 1)
+            if r.headers.get("Content-Encoding", "").lower() == "gzip":
+                raw = gzip.decompress(raw)
+    except (urllib.error.URLError, TimeoutError, OSError, EOFError) as e:
+        raise NewsError(f"{url}: {e}") from e
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise NewsError(f"{url}: image too large")
+    return raw
 
 
 class Cache:

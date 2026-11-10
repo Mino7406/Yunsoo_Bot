@@ -252,15 +252,21 @@ def profile_url(game: str, account: str) -> str | None:
 _cache = Cache()
 
 
-def maple_summary(nick: str, get=http_text) -> str | None:
-    """Level and job of a MapleStory character from the official ranking search, if that name is on the ranking."""
+def maple_data(nick: str, get=http_text) -> dict | None:
+    """Level, job and world rank of a MapleStory character from the official ranking search, if that name is on the ranking."""
     page = _cache.get("maple:" + nick, 600, lambda: get(f"https://maplestory.nexon.com/N23Ranking/World/Total?c={urllib.parse.quote(nick)}"))
     for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+        avatar = re.search(r'<img[^>]+src="(https://avatar\.maplestory\.nexon\.com[^"]+)"', row)
         text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", row))).strip()
         m = re.match(r"(\d[\d,]*)\s+-?\d+\s+(\S+)\s+(.+?)\s+Lv\.\s?(\d+)", text)  # "2938 -44 아델 아델 Lv.298 ..." = rank, change, name, job, level
         if m and m.group(2) == nick:
-            return f"레벨 {m.group(4)}, 직업 {m.group(3)}, 월드 랭킹 {m.group(1)}위"
+            return {"name": nick, "rank": m.group(1), "job": m.group(3), "level": m.group(4), "avatar": avatar.group(1) if avatar else None}
     return None
+
+
+def maple_summary(nick: str, get=http_text) -> str | None:
+    d = maple_data(nick, get)
+    return f"레벨 {d['level']}, 직업 {d['job']}, 월드 랭킹 {d['rank']}위" if d else None
 
 
 def describe(name: str, game: str, account: str, get=http_text) -> str:

@@ -33,7 +33,7 @@ def flow(bot, text, **kw):
 
 
 def test_a_friend_teaches_an_account_and_asks_for_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "describe_account", lambda name, game, acc: f"{name} {game}: {acc}")
+    monkeypatch.setattr(main.gameprofiles, "show", lambda name, game, acc, key="", get=None: ([f"{name} {game}: {acc}"], []))
     bot = make_bot(tmp_path)
     out = flow(bot, "하이 엄윤수 내 메이플 닉은 데스녀야")
     assert out.messages == ["ㅇㅋ 김민호 메이플 데스녀 외웠음"]
@@ -51,7 +51,7 @@ def test_teaching_about_another_friend_by_name(tmp_path):
 
 
 def test_unknown_account_is_asked_for_and_the_next_message_is_the_answer(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "describe_account", lambda name, game, acc: f"{name} {game}: {acc}")
+    monkeypatch.setattr(main.gameprofiles, "show", lambda name, game, acc, key="", get=None: ([f"{name} {game}: {acc}"], []))
     bot = make_bot(tmp_path)
     assert flow(bot, "롤 계정 보여줘").messages == ["롤 닉 뭐임"]
     out = flow(bot, "Hide#KR1")                                        # their next words are the answer
@@ -182,7 +182,7 @@ def test_a_game_term_question_is_searched_when_only_character_names_show_the_gam
 
 
 def test_the_bot_asks_the_owner_for_an_account_nobody_knows(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "describe_account", lambda name, game, acc: f"{name} {game}: {acc}")
+    monkeypatch.setattr(main.gameprofiles, "show", lambda name, game, acc, key="", get=None: ([f"{name} {game}: {acc}"], []))
     bot = make_bot(tmp_path)
     out = flow(bot, "윤수 워프레임 닉 뭐임")
     assert out.messages[0] == "<@3> 워프레임 닉 뭐임" and "내 워프레임 닉은" in out.messages[1]      # the real 윤수 is asked, by mention

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from bot.er.news import NewsError
+from bot.games import cards
 from bot.games.common import Cache, http_text
 
 ID_RE = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])")
@@ -192,3 +193,33 @@ _ERRORS = {
 
 def error_line(e: ProfileError) -> str:
     return _ERRORS.get(e.kind, _ERRORS["unavailable"])
+
+
+def card(p: Profile, name_of: Callable[[str], str] = fallback_name, kind: str = "summary",
+          image_of: Callable[[str], str | None] | None = None) -> bytes:
+    """The profile as a picture: mastery, play time, missions and kills, then the weapons used most (with their pictures)."""
+    kills = sum(w.kills for w in p.weapons)
+    stats = [("플레이 시간", f"{int(p.seconds) // 3600:,}시간" if p.seconds else "-"),
+             ("미션 클리어", f"{int(p.missions):,}번" if p.missions is not None else "-"),
+             ("무기 킬 합계", f"{kills:,}" if kills else "-"), ("사망", f"{int(p.deaths):,}" if p.deaths is not None else "-")]
+    n = cards.MAX_ROWS if kind == "weapons" else 5
+    shown = p.weapons[:n]
+    names = []
+    for w in shown:
+        try:
+            names.append(name_of(w.unique) or fallback_name(w.unique))
+        except Exception:
+            names.append(fallback_name(w.unique))
+    urls = []
+    for w in shown:
+        try:
+            urls.append(image_of(w.unique) if image_of else None)
+        except Exception:
+            urls.append(None)
+    icons = cards.fetch_icons(urls)
+    top = shown[0].seconds if shown else 0
+    rows = [cards.Row(nm, f"장착 {_span(w.seconds)}" + (f" · 킬 {w.kills:,}" if w.kills else ""), w.seconds / top if top else 0,
+                      _span(w.seconds), icon) for nm, w, icon in zip(names, shown, icons)]
+    footer = " · ".join(x for x in (f"가입 {p.created}" if p.created else "", f"클랜 {p.guild}" if p.guild else "", "장착 시간 기준") if x)
+    headline = f"마스터리 {p.mastery}" if p.mastery is not None else ""
+    return cards.render_card("warframe", p.name or "?", "프로필", headline, icons[0] if icons else None, stats, rows, footer, "많이 쓴 무기")
