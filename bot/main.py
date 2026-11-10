@@ -53,6 +53,7 @@ from bot.er.community import DcGallery as DcGalleryClient
 from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
 from bot.er.trends import GALLERIES, RECENT_PAGES, TrendWatcher, detect_trend_request, google_trends
 from bot.games.common import FeedWatcher, http_text, pick_patch
+from bot.games.notices import EternalReturnFeed, MapleFeed, WutheringFeed, ZenlessFeed, announcement as notice_announcement
 from bot.games.others import MapleStory, Overwatch, Warframe
 from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
@@ -278,6 +279,10 @@ class YunsooBot(discord.Client):
         self.game_adapters: list = []                       # LoL, Valorant, Overwatch, Warframe, MapleStory
         self.game_watchers: dict[str, FeedWatcher] = {}     # a new patch note per game
         self._game_next: dict[str, float] = {}              # game -> when its patch list is read next
+        self.notice_feeds: list = []                        # maintenance / event / update boards (ZZZ, Wuthering Waves, Maple, Eternal Return)
+        self.notice_watchers: dict[tuple[str, str], FeedWatcher] = {}  # (game, kind) -> what is new
+        self._notice_next: dict[str, float] = {}            # game -> when its notice board is read next
+        self._notice_listed: dict[str, list] = {}           # game -> what its notice board listed in the last read
         self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
         self.learned_memes: LearnedMemes | None = None      # memes and slang picked up from those galleries
         self._stickers: dict[int, dict[str, object]] = {}   # guild id -> {sticker name: sticker}: what it can send, per server
@@ -336,6 +341,24 @@ class YunsooBot(discord.Client):
                     log.warning("%s patch note watch: %s", adapter.key, e)
                 except Exception:
                     log.exception("%s patch note watch failed", adapter.key)
+            for feed in self.notice_feeds:  # maintenance / event / update notices of the games that have a notice board
+                if time.monotonic() < self._notice_next.get(feed.key, 0.0):
+                    continue
+                self._notice_next[feed.key] = time.monotonic() + GAME_POLL_S
+                try:
+                    self._notice_listed[feed.key] = await asyncio.to_thread(feed.notices)  # one download; every kind's watcher reads it
+                    for kind in feed.kinds:
+                        watcher = self.notice_watchers.get((feed.key, kind))
+                        if watcher is None:
+                            continue
+                        for notice in await asyncio.to_thread(watcher.check):
+                            if await self._post_everywhere(notice_announcement(feed.name, notice)):
+                                watcher.confirm(notice)
+                                log.info("announced %s %s notice %s", feed.key, kind, notice.title)
+                except NewsError as e:
+                    log.warning("%s notice watch: %s", feed.key, e)
+                except Exception:
+                    log.exception("%s notice watch failed", feed.key)
             if self.fact_state is not None and self.data.settings.get("fact_learning_enabled", True) and self.fact_state.due(time.time()):
                 self.fact_state.save(time.time())  # not again for hours, whatever happens
                 try:
@@ -1657,6 +1680,10 @@ def main() -> None:
     bot.charinfo = CharInfo(dak, bot.patchnotes)
     bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory()]
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
+    bot.notice_feeds = [ZenlessFeed(), WutheringFeed(), MapleFeed(), EternalReturnFeed(news)]
+    bot.notice_watchers = {(f.key, k): FeedWatcher(lambda f=f, k=k: [n for n in bot._notice_listed.get(f.key, []) if n.kind == k],
+                                                   cfg.persona_dir / f"notices_{f.key}_{k}.json")
+                           for f in bot.notice_feeds for k in f.kinds}
     bot.accounts = GameAccounts(cfg.persona_dir / "game_accounts.json")
     bot.fact_state = factlearn.State(cfg.persona_dir / "factlearn_state.json")
     bot.fact_pending = factlearn.Pending(cfg.persona_dir / "facts_pending.json")
