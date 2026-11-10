@@ -1221,7 +1221,7 @@ class YunsooBot(discord.Client):
 
         def name_of(unique: str) -> str:
             try:
-                return (adapter.weapon_name(unique) if adapter else None) or wfprofile.fallback_name(unique)
+                return (adapter.weapon_name(unique) if adapter else None) or wfprofile.fallback_name(unique)   # (the card skips what has no name)
             except Exception:
                 return wfprofile.fallback_name(unique)
 
@@ -1257,6 +1257,7 @@ class YunsooBot(discord.Client):
                 self._acct_pending[(channel_id, pid)] = (f"wfid:{req.key}:{req.kind}", time.time(), ACCOUNT_ASK_FOR_OTHER_S if pid != author_id else ACCOUNT_ASK_S)
                 who = "" if pid == author_id else f"<@{pid}> "
                 out.append(f"{who}{label} 코드(24자리) 아직 모름. 알려주면 바로 뽑아줌 ('내 워프 코드는 ○○')")
+                out.append("코드는 warframe.com 로그인하고 warframe.com/api/user-data 들어가서 \"user_id\" 뒤 24자리만 복사하면 됨 (PC·모바일 둘 다 됨, 다른 정보는 올리지 마셈)")
                 continue
             for k in keys:
                 lines, files = await asyncio.to_thread(self._wf_fetch, k, ids[k], req.kind)

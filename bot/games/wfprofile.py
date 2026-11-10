@@ -6,6 +6,7 @@ Every failure ends as a ProfileError whose `kind` says what to tell the friend: 
 ("unavailable"). The answer is a few short lines of 윤수-style numbers, never a promise the bot cannot keep."""
 import json
 import re
+import time
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -16,15 +17,20 @@ from bot.games import cards
 from bot.games.common import Cache, http_text
 
 ID_RE = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])")
-PROFILE_URL = "https://{host}/dynamic/getProfileViewingData.php?playerId={pid}"
-# where each platform's profile is looked for, in order: the first host that knows the account wins
+PROFILE_URL = "https://{host}/cdn/getProfileViewingData.php?playerId={pid}"
+# where each platform's profile is looked for, in order: the first host that knows the account wins (iOS and Android have their own)
 HOSTS = {
-    "warframe_pc": ("content.warframe.com",),
-    "warframe_mobile": ("content.warframe.com", "content-mobile.warframe.com"),
-    "warframe": ("content.warframe.com", "content-mobile.warframe.com"),
+    "warframe_pc": ("api.warframe.com",),
+    "warframe_mobile": ("api-mob.warframe.com", "api-and.warframe.com"),
+    "warframe": ("api.warframe.com", "api-mob.warframe.com", "api-and.warframe.com"),
 }
+# DE rate-limits this endpoint hard and can block an address that sends many requests, invalid codes above all: so a code that
+# did not work is not asked for again for a while, and the host that worked for a code is remembered
+MISS_TTL_S = 600
 MAX_WEAPONS = 5
 _cache = Cache()
+_misses: dict[str, tuple[float, str]] = {}   # code -> (when, error kind)
+_host_for: dict[str, str] = {}
 
 
 class ProfileError(Exception):
@@ -103,30 +109,46 @@ def fetch(player_id: str, key: str = "warframe", get: Callable[[str], str] = htt
     pid = (player_id or "").strip().lower()
     if not valid_id(pid):
         raise ProfileError("bad_id", pid)
+    miss = _misses.get(pid)
+    if miss and time.time() - miss[0] < MISS_TTL_S:
+        raise ProfileError(miss[1], "asked a moment ago")   # no second request for a code that just failed
+    hosts = list(HOSTS.get(key, HOSTS["warframe"]))
+    if pid in _host_for and _host_for[pid] in hosts:
+        hosts.insert(0, hosts.pop(hosts.index(_host_for[pid])))
     last: Exception | None = None
     answered = False
-    for host in HOSTS.get(key, HOSTS["warframe"]):
+    for host in hosts:
         url = PROFILE_URL.format(host=host, pid=urllib.parse.quote(pid))
         try:
             body = _cache.get(url, 300, lambda u=url: get(u))
         except NewsError as e:
             last = e
-            if "404" in str(e) or "403" in str(e):
-                answered = True  # the host answered: it just does not have (or does not show) that account
+            msg = str(e)
+            if "404" in msg:
+                answered = True  # the host answered: it just does not have that account
+                continue
+            if any(c in msg for c in ("403", "429")):
+                _misses[pid] = (time.time(), "unavailable")   # rate limited: stop asking at once
+                raise ProfileError("unavailable", msg) from e
             continue
         answered = True
         body = (body or "").strip()
         if not body.startswith("{"):
             continue
         try:
-            return parse_profile(json.loads(body))
+            profile = parse_profile(json.loads(body))
         except ValueError as e:
             last = e
+            continue
         except ProfileError as e:
             last = e
-    if answered:
-        raise ProfileError("not_found", str(last or ""))
-    raise ProfileError("unavailable", str(last or ""))
+            continue
+        _host_for[pid] = host
+        _misses.pop(pid, None)
+        return profile
+    kind = "not_found" if answered else "unavailable"
+    _misses[pid] = (time.time(), kind)
+    raise ProfileError(kind, str(last or ""))
 
 
 def _span(seconds: float) -> str:
@@ -186,7 +208,7 @@ def weapon_lines(p: Profile, name_of: Callable[[str], str] = fallback_name) -> l
 
 _ERRORS = {
     "bad_id": "그 코드는 24자리(0-9, a-f)가 아님. 다시 확인해서 알려주셈",
-    "not_found": "그 코드로는 프로필이 안 나옴. 코드가 틀렸거나 프로필이 비공개일 수 있음",
+    "not_found": "그 코드로는 프로필이 안 나옴. 코드가 틀렸을 수 있음 (warframe.com/api/user-data 의 user_id 값)",
     "unavailable": "워프레임 서버가 지금 안 열림. 나중에 다시 물어보셈",
 }
 
@@ -203,13 +225,20 @@ def card(p: Profile, name_of: Callable[[str], str] = fallback_name, kind: str = 
              ("미션 클리어", f"{int(p.missions):,}번" if p.missions is not None else "-"),
              ("무기 킬 합계", f"{kills:,}" if kills else "-"), ("사망", f"{int(p.deaths):,}" if p.deaths is not None else "-")]
     n = cards.MAX_ROWS if kind == "weapons" else 5
-    shown = p.weapons[:n]
-    names = []
-    for w in shown:
+    named: list[tuple[WeaponUse, str]] = []
+    for w in p.weapons:   # the list also holds companions, Warframes and so on: those with no weapon name are skipped
         try:
-            names.append(name_of(w.unique) or fallback_name(w.unique))
+            nm = name_of(w.unique)
         except Exception:
-            names.append(fallback_name(w.unique))
+            nm = None
+        if nm and nm != fallback_name(w.unique):
+            named.append((w, nm))
+            if len(named) >= n:
+                break
+    if not named:   # no name source at all: the raw list, in words
+        named = [(w, fallback_name(w.unique)) for w in p.weapons[:n]]
+    shown = [w for w, _ in named]
+    names = [nm for _, nm in named]
     urls = []
     for w in shown:
         try:

@@ -29,6 +29,8 @@ DATA = {
 @pytest.fixture(autouse=True)
 def fresh_cache(monkeypatch):
     monkeypatch.setattr(wfprofile, "_cache", Cache())
+    monkeypatch.setattr(wfprofile, "_misses", {})
+    monkeypatch.setattr(wfprofile, "_host_for", {})
 
 
 def getter(table):
@@ -78,25 +80,76 @@ def test_fetch_every_way_to_fail_and_to_succeed():
             wfprofile.fetch(bad)
         assert e.value.kind == "bad_id"
     with pytest.raises(wfprofile.ProfileError) as e:
-        wfprofile.fetch("b" * 24, "warframe_pc", getter({}))                              # 404 everywhere
+        wfprofile.fetch("b" * 24, "warframe_pc", getter({}))                                   # 404 everywhere
     assert e.value.kind == "not_found"
     with pytest.raises(wfprofile.ProfileError) as e:
         wfprofile.fetch("c" * 24, "warframe_pc", getter({"c" * 24: NewsError("timed out")}))   # the server did not answer
     assert e.value.kind == "unavailable"
-    for body in ("", "<html>no</html>", "{not json", "[]", "{}"):
+    for i, body in enumerate(("", "<html>no</html>", "{not json", "[]", "{}")):
+        code = f"{i}" * 24
         with pytest.raises(wfprofile.ProfileError) as e:
-            wfprofile.fetch(CODE2, "warframe_pc", getter({CODE2: body}))
+            wfprofile.fetch(code, "warframe_pc", getter({code: body}))
         assert e.value.kind in ("not_found", "unavailable")
+    assert all(wfprofile.error_line(wfprofile.ProfileError(k)) for k in ("bad_id", "not_found", "unavailable", "weird"))
+
+
+def test_fetch_hosts_per_platform_and_the_host_that_worked_is_remembered():
+    ok = json.dumps(DATA)
     seen = []
 
     def get(url):
         seen.append(url.split("/")[2])
-        if "content-mobile" in url:
+        if "api-and" in url:
             return ok
         raise NewsError("HTTP Error 404")
-    assert wfprofile.fetch("a" * 24, "warframe_mobile", get).name == "_Groovy"
-    assert seen == ["content.warframe.com", "content-mobile.warframe.com"]   # mobile asks its own host after the common one
-    assert all(wfprofile.error_line(wfprofile.ProfileError(k)) for k in ("bad_id", "not_found", "unavailable", "weird"))
+    code = "a" * 24
+    assert wfprofile.fetch(code, "warframe_mobile", get).name == "_Groovy"
+    assert seen == ["api-mob.warframe.com", "api-and.warframe.com"]          # iOS first, then Android
+    seen.clear()
+    wfprofile._cache = Cache()
+    assert wfprofile.fetch(code, "warframe", get).name == "_Groovy" and seen == ["api-and.warframe.com"]   # remembered: no wasted requests
+    seen.clear()
+    wfprofile.fetch("d" * 24, "warframe_pc", lambda url: (seen.append(url), ok)[1])
+    assert seen == [f"https://api.warframe.com/cdn/getProfileViewingData.php?playerId={'d' * 24}"]
+
+
+def test_a_failed_code_is_not_asked_again_and_rate_limits_stop_at_once():
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        raise NewsError("HTTP Error 404: Not Found")
+    for _ in range(3):
+        with pytest.raises(wfprofile.ProfileError) as e:
+            wfprofile.fetch("e" * 24, "warframe", get)
+        assert e.value.kind == "not_found"
+    assert len(seen) == 3                                                       # once per host, only on the first try
+    seen.clear()
+
+    def limited(url):
+        seen.append(url)
+        raise NewsError("HTTP Error 429: Too Many Requests")
+    with pytest.raises(wfprofile.ProfileError) as e:
+        wfprofile.fetch("f" * 24, "warframe", limited)
+    assert e.value.kind == "unavailable" and len(seen) == 1                    # no other host is tried
+    with pytest.raises(wfprofile.ProfileError):
+        wfprofile.fetch("f" * 24, "warframe", limited)
+    assert len(seen) == 1
+
+
+def test_the_card_skips_pets_and_warframes_that_share_the_weapon_list():
+    data = json.loads(json.dumps(DATA))
+    data["Stats"]["Weapons"] = [{"type": "/Lotus/Types/Friendly/Pets/CatbrowPetMeleeWeapon", "equipTime": 999999, "kills": 1, "xp": 0},
+                                {"type": "/Lotus/Weapons/Tenno/Rifle/Soma", "equipTime": 100, "kills": 2, "xp": 0}]
+    p = wfprofile.parse_profile(data)
+    seen = []
+    real = wfprofile.cards.render_card
+    wfprofile.cards.render_card = lambda *a, **k: (seen.append(k.get("rows") or a[6]), real(*a, **k))[1]
+    try:
+        wfprofile.card(p, lambda u: "소마" if u.endswith("Soma") else None)
+    finally:
+        wfprofile.cards.render_card = real
+    assert [r.name for r in seen[0]] == ["소마"]
 
 
 def test_detect_wf_code():
@@ -164,7 +217,7 @@ def test_flow_without_a_code_asks_and_the_next_message_is_the_code(tmp_path, mon
     fake_fetch(monkeypatch)
     bot = make_bot(tmp_path)
     ask = flow(bot, "워프레임 보유 무기 중 사용 빈도 보여줘").messages           # no code yet
-    assert len(ask) == 1 and "코드(24자리)" in ask[0] and "내 워프 코드는" in ask[0]
+    assert len(ask) == 2 and "코드(24자리)" in ask[0] and "내 워프 코드는" in ask[0] and "warframe.com/api/user-data" in ask[1]   # and how to find it
     reply = flow(bot, CODE)                                               # the bare code is the answer
     out = reply.messages
     assert is_png(reply)
