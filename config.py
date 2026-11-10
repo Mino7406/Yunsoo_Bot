@@ -20,6 +20,7 @@ class Config:
     bot_channel_ids: frozenset[int]  # channel IDs and/or whole-server (guild) IDs
     target_user_id: int
     persona_dir: Path
+    steam_api_key: str = ""  # (optional) Steam Web API key: playtime cards
     nexon_api_key: str = ""  # (optional) Nexon Open API key: full MapleStory character cards
     henrik_api_key: str = ""  # (optional) HenrikDev API key: VALORANT stats cards
 
@@ -39,6 +40,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
                                   .replace(" ", "").split(",") if x),
         target_user_id=int(env.get("TARGET_USER_ID", "").strip() or 339993938679169024),
         persona_dir=Path(env.get("PERSONA_DIR", "").strip() or "persona_data"),
+        steam_api_key=env.get("STEAM_API_KEY", "").strip(),
         nexon_api_key=env.get("NEXON_API_KEY", "").strip(),
         henrik_api_key=env.get("HENRIK_API_KEY", "").strip(),
     )

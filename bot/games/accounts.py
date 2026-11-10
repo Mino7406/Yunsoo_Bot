@@ -16,6 +16,7 @@ WARFRAME_KEYS = ("warframe", "warframe_pc", "warframe_mobile")  # no platform sa
 # game key -> (words that name its account, label)
 _TERMS: tuple[tuple[str, str, str], ...] = (
     ("overwatch", r"배틀\s?태그|배넷|배틀넷|(?:옵치|오버워치)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "옵치"),
+    ("steam", r"스팀\s?(?:닉네임|닉|계정|아이디|이름|네임|id|프로필|주소|링크)", "스팀"),
     ("riot", r"라이엇\s?(?:계정|아이디|닉네임|닉|id)|라이엇id", "라이엇"),
     ("lol", r"롤\s?(?:닉네임|닉|계정|아이디|이름|네임|id)|소환사\s?(?:명|이름|닉)|리그\s?오브\s?레전드\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "롤"),
     ("valorant", r"발로(?:란트)?\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "발로란트"),
@@ -25,7 +26,7 @@ _TERMS: tuple[tuple[str, str, str], ...] = (
     ("warframe", r"(?:워프레임|워프|와프)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프레임"),
 )
 _GAME_WORDS = {"overwatch": r"옵치|오버워치|배틀\s?태그|배넷", "lol": r"롤(?![가-힣])|리그\s?오브(?:\s?레전드)?|소환사", "valorant": r"발로(?:란트)?(?![가-힣])",
-               "riot": r"라이엇", "maple": r"메이플",
+               "riot": r"라이엇", "maple": r"메이플", "steam": r"스팀|[Ss]team",
                "warframe_mobile": r"모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일",
                "warframe_pc": r"(?:[Pp][Cc]|피씨)\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?(?:[Pp][Cc]|피씨)",
                "warframe": r"워프레임|워프(?![가-힣])|와프(?![가-힣])"}
@@ -41,7 +42,7 @@ _BARE_ENDING = re.compile(r"(?:음|함|임|다|요|지|네|냐|까|해|줘|어|�
 _NICK_STOP = {"내", "니", "네", "너", "너의", "나", "제", "저", "윤수", "윤수봇", "엄윤수", "진짜", "본체", "요즘", "최근", "오늘", "혹시", "그럼", "일단", "이거", "그거", "다른", "내가", "니가", "네가",
               "캐릭터", "캐릭", "본캐", "부캐", "이미지", "전적", "정보", "레벨", "전투력", "스펙", "랭킹", "랭크", "프로필", "이름", "닉네임", "거기", "여기", "걔", "그분", "누구", "뭐"}
 _SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘|좀|해봐|봐봐|조회|뽑아|띄워|보자")
-_WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id|전투력|유니온|무릉|능력치|스탯|스펙|장비|헥사|스타포스|어빌리티")
+_WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id|전투력|유니온|무릉|능력치|스탯|스펙|장비|헥사|스타포스|어빌리티|플레이\s?타임|플탐|라이브러리|보유\s?게임|게임\s?시간|플레이\s?시간")
 _ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑", "한테", "네", "내", "제"}
 
 
@@ -171,9 +172,25 @@ def _term_matches(text: str, speaker: tuple[int, str], roster: dict[str, int], n
     return out
 
 
+_STEAM_URL = re.compile(r"https?://steamcommunity\.com/(?:id|profiles)/([^/\s?#]+)\S*", re.I)
+_STEAM_INFO = r"(?:플레이\s?타임|플탐|게임|시간|라이브러리|프로필|전적|정보|기록)"
+
+
+def _steam_ref_in(text: str) -> str | None:
+    """A Steam profile named in the request itself: "https://steamcommunity.com/id/gaben 플레이타임 보여줘", "스팀 gaben 게임 알려줘"."""
+    m = _STEAM_URL.search(text)
+    if m and _ASKS_TO_SHOW.search(_STEAM_URL.sub(" ", text)):
+        return m.group(1)
+    m = re.search(rf"(?:스팀|[Ss]team)\s*(?:아이디\s*|id\s*)?(?P<n>[A-Za-z0-9_\-]{{2,32}})\s*(?:의\s*)?(?:{_STEAM_INFO}\s*)+(?P<rest>.*)", text)
+    if m and _ASKS_TO_SHOW.search(m.group("rest")) and m.group("n").lower() not in ("id", "api"):
+        return m.group("n")
+    return None
+
+
 def detect_teachings(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[Teaching]:
     """Everything a message teaches ("내 롤 닉은 A#KR1 이고 옵치는 B#1234"): each account once, in the order said. Falls back to the
     single-account forms (id first, "로 함") when the plain wording found none."""
+    text = _STEAM_URL.sub(lambda m: m.group(1), text)   # "스팀 주소는 https://steamcommunity.com/id/gaben" = the id
     if _ER_RE.search(text):
         return []
     seen, result = set(), []
@@ -250,6 +267,9 @@ def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], na
     """"종률이 메이플 보여줘", "내 롤 계정 뭐였지": whose account(s), and which game (None = every game on file)."""
     if _ER_RE.search(text):
         return None
+    steam = _steam_ref_in(text) if allow_nick else None
+    if steam:
+        return Query([], "steam", steam)
     nick = _maple_nick_in(text, roster) if allow_nick and re.search(rf"메이플|{_MAPLE_ONLY}", text) else None
     if nick:
         return Query([], "maple", nick)
@@ -328,6 +348,8 @@ def profile_url(game: str, account: str) -> str | None:
         return f"https://tracker.gg/valorant/profile/riot/{q(account)}/overview"
     if game == "maple":
         return f"https://maplestory.nexon.com/N23Ranking/World/Total?c={q(account)}"
+    if game == "steam":
+        return f"https://steamcommunity.com/{'profiles' if account.isdigit() else 'id'}/{q(account)}"
     return None
 
 

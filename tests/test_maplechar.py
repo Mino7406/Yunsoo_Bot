@@ -66,3 +66,57 @@ def test_show_uses_the_api_and_falls_back_to_the_ranking_card_when_it_is_down(mo
     monkeypatch.setattr(maplechar, "cards_for", lambda *a, **k: (_ for _ in ()).throw(ProfileError("unavailable")))
     lines, files = gameprofiles.show("종률", "maple", "정기검진", get=lambda u, h=None: "<html></html>", nexon_key="K")
     assert files == [] and lines                                                         # API down and not on the ranking: the old text, no crash
+
+
+# --- Steam and link reading -------------------------------------------------------------------------------------------------------
+def steam_get(url, headers=None):
+    q = dict(p.split("=", 1) for p in url.split("?")[1].split("&"))
+    if "ResolveVanityURL" in url:
+        return json.dumps({"response": {"success": 1, "steamid": "76561197960287930"} if q["vanityurl"] == "gaben" else {"success": 42}})
+    if "GetPlayerSummaries" in url:
+        return json.dumps({"response": {"players": [{"personaname": "Gaben", "avatarfull": None}]}})
+    if "GetOwnedGames" in url:
+        if q["steamid"] == "76561197960287931":
+            return json.dumps({"response": {}})                                     # a private profile answers with nothing
+        return json.dumps({"response": {"game_count": 3, "games": [{"appid": 1, "name": "Dota 2", "playtime_forever": 120000, "playtime_2weeks": 600},
+                                                                     {"appid": 2, "name": "CS2", "playtime_forever": 6000}, {"appid": 3, "name": "Never", "playtime_forever": 0}]}})
+    return json.dumps({"response": {"games": [{"name": "Dota 2", "playtime_2weeks": 600}]}})
+
+
+def test_steam_playtime_card_and_its_failures(monkeypatch):
+    from bot.games import steam
+    monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [None] * len(urls))
+    steam._cache._data.clear()
+    cards.take_facts()
+    png = steam.card_for("https://steamcommunity.com/id/gaben/", "K", steam_get)
+    assert png[:4] == b"\x89PNG" and "Dota 2" in " ".join(cards.take_facts())
+    with pytest.raises(ProfileError) as e:
+        steam.card_for("nobody", "K", steam_get)
+    assert e.value.kind == "not_found"
+    with pytest.raises(ProfileError) as e:
+        steam.card_for("76561197960287931", "K", steam_get)
+    assert e.value.kind == "private"
+    lines, files = gameprofiles.show("종률", "steam", "gaben", get=steam_get, steam_key="")
+    assert files == [] and "준비 중" in lines[0]
+
+
+def test_a_steam_profile_in_the_request_and_a_taught_steam_id():
+    from bot.games.accounts import detect_query, detect_teachings
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    for t in ("https://steamcommunity.com/id/gaben 플레이타임 보여줘", "스팀 gaben 게임 알려줘"):
+        q = detect_query(t, me, roster, names)
+        assert q is not None and (q.game, q.nick) == ("steam", "gaben"), t
+    assert detect_query("내 스팀 플레이타임 보여줘", me, roster, names).game == "steam"
+    assert [(t.game, t.account) for t in detect_teachings("내 스팀 아이디는 gaben", me, roster, names)] == [("steam", "gaben")]
+    assert [(t.game, t.account) for t in detect_teachings("내 스팀 주소는 https://steamcommunity.com/id/gaben/", me, roster, names)] == [("steam", "gaben")]
+
+
+def test_a_link_with_a_question_is_read_and_private_addresses_are_not():
+    from bot import webread
+    assert webread.link_request("이거 읽고 정리해줘 https://example.com/a") == "https://example.com/a"
+    assert webread.link_request("https://example.com/a") is None                               # a bare link is not a question
+    assert webread.link_request("이거 뭐임 https://cdn.discordapp.com/attachments/1/2/x.png") is None
+    assert webread.public("http://127.0.0.1/admin") is False and webread.public("http://169.254.169.254/latest") is False
+    assert webread.public("file:///etc/passwd") is False
+    lines = webread.read("https://example.com/a", lambda u: "<html><body><p>첫 번째 문단입니다 ㅇㅇ</p><script>x()</script><p>두 번째 문단입니다</p></body></html>", lambda u: True)
+    assert lines[0].startswith("주소:") and "첫 번째 문단입니다 ㅇㅇ" in lines and not any("x()" in l for l in lines)

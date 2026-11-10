@@ -346,6 +346,8 @@ ERRORS = {
     "no_key": "발로 전적 이미지는 아직 준비 중임",
     "not_found": "그 닉으로는 전적이 안 나옴. 닉이 틀렸거나 비공개일 수 있음",
     "unavailable": "전적 사이트가 지금 안 열림. 나중에 다시 물어보셈",
+    "private": "그 스팀 프로필은 게임 세부 정보가 비공개라 못 봄. 스팀 프로필 > 프로필 수정 > 개인정보 설정에서 '게임 세부 정보'를 공개로 바꿔야 함",
+    "no_steam_key": "스팀 조회는 아직 준비 중임",
 }
 
 
@@ -354,7 +356,7 @@ def _error_line(e: ProfileError) -> str:
     return ERRORS.get(e.kind) or error_line(e)
 
 
-def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "") -> tuple[list[str], list[tuple[str, bytes]]]:
+def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "", steam_key: str = "") -> tuple[list[str], list[tuple[str, bytes]]]:
     """What a friend sees for "종률이 롤 보여줘": a stats card (one short line with it) wherever there is data to draw, and only when
     there is none the old text with the profile link, plus one line saying why. Never raises."""
     import logging
@@ -378,6 +380,12 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         attempt("valorant.png", lambda: card_valorant(fetch_valorant(account, henrik_key, get)))
     if game == "overwatch":
         attempt("overwatch.png", lambda: card_overwatch(fetch_overwatch(account, get)))
+    if game == "steam":
+        from bot.games import steam
+        if not steam_key:
+            return [_error_line(ProfileError("no_steam_key"))], []
+        attempt("steam.png", lambda: steam.card_for(account, steam_key))
+        return ([head, *notes], files) if files else (notes, [])
     if game == "maple" and nexon_key:   # the full character from Nexon's Open API; if it is down the ranking card below still works
         from bot.games import maplechar
         try:

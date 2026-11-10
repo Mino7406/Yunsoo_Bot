@@ -13,8 +13,8 @@ from bot.games.common import Cache, http_bytes
 from bot.er.render import BG, HEADER, INK, LINE, MUTED, PANEL, _icon, _paste, _png, font
 
 WIDTH, PAD = 760, 24
-ACCENTS = {"warframe": "#7c6cf0", "lol": "#3b82f6", "overwatch": "#f2a900", "maple": "#f26b4f", "valorant": "#ff4655"}
-GAME_TITLES = {"warframe": "워프레임", "lol": "리그 오브 레전드", "overwatch": "오버워치 2", "maple": "메이플스토리", "valorant": "발로란트"}
+ACCENTS = {"warframe": "#7c6cf0", "lol": "#3b82f6", "overwatch": "#f2a900", "maple": "#f26b4f", "valorant": "#ff4655", "steam": "#1b9bd8"}
+GAME_TITLES = {"warframe": "워프레임", "lol": "리그 오브 레전드", "overwatch": "오버워치 2", "maple": "메이플스토리", "valorant": "발로란트", "steam": "스팀"}
 MAX_STATS, MAX_ROWS = 8, 6
 _icons = Cache()
 

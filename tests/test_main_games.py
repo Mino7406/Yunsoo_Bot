@@ -239,3 +239,16 @@ def test_a_stats_card_that_came_out_gets_a_verdict_under_it(tmp_path, monkeypatc
     assert "Lv.284" in " ".join(seen[0][0]) and "정기검진" in seen[0][1]
     bot.responder = SimpleNamespace(answer_character=lambda *a: 1 / 0)                  # a failing verdict never loses the card
     assert flow(bot, "정기검진 메이플 전적 보여줘").messages == ["정기검진 maple: 정기검진"]
+
+
+def test_a_link_a_friend_hands_over_is_read_and_told(tmp_path, monkeypatch):
+    bot = make_bot(tmp_path)
+    history = [line("이거 읽고 정리해줘 https://example.com/news")]
+    assert bot._link_request(history) == "https://example.com/news"
+    monkeypatch.setattr(main.webread, "read", lambda url: ["주소: " + url, "스팀 겨울 세일이 시작됨", "할인율은 최대 90%"])
+    seen = []
+    bot.responder = SimpleNamespace(answer_character=lambda history, facts, subject, live, n, extra: (seen.append(facts), Outcome(["겨울 세일 시작이라 함"], None, False))[1])
+    out = asyncio.run(bot._answer_link(history, "https://example.com/news"))
+    assert out.messages == ["겨울 세일 시작이라 함"] and "할인율은 최대 90%" in seen[0]
+    monkeypatch.setattr(main.webread, "read", lambda url: (_ for _ in ()).throw(ValueError("not a public address")))
+    assert "링크" in asyncio.run(bot._answer_link(history, "http://127.0.0.1/x")).messages[0]            # a refused address is said plainly

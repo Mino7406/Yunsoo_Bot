@@ -42,6 +42,7 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
+from bot import webread
 from bot.games import cards, gameprofiles, wfprofile
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_query, detect_teachings, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
@@ -1060,6 +1061,28 @@ class YunsooBot(discord.Client):
             return InfoQuestion("eternal_return", game.name, game.domains)
         return None
 
+    def _link_request(self, history: list[ChatLine]) -> str | None:
+        """"이 링크 읽고 정리해줘": the address of the page a friend handed over and asked about."""
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            url = webread.link_request(line.text)
+            if url:
+                return url
+        return None
+
+    async def _answer_link(self, history: list[ChatLine], url: str) -> Outcome:
+        """Open the page, read it, and tell what is on it in 윤수's voice (or say plainly that it would not open)."""
+        try:
+            facts = await asyncio.to_thread(webread.read, url)
+        except Exception as e:
+            log.info("link %s not readable: %s", url, e)
+            return Outcome([self._rng.choice(("그 링크는 안 열림. 막아놨거나 주소가 이상함", "링크 못 읽음. 로그인해야 보이는 페이지인 듯"))], None, False)
+        if len(facts) < 3:
+            return Outcome(["열긴 했는데 글이 거의 없음. 영상이나 앱 화면 같음"], None, False)
+        log.info("link read: %s (%d lines)", url, len(facts))
+        extra = ("친구가 링크를 주고 내용을 물었다. [자료]는 그 페이지에서 읽은 글이다. 물은 것에 맞게 핵심만 3~4줄로 정리해라. "
+                 "페이지에 없는 건 지어내지 마라. 로그인·쿠키·광고 문구는 무시해라.\n")
+        return await asyncio.to_thread(self.responder.answer_character, history, facts, "링크 내용", True, 4, extra)
+
     def _trend_request(self, history: list[ChatLine], channel_id: int):
         """"요즘 이리갤 뭐 얘기함", "롤갤 분위기", "요즘 인터넷 뭐가 유행임": the galleries (game keys, "internet" = everything) asked about."""
         if not self.trend_watchers:
@@ -1162,9 +1185,9 @@ class YunsooBot(discord.Client):
             if query is not None and real and _ABOUT_REAL.search(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
                 query = Query([(real, names.get(real) or people.name_for(real, "우윤수"))], query.game)
-            if query is not None and query.nick:   # "오교곳 메이플 전적 보여줘": the ranking is public, no need to know whose it is
-                shown, pics = await self._show_account(query.nick, "maple", query.nick)
-                verdict = await self._verdict(history, f"{query.nick}의 메이플 캐릭터", pics)
+            if query is not None and query.nick:   # "오교굣 메이플 전적 보여줘" / a Steam link: the name is said outright, no need to know whose it is
+                shown, pics = await self._show_account(query.nick, query.game, query.nick)
+                verdict = await self._verdict(history, f"{query.nick}의 {ACCOUNT_LABELS.get(query.game, '게임')} 기록", pics)
                 return Outcome([*learned_lines, *shown, *verdict], None, False, files=pics)
             if query is not None:
                 out: list[str] = []
@@ -1213,7 +1236,8 @@ class YunsooBot(discord.Client):
         """A friend's game account as a stats card where there is data to draw (else the link and why): (lines, [(file name, png)])."""
         def run():
             cards.take_facts()
-            extra = {"nexon_key": self.cfg.nexon_api_key} if game == "maple" and self.cfg.nexon_api_key else {}
+            extra = ({"nexon_key": self.cfg.nexon_api_key} if game == "maple" and self.cfg.nexon_api_key
+                     else {"steam_key": self.cfg.steam_api_key} if game == "steam" and self.cfg.steam_api_key else {})
             out = gameprofiles.show(name, game, account, self.cfg.henrik_api_key, **extra)
             if out[1]:
                 self._card_facts += cards.take_facts()
@@ -1439,6 +1463,7 @@ class YunsooBot(discord.Client):
         if patch_request is None and coupon_request is None:
             character_request = self._character_request(history, channel_id)
         game_request = trend_request = None
+        link_request = None if account_reply is not None else self._link_request(history)
         if patch_request is None and coupon_request is None and character_request is None and account_reply is None:
             game_request = self._game_request(history, channel_id)
             if game_request is None:
@@ -1471,6 +1496,9 @@ class YunsooBot(discord.Client):
         elif er_request is not None:
             async with channel.typing():  # fetching from dak.gg and drawing the cards takes a few seconds
                 outcome = await self._answer_er(history, er_request, channel_id)
+        elif link_request is not None:
+            async with channel.typing():  # the page, then one short LLM call
+                outcome = await self._answer_link(history, link_request)
         elif question is not None:
             started = time.monotonic()
             async with channel.typing():  # web search takes a few seconds
