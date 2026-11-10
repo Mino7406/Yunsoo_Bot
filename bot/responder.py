@@ -231,12 +231,17 @@ class Responder:
         self._rng = rng or random.Random()
         self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0, "redone": 0}
         self.reaction_book: dict[str, list[tuple[str, int]]] = {}  # interjection -> what 윤수 really sent back (filled at startup)
+        self._memory: list[str] = []  # what was talked about in earlier conversations of the channel being answered
+
+    def recall(self, memory: list[str] | None) -> None:
+        """Set the earlier-conversation memory for the channel about to be answered (calls run one channel at a time)."""
+        self._memory = list(memory or [])
 
     def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
               ask: str | None = None, avoid: list[str] | None = None) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
-                                      unprompted=unprompted, ask_override=ask, avoid=avoid)
+                                      unprompted=unprompted, ask_override=ask, avoid=avoid, memory=getattr(self, "_memory", None) or None)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         for attempt in range(2):
             self.stats["calls"] += 1
@@ -468,7 +473,7 @@ class Responder:
     def _is_short_reaction(messages: list[str]) -> bool:
         """A reply that suits an interjection: a couple of characters, or a comment that is not a question about its meaning."""
         text = " ".join(messages).strip()
-        limit = 12 if len(messages) == 1 else 8  # one short comment may stay; a second line is where the filler starts
+        limit = 20 if len(messages) == 1 else 10  # one comment that fits the moment may stay; a second line is where the filler starts
         return bool(text) and len(text) <= limit and not _INTERJ_QUESTION_RE.search(text)
 
     @staticmethod

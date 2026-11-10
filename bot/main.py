@@ -31,6 +31,7 @@ from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
 from bot.unprompted import RecentUnprompted, UnpromptedSchedule, chat_is_alive, choose_kind
 from bot.engage import should_answer
 from bot.flow import FlowTracker
+from bot.memory import ConversationMemory, summarize as summarize_conversation
 from bot.ime import ImeFixer
 from bot.learning import looks_like_correction, teaching_candidate
 from bot.friendchat import FriendChatStore, FriendChatTracker
@@ -60,7 +61,7 @@ from config import load_config
 from persona.build import _slug as gif_slug, load_blocklist
 from persona.sources import TENOR_RE
 
-HISTORY_LIMIT = 20
+HISTORY_LIMIT = 40  # how far back the bot reads the chat: enough to keep the thread of a real conversation
 TICK_S = 0.25  # how often sessions are checked
 GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
 TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
@@ -164,6 +165,16 @@ def is_direct_to_bot(message, bot_user) -> bool:
     return bot_user in (getattr(message, "mentions", None) or []) or mentions_bot(getattr(message, "content", "") or "")
 
 
+def answers_bot(message, bot_user) -> bool:
+    """A Discord reply to one of the bot's messages, or an @mention of it: always meant for the bot, so it starts a
+    conversation even when none is open (like answering a chat assistant at any time, without saying "하이 윤수" first)."""
+    ref = getattr(message, "reference", None)
+    replied_to = getattr(getattr(ref, "resolved", None), "author", None)
+    if replied_to is not None and replied_to.id == bot_user.id:
+        return True
+    return bot_user in (getattr(message, "mentions", None) or [])
+
+
 def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
     """Messages that arrived while a reply was being written. Most can just be folded into that reply, but a
     stats request, a game question or a "get lost" needs its own proper turn, or it would be answered as plain chat."""
@@ -251,6 +262,7 @@ class YunsooBot(discord.Client):
         self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
         self._friend_tracker = FriendChatTracker()  # spots exchanges between friends themselves
         self.friends: FriendChatStore | None = None  # where those exchanges are kept (reference only)
+        self.memory: ConversationMemory | None = None  # a few lines per finished conversation, so later ones can pick it back up
         self._person_tokens: set[str] = set()  # names (full and given) of the friends, to spot "종률이가 제일 ~해"
         self._er_at: dict[int, float] = {}  # channel -> when Eternal Return stats were last asked for
         self._er_last: dict[int, tuple[list, float]] = {}  # channel -> (players whose stats were last asked for, when)
@@ -647,7 +659,8 @@ class YunsooBot(discord.Client):
                                  message.content or "", time.time())
         await self._watch_friends(message)
         session = self.sessions.get(message.channel.id)
-        invoked = is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
+        invoked = (is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
+                   or answers_bot(message, self.user))
         if session is None:
             if not invoked:
                 return
@@ -826,6 +839,7 @@ class YunsooBot(discord.Client):
                            has_stickers=bool(self._stickers.get(channel.guild.id))
                            if getattr(channel, "guild", None) is not None else False)  # not the same kind twice running
         history = await self._history(channel)
+        self._recall(channel.id)
         outcome = await asyncio.to_thread(self.responder.unprompted, kind, history, recent.texts(), recent.gifs())
         await self._send(channel, outcome)
         recent.add(kind, outcome.messages, outcome.gif or (f"sticker:{outcome.sticker}" if outcome.sticker else None), at=now)
@@ -1210,19 +1224,39 @@ class YunsooBot(discord.Client):
         log.info("ER %s for %s", req.view, [r.nickname for _, r in subjects])
         return await asyncio.to_thread(self.responder.answer_er, history, subjects)
 
+    def _recall(self, channel_id: int) -> None:
+        recall = getattr(self.responder, "recall", None)
+        if recall is not None:
+            recall(self.memory.recall(channel_id) if self.memory is not None else [])
+
+    def _remember(self, channel_id: int, history: list[ChatLine]) -> None:
+        """A conversation just ended: sum it up in the background and keep it for the next one."""
+        if self.memory is None or not history:
+            return
+
+        async def run() -> None:
+            text = await asyncio.to_thread(summarize_conversation, self.responder._provider, history)
+            if text:
+                await asyncio.to_thread(self.memory.remember, channel_id, text)
+                log.info("remembered the conversation in %s: %s", channel_id, text[:100])
+
+        asyncio.create_task(run())
+
     async def _step(self, channel_id: int, session: ChannelSession) -> None:
         channel = self.get_channel(channel_id)
         if channel is None:
             return
+        self._recall(channel_id)
         if session.is_expired() and session.ends_quietly():
-            session.end()  # an unprompted post nobody answered: no goodbye to nobody
+            session.end()  # an unprompted post nobody answered: no goodbye to nobody (and nothing to remember)
             log.info("unprompted conversation closed quietly in %s", channel_id)
             return
         if session.is_expired():
-            outcome = await asyncio.to_thread(self.responder.farewell,
-                                              await self._history(channel, start_id=session.start_id))
+            ended = await self._history(channel, start_id=session.start_id)
+            outcome = await asyncio.to_thread(self.responder.farewell, ended)
             await self._send(channel, outcome)
             session.end()
+            self._remember(channel_id, ended)
             log.info("session ended (idle) in %s; stats %s", channel_id, self.responder.stats)
             return
         batch = session.take_batch()
@@ -1239,6 +1273,7 @@ class YunsooBot(discord.Client):
                 outcome = await asyncio.to_thread(self.responder.farewell, history)
             await self._send(channel, outcome)
             session.end()
+            self._remember(channel_id, history)
             log.info("session ended (dismissed) in %s", channel_id)
             return
         teach_reply = await self._teach_nickname(channel_id, history)
@@ -1396,6 +1431,7 @@ def main() -> None:
     persona_mod.FRIEND_NAMES |= bot._person_tokens  # so an insult that names a friend is known to be about that friend
     bot.registrar = NicknameRegistrar(cfg.persona_dir / "er_players.json")
     threading.Thread(target=_load_helpers, args=(responder, data, sig), daemon=True).start()  # needed a little later, not at login
+    bot.memory = ConversationMemory(cfg.persona_dir / "conversation_memory.json")
     bot.friends = FriendChatStore(cfg.persona_dir / "friends_chat.jsonl", load_blocklist())
     data.friend_chats = bot.friends.snippets
     gc.freeze()  # what was loaded stays; the collector no longer has to walk it on every pass
