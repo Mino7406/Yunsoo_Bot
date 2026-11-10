@@ -1,7 +1,8 @@
 """Official notice boards that the bot watches for maintenance (점검), event and patch/update posts.
 
-Zenless Zone Zero and Wuthering Waves are watched for all three; MapleStory and Eternal Return only for maintenance and
-events (their patch notes are already watched by the game adapters). Every feed is keyless; a failure is a NewsError.
+Zenless Zone Zero and Wuthering Waves are also game adapters (their update notices are the patch notes the chat can ask for and
+the patch watcher announces), so their feeds here carry maintenance and events; MapleStory and Eternal Return likewise
+(their patch notes are watched elsewhere). Every feed is keyless; a failure is a NewsError.
 A feed gives `notices()`; main.py keeps one FeedWatcher per (game, kind), so the first round only remembers what is listed."""
 import json
 import re
@@ -9,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from bot.er.news import KST, NewsError, OfficialNews
-from bot.games.common import http_text
+from bot.games.common import Cache, PatchEntry, http_text
 
 PATCH, MAINTENANCE, EVENT = "patch", "maintenance", "event"
 HEADLINES = {PATCH: "새 패치노트 올라옴", MAINTENANCE: "점검 공지 올라옴", EVENT: "새 이벤트 올라옴"}
@@ -47,21 +48,44 @@ def _day(text: str | None) -> date | None:
         return None
 
 
+class _GameFeed:
+    """A feed that is also a game adapter with no hero data: patches() are its update notices, so "젠존제 패치노트 보여줘" works."""
+    aliases: dict[str, str] = {}
+    kinds = (MAINTENANCE, EVENT)
+
+    def __init__(self, get=http_text):
+        self._get = get
+        self._cache = Cache()
+
+    def notices(self) -> list[Notice]:
+        return self._cache.get("notices", 60, self._load)
+
+    def patches(self) -> list[PatchEntry]:
+        return [n for n in self.notices() if n.kind == PATCH]
+
+    def heroes(self) -> list[str]:
+        return []
+
+    def patch_text(self, entry) -> list[str]:
+        return []  # the official pages are drawn by scripts: title and link only
+
+    def facts(self, name: str) -> str:
+        return f"[{name}]"
+
+
 # ------------------------------------------------------------------------------------------------- Zenless Zone Zero
 ZZZ_API = "https://sg-public-api-static.hoyoverse.com/content_v2_user/app/3e9196a4b9274bd7/getContentList"
 ZZZ_NEWS = "https://zenless.hoyoverse.com/ko-kr/news"
 ZZZ_EVENT_CHANNEL = "297"
 
 
-class ZenlessFeed:
+class ZenlessFeed(_GameFeed):
     key = "zzz"
     name = "젠레스 존 제로"
-    kinds = (PATCH, MAINTENANCE, EVENT)
+    label = "젠존제"
+    subject = "젠레스 존 제로"
 
-    def __init__(self, get=http_text):
-        self._get = get
-
-    def notices(self) -> list[Notice]:
+    def _load(self) -> list[Notice]:
         try:
             data = json.loads(self._get(f"{ZZZ_API}?iPage=1&iPageSize=30&sLangKey=ko-kr&iChanId=288"))
             rows = data["data"]["list"]
@@ -94,15 +118,13 @@ WW_NEWS = "https://wutheringwaves.kurogames.com/ko/main/news/detail"
 WW_EVENT_TYPE = "64"
 
 
-class WutheringFeed:
+class WutheringFeed(_GameFeed):
     key = "wuwa"
     name = "명조"
-    kinds = (PATCH, MAINTENANCE, EVENT)
+    label = "명조"
+    subject = "명조"
 
-    def __init__(self, get=http_text):
-        self._get = get
-
-    def notices(self) -> list[Notice]:
+    def _load(self) -> list[Notice]:
         try:
             articles = json.loads(self._get(WW_JSON))["article"]
         except (ValueError, KeyError, TypeError) as e:

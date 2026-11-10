@@ -76,7 +76,8 @@ ACCOUNT_ASK_S = 180   # how long "롤 닉 뭐임?" waits for the answer
 ACCOUNT_ASK_FOR_OTHER_S = 900   # when the question goes to someone else (he may be away a few minutes)
 ACCOUNT_REASK_S = 3600          # the same person is not asked for the same account more than once an hour
 _ABOUT_REAL = re.compile(r"(?<![가-힣])(?:(?:진짜|본체|우)?\s?윤수(?:의|는|가|이|도)?|니|네|너|너의|니가\s?쓰는|네가\s?쓰는)\s*(?:워프레임|워프|와프|레후레임|롤|발로란트|발로|옵치|오버워치|메이플|배틀\s?태그|라이엇)")
-GAME_NAMES = {"lol": "롤", "valorant": "발로란트", "overwatch": "오버워치", "warframe": "워프레임", "maple": "메이플스토리"}
+GAME_NAMES = {"lol": "롤", "valorant": "발로란트", "overwatch": "오버워치", "warframe": "워프레임", "maple": "메이플스토리",
+              "zzz": "젠레스 존 제로", "wuwa": "명조"}
 COUPON_POLL_S = 30    # official boards: a new coupon should reach the server before most players see it
 GALLERY_POLL_S = 45   # DCinside gallery tips
 log = logging.getLogger("yunsoo")
@@ -276,7 +277,7 @@ class YunsooBot(discord.Client):
         self.patchnotes: PatchNotes | None = None  # answers "이리 패치노트 보여줘"
         self.patchwatch: PatchWatcher | None = None  # posts a new official patch note as soon as it is listed
         self.charinfo: CharInfo | None = None  # a quick take on a character ("리오 요즘 어때")
-        self.game_adapters: list = []                       # LoL, Valorant, Overwatch, Warframe, MapleStory
+        self.game_adapters: list = []                       # LoL, Valorant, Overwatch, Warframe, MapleStory, Zenless Zone Zero, Wuthering Waves
         self.game_watchers: dict[str, FeedWatcher] = {}     # a new patch note per game
         self._game_next: dict[str, float] = {}              # game -> when its patch list is read next
         self.notice_feeds: list = []                        # maintenance / event / update boards (ZZZ, Wuthering Waves, Maple, Eternal Return)
@@ -1678,9 +1679,10 @@ def main() -> None:
     bot.patchnotes = PatchNotes(news)
     bot.patchwatch = PatchWatcher(news, cfg.persona_dir / "patchwatch.json")
     bot.charinfo = CharInfo(dak, bot.patchnotes)
-    bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory()]
+    zzz, wuwa = ZenlessFeed(), WutheringFeed()  # notice boards that are also game adapters (patch notes on request and as a watcher)
+    bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory(), zzz, wuwa]
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
-    bot.notice_feeds = [ZenlessFeed(), WutheringFeed(), MapleFeed(), EternalReturnFeed(news)]
+    bot.notice_feeds = [zzz, wuwa, MapleFeed(), EternalReturnFeed(news)]
     bot.notice_watchers = {(f.key, k): FeedWatcher(lambda f=f, k=k: [n for n in bot._notice_listed.get(f.key, []) if n.kind == k],
                                                    cfg.persona_dir / f"notices_{f.key}_{k}.json")
                            for f in bot.notice_feeds for k in f.kinds}

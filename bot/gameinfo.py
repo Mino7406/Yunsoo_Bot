@@ -30,11 +30,15 @@ GAMES: dict[str, Game] = {
                   ("namu.wiki", "gall.dcinside.com", "maplestory.nexon.com", "www.inven.co.kr")),
     "valorant": Game("발로란트 (VALORANT)", ("발로란트", "발로", "valorant", "스파이크 설치"),
                      ("namu.wiki", "gall.dcinside.com", "op.gg", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
+    "zzz": Game("젠레스 존 제로 (Zenless Zone Zero)", ("젠레스 존 제로", "젠레스존제로", "젠레스", "젠존제", "젠존", "zenless"),
+                ("namu.wiki", "gall.dcinside.com", "zenless.hoyoverse.com")),
+    "wuwa": Game("명조 (Wuthering Waves)", ("명조", "워더링 웨이브", "워더링웨이브", "wuthering waves", "wuwa"),
+                 ("namu.wiki", "gall.dcinside.com", "wutheringwaves.kurogames.com")),
     "pokemon_champions": Game("포켓몬 챔피언스 (Pokémon Champions)", ("포켓몬 챔피언스", "포켓몬챔피언스", "포챔", "포켓몬", "pokemon champions"),
                               ("namu.wiki", "gall.dcinside.com", "op.gg", "pokemon.com")),
 }
 # short nicknames that are also the start of ordinary words ("롤케이크", "발로차다"): only the word itself or with a particle
-_STRICT_SHORT = {"롤", "발로"}
+_STRICT_SHORT = {"롤", "발로", "명조"}  # "명조체" is a typeface
 
 # words that make it a request for information rather than chat ("옵치 하자" is not, "옵치 메타 알려줘" is)
 _INFO_RE = re.compile(
