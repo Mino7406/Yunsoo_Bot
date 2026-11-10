@@ -42,7 +42,15 @@ def test_a_sticker_replaces_the_words():
 
 def test_only_stickers_that_exist_are_sent():
     out = make(LLMReply(True, ["ㅋㅋ"], None, sticker="없는스티커")).respond(say("오늘 개웃겼음"))
-    assert out.sticker is None and out.messages == ["ㅋㅋ"]                      # an invented name is ignored, the words go out
+    assert out.sticker in NAMES                                                 # an invented name is never sent; a real one is drawn instead
+    off = make(LLMReply(True, ["ㅋㅋ"], None, sticker="없는스티커"), probability=0.0).respond(say("오늘 개웃겼음"))
+    assert off.sticker is None and off.messages == ["ㅋㅋ"]                     # the roll missed: the words go out
+
+
+def test_the_setting_is_the_real_rate_even_when_the_model_picks_nothing():
+    sent = sum(bool(make(LLMReply(True, ["ㅋㅋ"], None, sticker=None), probability=0.15, seed=i).respond(say("오늘 개웃겼음")).sticker)
+               for i in range(400))
+    assert 30 <= sent <= 90                                                     # ~15% of 400, not ~15% of the model's rare picks
 
 
 def test_it_is_now_and_then_not_every_time():

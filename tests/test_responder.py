@@ -67,6 +67,12 @@ def test_auto_gif_added_at_probability_when_model_picked_none():
     assert out.gif is None
 
 
+def test_a_hit_roll_sends_a_favourite_even_when_nothing_fits_by_wording():
+    odd = [ChatLine("철수", "zzqx vvkj", "human", new=True)]
+    out = responder(Fake(LLMReply(True, ["ㅋㅋ"], None)), gif_probability=1.0).respond(odd)
+    assert out.gif and out.gif.startswith("https://tenor.com/")
+
+
 def test_auto_gif_prefers_context_match():
     from bot.responder import pick_gif
     import random as _r

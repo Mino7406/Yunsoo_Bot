@@ -276,7 +276,13 @@ class Responder:
             return None
         if url and url in self._data.gifs:
             return url
-        return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
+        fit = pick_gif(self._data.gifs, retrieval_query(history), self._rng)
+        if fit:
+            return fit
+        # the roll hit but nothing fits by wording (and the model, told not to force one, picked none): the setting is the real
+        # rate, so a favourite goes out anyway instead of the roll being silently wasted
+        gifs = list(self._data.gifs.values())
+        return self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]["url"]
 
     def _gif_for_gif(self, history: list[ChatLine]) -> str | None:
         """A GIF came in: now and then answer in kind (settings gif_reply_probability), with a favourite that fits, else any favourite.
@@ -327,9 +333,11 @@ class Responder:
             if self._rng.random() >= float(s.get("sticker_reply_probability", 0.5)):
                 return None
             return name if name in names else self._rng.choice(names)  # the model has no pick: any one answers a sticker
-        if name not in names or self._rng.random() >= float(s.get("sticker_probability", 0.15)):
+        # the probability is the real chance: the roll comes first, and the model's pick (if valid) only chooses WHICH sticker.
+        # (Gating on the model's pick made the effective rate far below the setting, as the prompt tells it to leave this empty.)
+        if self._rng.random() >= float(s.get("sticker_probability", 0.15)):
             return None
-        return name
+        return name if name in names else self._rng.choice(names)
 
     def _clean_messages(self, raw: list[str]) -> tuple[list[str], str | None]:
         """Drop links (returned for the GIF check), keep 🦆 only as its own message, honour the emoji switch,
