@@ -64,6 +64,8 @@ def mentions_bot(text: str) -> bool:
             continue
         if _ABOUT_AFTER_RE.match(text[m.end():]):
             continue
+        if _CALL_END_RE.search(text) and not text[m.end():].strip(" ~!?.,"):
+            continue  # a name that only ends an exclamation ("젠장 우윤수"): is_called already said it is no call
         return True
     return False
 
@@ -73,7 +75,7 @@ _ALL = "|".join(NICKNAMES)
 _FILLER = r"(?:야|아|저기|혹시|ㅇㅇ|안녕|안뇽|ㅎㅇ|헬로|굿모닝|굿밤|하이)"
 # name (+ 야/아) + calling punctuation, then a word boundary ("윤수정" is another name, not a call)
 _CALL_START_RE = re.compile(rf"^\s*(?P<filler>(?:{_FILLER}[\s~!.,]*)*)(?P<name>{_ALL})(?P<voc>(?:씨|님|형|누나)?[야아]?)(?P<punct>[~!?.,]*)(?=\s|$)")
-_CALL_END_RE = re.compile(rf"\S\s+(?P<name>{_ALL})(?P<voc>(?:씨|님|형|누나)?[야아]?)[~!?.,]*\s*$")
+_CALL_END_RE = re.compile(rf"\S\s+(?P<name>{_ALL})(?P<voc>(?:씨|님|형|누나)?[야아]?)(?P<punct>[~!?.,]*)\s*$")
 # attached particles / titles mean the name is being talked ABOUT ("윤수가", "윤수한테", "윤수봇이")
 _ABOUT_RE = re.compile(rf"(?:{_ALL})(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나|처럼|보다|만|까지|부터|라고|라는)")
 _ASKING_RE = re.compile(r"뭐|왜|어디|언제|누구|어케|어떻게|있냐|없냐|자냐|하냐|했냐|이냐|냐\??$|니\??$|\?|봐봐|봐라|와봐|알려|말해|해봐|ㄱ$|ㄱㄱ|하셈|보셈|좀|그만|빠져|비켜|나가|조용히|닥쳐|사라져|생각|어때|어떠|얼마|몇")
@@ -108,4 +110,9 @@ def is_called(text: str, real_active: bool = False) -> bool:
         if m.group("filler") or m.group("voc") or m.group("punct") or not rest:
             return True
         return bool(_ASKING_RE.search(rest)) and len(rest) <= _DIRECT_MAX_REST and not _PAST_RE.search(rest)
-    return bool(_CALL_END_RE.search(text))
+    m = _CALL_END_RE.search(text)
+    if not m:
+        return False
+    # a name at the very end is a call only when it is said like one: "윤수야", "윤수?", or after a question/request
+    # ("있냐 윤수"). After an exclamation ("젠장 우윤수") it is just a phrase, not someone calling.
+    return bool(m.group("voc") or m.group("punct") or _ASKING_RE.search(text[:m.start("name")]))

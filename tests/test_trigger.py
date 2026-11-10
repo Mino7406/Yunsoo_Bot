@@ -53,6 +53,7 @@ def test_recognizes_being_called_like_a_person(text):
 @_pytest.mark.parametrize("text", [
     "윤수가 어제 롤함", "윤수는 안 왔냐", "어제 윤수 롤하더라", "윤수정 왔냐", "윤수한테 물어봐", "윤수 어제 롤하더라",
     "윤수 어제 뭐했냐", "윤수봇이 어제 이상한 말함", "점심 뭐먹지", "ㅋㅋ", "",
+    "젠장 우윤수", "아 젠장 우윤수", "ㅅㅂ 우윤수", "젠장 윤수",   # an exclamation before the name: a phrase, not a call
 ])
 def test_talking_about_him_is_not_calling_him(text):
     assert not is_called(text)
@@ -167,3 +168,10 @@ def test_asking_the_bot_what_it_thinks_of_the_real_yunsoo_is_answered_not_skippe
     r = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["본체? 워프에 미친 놈임"], None)), rng=random.Random(0))
     h = [ChatLine("루마", "윤수씨는 진짜윤수 어떻게 생각해", "human", new=True, msg_id=1)]
     assert r.respond(h).messages == ["본체? 워프에 미친 놈임"]                         # the text names the real 윤수, but it is asked of the bot
+
+
+def test_an_exclamation_ending_in_his_name_is_neither_a_call_nor_a_mention():
+    from bot.trigger import mentions_bot
+    for text in ("젠장 우윤수", "ㅅㅂ 우윤수"):
+        assert not is_called(text) and not mentions_bot(text)
+    assert mentions_bot("우윤수") and mentions_bot("이거 어케함 윤수?") and mentions_bot("윤수 안뇽")
