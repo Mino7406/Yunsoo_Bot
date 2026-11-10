@@ -13,8 +13,8 @@ MAX_ANSWER_CHARS = 30
 MAX_ANSWER_WORDS = 4
 _QUOTES = "\"'“”‘’「」『』`"
 _PREFIX_RE = re.compile(r"^(?:내\s*)?(?:닉(?:네임)?|아이디)\s*(?:은|는|이|가|:|=)?\s*")
-_ENDING_RE = re.compile(r"(?:이야|이에요|예요|입니다|이다|이고|임|야)$")   # after "내 닉은": plain grammar
-_SAFE_ENDING_RE = re.compile(r"(?:이야|이에요|예요|입니다|이다|이고)$")      # without it only the unmistakable ones (a name may end in 임/야)
+_ENDING_RE = re.compile(r"(?:이야|이에요|예요|입니다|이다|이고|인데|이며|임|야)$")   # after "내 닉은": plain grammar
+_SAFE_ENDING_RE = re.compile(r"(?:이야|이에요|예요|입니다|이다|이고|인데|이며)$")      # without it only the unmistakable ones (a name may end in 임/야)
 _DENIAL_RE = re.compile(
     r"안\s?(?:함|해|하는|했|한다|할|깔)|없는데|없음|없어|없다|모름|몰라|해\s?본\s?적\s?없|한\s?적\s?없|계정\s?(?:도\s?)?없|사실.{0,8}(?:안|아님)")
 

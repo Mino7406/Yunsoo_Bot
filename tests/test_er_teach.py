@@ -106,3 +106,11 @@ def test_teaching_your_own_nickname(tmp_path):
     bot, Svc, path = teach_bot(tmp_path, found=("미노닉",))
     out = asyncio.run(bot._teach_nickname(5, say("내 이리 닉은 미노닉이야 전적 보여줘")))
     assert bot.er_players.for_discord(5).nicknames == ["미노닉"] and out.files
+
+
+def test_connecting_endings_are_not_part_of_the_nickname():
+    from bot.er.register import parse_nickname_teaching
+    for text, nick in (("내 이터널리턴 닉은 땝쭁쭁인데 전적 보여줘", "땝쭁쭁"), ("내 이리 닉은 좝살떡이고 전적 보여줘", "좝살떡"),
+                       ("이희건 이터널턴 이름은 由比ヶ浜結衣 이야 기억해두고 얘 전적좀 보여줘", "由比ヶ浜結衣")):
+        t = parse_nickname_teaching(text)
+        assert t is not None and t.nickname == nick, text
