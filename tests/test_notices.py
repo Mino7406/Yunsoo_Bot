@@ -117,3 +117,12 @@ def test_er_patch_request_leaves_other_games_alone_even_in_an_er_chat():
     assert detect_patch_request(text, context_game=True) is not None            # without knowing the game, an ER chat claims it
     assert detect_patch_request(text, context_game=True, other_game=True) is None
     assert detect_patch_request("이리 패치노트 보여줘", context_game=True, other_game=True) is not None  # naming ER wins
+
+
+def test_er_requests_typed_without_spaces():
+    from bot.er.couponquery import detect_coupon_request
+    from bot.er.patchnote import detect_patch_request
+    assert detect_coupon_request("하이엄윤수 이리쿠폰알려줘") is not None
+    assert detect_coupon_request("이터쿠폰 뭐있음") is not None
+    assert detect_patch_request("이리패치노트 보여줘") is not None
+    assert detect_coupon_request("리쿠폰 알려줘") is None

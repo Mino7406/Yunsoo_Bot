@@ -44,7 +44,7 @@ def detect_patch_request(text: str, context_game: bool = False, today: date | No
     `other_game`: the message names another game the bot knows (Zenless Zone Zero, MapleStory ...)."""
     if not _PATCH_RE.search(text):
         return None
-    named = bool(_GAME_RE.search(text))
+    named = bool(_GAME_RE.search(text) or re.search(r"(?:이리|이터)(?=패치)", text))  # "이리패치노트": typed without spaces
     if (other_game or _OTHER_GAME_RE.search(text)) and not named:
         return None
     if not (named or context_game):

@@ -14,6 +14,7 @@ MAX_SHOWN = 3        # coupons per answer (each comes with its picture)
 SCAN_PAGES = 3       # list pages per board scanned for old coupon posts (15 posts each)
 SCAN_TTL_S = 300
 _COUPON_WORD = re.compile(r"쿠폰|쿠번|쿠뽕")
+_GLUED_GAME = re.compile(r"(?:이리|이터)(?=쿠폰|쿠번|쿠뽕)")  # "이리쿠폰알려줘": typed without spaces
 _ASKING = re.compile(r"뭐|뭔|뭘|알려|보여|가르쳐|코드|번호|있[음나어냐을]|없[음나어냐]|다시|또|떴|뜸|어디|몇|언제|줘|줄래|공유|풀[렸리]|뿌[렸리]|올라|확인|궁금|모음|목록|리스트|끝")
 _PAST = re.compile(r"지난|이전|예전|저번|끝난|만료|지나간|옛날|놓친|아까|전에")
 _LATEST = re.compile(r"가장\s?최근|제일\s?최근|최신|방금\s?(?:뜬|올라온|나온)|마지막|젤\s?최근")
@@ -34,7 +35,7 @@ class CouponRequest:
 def detect_coupon_request(text: str, context_game: bool = False, today: date | None = None) -> CouponRequest | None:
     if not _COUPON_WORD.search(text) or not _ASKING.search(text):
         return None
-    named = bool(_GAME_RE.search(text))
+    named = bool(_GAME_RE.search(text) or _GLUED_GAME.search(text))
     if _OTHER_GAME_RE.search(text) and not named:
         return None
     # "이벤트 쿠폰" / "쿠폰 코드" are Eternal Return's own wording here, so they need no game name
