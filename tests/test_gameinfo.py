@@ -86,3 +86,17 @@ def test_common_knowledge_is_in_the_fixed_prompt():
     system, _ = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "광합성이 뭐임", "human", new=True)], rng=random.Random(0))
     static = system.split(CACHE_BREAK)[0]
     assert "[기본 상식]" in static and "틀린 정보를 지어내는 게 제일 나쁘다" in static      # in the cached part: costs almost nothing
+
+
+def test_pokemon_champions_uses_op_gg():
+    q = detect_info_question("포켓몬 챔피언스 티어 알려줘")
+    assert q and q.game == "pokemon_champions" and "op.gg" in q.domains
+
+
+def test_unlisted_game_stats_question_is_searched_openly():
+    q = detect_info_question("신작 게임 티어표 알려줘")
+    assert q and q.game == "other" and q.domains == ()
+
+
+def test_overwatch_searches_op_gg():
+    assert "op.gg" in GAMES["overwatch"].domains

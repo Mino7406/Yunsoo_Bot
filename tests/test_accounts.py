@@ -64,7 +64,7 @@ def test_accounts_are_remembered_across_restarts(tmp_path):
 
 
 def test_profile_links():
-    assert profile_url("overwatch", "Foo#1234") == "https://overwatch.blizzard.com/ko-kr/career/Foo-1234/"
+    assert profile_url("overwatch", "Foo#1234") == "https://op.gg/ko/overwatch/search?name=Foo%231234"
     assert profile_url("lol", "Hide on bush#KR1") == "https://www.op.gg/summoners/kr/Hide%20on%20bush-KR1"
     assert profile_url("valorant", "Foo#KR1").startswith("https://tracker.gg/valorant/profile/riot/Foo%23KR1")
     assert profile_url("warframe", "Tenno7") is None

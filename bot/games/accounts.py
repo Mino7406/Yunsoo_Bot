@@ -196,7 +196,7 @@ class GameAccounts:
 def profile_url(game: str, account: str) -> str | None:
     q = urllib.parse.quote
     if game == "overwatch":
-        return f"https://overwatch.blizzard.com/ko-kr/career/{q(account.replace('#', '-'))}/"
+        return f"https://op.gg/ko/overwatch/search?name={q(account)}"
     if game in ("lol", "riot"):
         name, _, tag = account.partition("#")
         return f"https://www.op.gg/summoners/kr/{q(name)}-{q(tag or 'KR1')}"

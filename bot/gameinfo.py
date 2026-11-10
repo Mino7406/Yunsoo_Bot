@@ -22,14 +22,16 @@ GAMES: dict[str, Game] = {
                            ("namu.wiki", "gall.dcinside.com", "dak.gg", "playeternalreturn.com")),
     "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch", "메르시", "경쟁전", "겐지",
                                                  "트레이서", "라인하르트", "키리코", "솔져", "소전", "엠레", "시에라"),
-                      ("namu.wiki", "gall.dcinside.com", "overwatch.blizzard.com")),
+                      ("namu.wiki", "gall.dcinside.com", "op.gg", "overwatch.blizzard.com")),
     "lol": Game("리그 오브 레전드 (League of Legends)", ("롤", "리그오브레전드", "리그 오브 레전드", "칼바람", "소환사의 협곡",
                                                        "롤체", "롤토체스", "lol", "league of legends"),
                 ("namu.wiki", "gall.dcinside.com", "op.gg", "www.leagueoflegends.com", "lol.fandom.com")),
     "maple": Game("메이플스토리 (MapleStory)", ("메이플스토리", "메이플", "maplestory", "엠플", "메이플m"),
                   ("namu.wiki", "gall.dcinside.com", "maplestory.nexon.com", "www.inven.co.kr")),
     "valorant": Game("발로란트 (VALORANT)", ("발로란트", "발로", "valorant", "스파이크 설치"),
-                     ("namu.wiki", "gall.dcinside.com", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
+                     ("namu.wiki", "gall.dcinside.com", "op.gg", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
+    "pokemon_champions": Game("포켓몬 챔피언스 (Pokémon Champions)", ("포켓몬 챔피언스", "포켓몬챔피언스", "포챔", "pokemon champions"),
+                              ("namu.wiki", "gall.dcinside.com", "op.gg", "pokemon.com")),
 }
 # short nicknames that are also the start of ordinary words ("롤케이크", "발로차다"): only the word itself or with a particle
 _STRICT_SHORT = {"롤", "발로"}
@@ -41,6 +43,8 @@ _INFO_RE = re.compile(
     r"얘기해|애기해|말해|설명|알아봐|모딩|모드|아케인|국룰|세팅|셋팅|정리|"
     r"뭔지|뭐지|뭔뜻|무슨\s?뜻|뜻이|뜻\s?알|무슨\s?소리|알아\s?[?？]|알아$|알아\s?ㅋ|아냐|아나\?|알고\s?있|아는\s?사람|들어봤")
 _SEARCH_RE = re.compile(r"검색|찾아봐|찾아 봐|찾아줘")
+# a game this table does not list, but asked about like one ("신작 게임 티어표 알려줘"): searched on the open web
+_GAMEY_RE = re.compile(r"전적|티어\s?표|티어\s?리스트|승률|픽률|밴률|공략|패치\s?노트|뉴메타|메타\s?(?:뭐|어때|알려)")
 # things that change every day (weather, news, prices, scores): a model's memory is no good for them, so they are searched
 _FRESH_RE = re.compile(
     r"(?:오늘|지금|현재|최신|요즘|이번\s?주|내일|어제)\s*(?:[가-힣A-Za-z0-9]{0,8}\s*)?(?:날씨|기온|뉴스|주가|환율|시세|비트코인|미세먼지|경기\s?결과|경기\s?일정|속보)"
@@ -72,6 +76,6 @@ def detect_info_question(text: str) -> InfoQuestion | None:
     for key, game in GAMES.items():
         if any(_mentions(text, k) for k in game.keywords) and _INFO_RE.search(text):
             return InfoQuestion(key, game.name, game.domains)
-    if _SEARCH_RE.search(text) or _FRESH_RE.search(text):
+    if _SEARCH_RE.search(text) or _FRESH_RE.search(text) or (_GAMEY_RE.search(text) and _INFO_RE.search(text)):
         return InfoQuestion("other", "", ())
     return None
