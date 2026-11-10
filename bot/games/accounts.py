@@ -220,6 +220,9 @@ _MAPLE_STATS = r"(?:전적|정보|캐릭터?|프로필|랭킹|랭크|레벨|스�
 
 def _maple_nick_in(text: str, roster: dict[str, int]) -> str | None:
     """"오교곳 메이플 전적 보여줘" / "메이플 오교곳 전적": a name that is not a friend, said right beside the game word."""
+    quoted = re.search(r"메이플(?:스토리)?\s*(?:캐릭터\s*|닉(?:네임)?\s*)?[\"“'‘「](?P<n>[^\"”'’」\s]{2,12})[\"”'’」]", text)
+    if quoted and re.search(_MAPLE_STATS, text) and quoted.group("n") not in _NICK_STOP:
+        return quoted.group("n")   # a name in quotes right after the game word is a name, whatever the question around it
     for rx in (rf"(?P<n>{_NICK})\s*(?:의\s*)?메이플(?:스토리)?\s*(?:닉\s*)?{_MAPLE_STATS}",
                rf"메이플(?:스토리)?\s*(?:닉(?:네임)?\s*)?(?P<n>{_NICK})\s*(?:의\s*)?{_MAPLE_STATS}"):
         for m in re.finditer(rx, text):

@@ -42,7 +42,7 @@ from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_co
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot.games import gameprofiles, wfprofile
+from bot.games import cards, gameprofiles, wfprofile
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_query, detect_teachings, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import factlearn
@@ -282,6 +282,8 @@ class YunsooBot(discord.Client):
         self.fact_state: factlearn.State | None = None      # where the chat-reading fact learner stopped
         self.fact_pending: factlearn.Pending | None = None  # facts it found that a person still has to approve
         self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
+        self._acct_history: list[ChatLine] = []
+        self._card_facts: list[str] = []                    # what the stats cards just drawn said, for the verdict under them
         self._acct_pending: dict[tuple[int, int], tuple] = {}  # (channel, person) -> (game, asked at, how long): their next words are the nickname
         self._acct_asked: dict[tuple[int, str], float] = {}    # (person, game) -> when they were last asked on someone's behalf
 
@@ -1109,6 +1111,7 @@ class YunsooBot(discord.Client):
         people = self.data.people
         roster = people.id_map()
         names = {pid: people.name_for(pid, n) for n, pid in roster.items()}
+        self._card_facts, self._acct_history = [], history
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
             speaker = (line.author_id, people.name_for(line.author_id, line.author))
             text = strip_invocation(line.text)
@@ -1129,7 +1132,8 @@ class YunsooBot(discord.Client):
                     await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
                     log.info("account learned after asking: %s %s", speaker[1], pend[0])
                     shown, pics = await self._show_account(speaker[1], platform_key(pend[0], text), acc)
-                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), *shown], None, False, files=pics)
+                    verdict = await self._verdict(history, f"{speaker[1]}의 {ACCOUNT_LABELS.get(platform_key(pend[0], text), pend[0])} 전적", pics)
+                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), *shown, *verdict], None, False, files=pics)
             wf_code = detect_wf_code(text, speaker, roster, names)
             if wf_code is not None:  # before the nickname teaching: "워프 아이디 <24자리>" is a code, not a nickname
                 rest = re.sub(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])", " ", text)
@@ -1160,7 +1164,8 @@ class YunsooBot(discord.Client):
                 query = Query([(real, names.get(real) or people.name_for(real, "우윤수"))], query.game)
             if query is not None and query.nick:   # "오교곳 메이플 전적 보여줘": the ranking is public, no need to know whose it is
                 shown, pics = await self._show_account(query.nick, "maple", query.nick)
-                return Outcome([*learned_lines, *shown], None, False, files=pics)
+                verdict = await self._verdict(history, f"{query.nick}의 메이플 캐릭터", pics)
+                return Outcome([*learned_lines, *shown, *verdict], None, False, files=pics)
             if query is not None:
                 out: list[str] = []
                 pics: list[tuple[str, bytes]] = []
@@ -1198,12 +1203,35 @@ class YunsooBot(discord.Client):
                         else:
                             out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
                 out[:0] = learned_lines
+                if pics:
+                    who = "·".join(n for _, n in query.people)
+                    out += await self._verdict(history, f"{who}의 {ACCOUNT_LABELS.get(query.game, '게임') if query.game else '게임'} 전적", pics)
                 return Outcome(out, None, False, files=pics) if out else None
         return None
 
     async def _show_account(self, name: str, game: str, account: str):
         """A friend's game account as a stats card where there is data to draw (else the link and why): (lines, [(file name, png)])."""
-        return await asyncio.to_thread(gameprofiles.show, name, game, account, self.cfg.henrik_api_key)
+        def run():
+            cards.take_facts()
+            out = gameprofiles.show(name, game, account, self.cfg.henrik_api_key)
+            if out[1]:
+                self._card_facts += cards.take_facts()
+            return out
+        return await asyncio.to_thread(run)
+
+    async def _verdict(self, history: list[ChatLine], subject: str, pics) -> list[str]:
+        """A one-line take on the stats card just posted (a card that came out, not a link or an error). Never raises."""
+        facts, self._card_facts = self._card_facts, []
+        if not pics or not facts:
+            return []
+        extra = ("방금 전적 카드를 보여줬다. 카드에 이미 보이는 수치를 줄줄이 반복하지 말고 눈에 띄는 한두 개(레벨·랭킹·티어·승률 등)를 짚어서 "
+                 "친구한테 한마디 평가해라. 높으면 인정하거나 부러워하고, 낮거나 비어 있으면 가볍게 놀려라. 자료에 없는 건 지어내지 마라.\n")
+        try:
+            out = await asyncio.to_thread(self.responder.answer_character, history, facts, subject, False, 2, extra)
+            return [m for m in out.messages if m][:2]
+        except Exception:
+            log.exception("verdict on the stats card failed")
+            return []
 
     def _chat_is_warframe(self, history: list[ChatLine]) -> bool:
         """Was the chat just about Warframe? (so "내 무기 사용 빈도 보여줘" needs no game name)"""
@@ -1229,7 +1257,9 @@ class YunsooBot(discord.Client):
                 return wfprofile.fallback_name(unique)
 
         try:
+            cards.take_facts()
             png = wfprofile.card(profile, name_of, kind, adapter.weapon_image_url if adapter else None)
+            self._card_facts += cards.take_facts()
         except Exception:
             log.exception("warframe card crashed")
             return (wfprofile.weapon_lines(profile, name_of) if kind == "weapons" else wfprofile.summary_lines(profile, name_of)), []
@@ -1239,7 +1269,8 @@ class YunsooBot(discord.Client):
         await asyncio.to_thread(self.accounts.learn_id, code.person_id, code.person_name, code.key, code.code)
         log.info("warframe code saved for %s (%s)", code.person_name, code.key)
         lines, files = await asyncio.to_thread(self._wf_fetch, code.key, code.code, kind)
-        return Outcome([f"ㅇㅋ {code.person_name} {ACCOUNT_LABELS.get(code.key, code.key)} 코드 외웠음", *lines], None, False, files=files)
+        verdict = await self._verdict(self._acct_history, f"{code.person_name}의 워프레임 프로필", files)
+        return Outcome([f"ㅇㅋ {code.person_name} {ACCOUNT_LABELS.get(code.key, code.key)} 코드 외웠음", *lines, *verdict], None, False, files=files)
 
     async def _wf_stats(self, req, channel_id: int, author_id: int) -> Outcome:
         """Someone's own Warframe numbers as a card. If their code is not on file yet they are asked for it, and their next words are it."""
@@ -1268,6 +1299,7 @@ class YunsooBot(discord.Client):
                     lines = [f"[{pname} {ACCOUNT_LABELS.get(k, k)}]", *lines]
                 out += lines
                 pics += [(f"{len(pics)}_{n}", b) for n, b in files]
+        out += await self._verdict(self._acct_history, "·".join(n for _, n in req.people) + "의 워프레임 프로필", pics)
         return Outcome(out, None, False, files=pics)
 
     async def _answer_patch(self, req) -> Outcome:

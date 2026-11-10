@@ -191,3 +191,9 @@ def test_talk_about_maple_is_not_a_name_lookup():
         q = detect_query(t, me, roster, names)
         assert q is None or q.nick is None, t
     assert detect_query("오교굣 메이플 전적 보여줘", me, roster, names).nick == "오교굣"
+
+
+def test_a_quoted_maple_name_is_looked_up_even_inside_a_question():
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    q = detect_query('전적 이미지가 뭐야? 거기서 내 메이플 "정기검진"의 레벨이나 전투력을 조회할 수 있어?', me, roster, names)
+    assert q is not None and q.nick == "정기검진"

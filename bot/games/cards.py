@@ -2,6 +2,7 @@
 white list rows with round portraits and bars). The game's own pictures (champion / hero / weapon icons, tier emblems, the
 MapleStory avatar) are downloaded when a source gives them; a missing picture is a plain circle, never an error."""
 import io
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -71,12 +72,23 @@ def _fit(d: ImageDraw.ImageDraw, text: str, fnt, max_w: int) -> str:
     return text + "…"
 
 
+_facts = threading.local()
+
+
+def take_facts() -> list[str]:
+    """What the card drawn last in this thread said (header line and stat grid), for a spoken verdict on it. Read once."""
+    out, _facts.last = getattr(_facts, "last", []), []
+    return out
+
+
 def render_card(game: str, title: str, subtitle: str = "", headline: str = "", header_icon: bytes | None = None,
                 stats: list[tuple[str, str]] | None = None, rows: list[Row] | None = None, footer: str = "",
                 rows_title: str = "") -> bytes:
     """title/subtitle/headline: the dark header (headline = the white line with the rank). stats: (label, value) in a grid of four
     columns. rows: the list below with round pictures."""
     stats, rows = (stats or [])[:MAX_STATS], (rows or [])[:MAX_ROWS]
+    _facts.last = [f"{title} / {subtitle} / {headline}".strip(" /"), *(f"{k}: {v}" for k, v in stats),
+                   *(" ".join(str(x) for x in (getattr(r, "name", ""), getattr(r, "right", ""), getattr(r, "sub", "")) if x) for r in rows[:5])]
     accent = ACCENTS.get(game, "#3b82f6")
     head = 110 if (headline or header_icon) else 78
     stat_rows = (len(stats) + 3) // 4

@@ -224,3 +224,18 @@ def test_calling_the_bot_by_name_is_not_asking_about_the_real_one(tmp_path):
     bot = make_bot(tmp_path)
     out = flow(bot, "윤수야 메이플 전적 보여줘")                   # 야 = calling the bot: it is about the one asking
     assert out.messages == ["메이플 닉 뭐임"] and "<@3>" not in out.messages[0]
+
+
+def test_a_stats_card_that_came_out_gets_a_verdict_under_it(tmp_path, monkeypatch):
+    def show(name, game, acc, key="", get=None):
+        main.cards.render_card("maple", acc, "라라", "Lv.284 · 월드 랭킹 680074위", None, [("레벨", "Lv.284")])   # what a real card does
+        return [f"{name} {game}: {acc}"], [("maple.png", b"\x89PNG")]
+    monkeypatch.setattr(main.gameprofiles, "show", show)
+    seen = []
+    bot = make_bot(tmp_path)
+    bot.responder = SimpleNamespace(answer_character=lambda history, facts, subject, live, n, extra: (seen.append((facts, subject)), Outcome(["오 280 넘네"], None, False))[1])
+    out = flow(bot, "정기검진 메이플 전적 보여줘")
+    assert out.messages == ["정기검진 maple: 정기검진", "오 280 넘네"] and len(out.files) == 1
+    assert "Lv.284" in " ".join(seen[0][0]) and "정기검진" in seen[0][1]
+    bot.responder = SimpleNamespace(answer_character=lambda *a: 1 / 0)                  # a failing verdict never loses the card
+    assert flow(bot, "정기검진 메이플 전적 보여줘").messages == ["정기검진 maple: 정기검진"]
