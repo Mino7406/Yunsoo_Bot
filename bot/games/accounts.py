@@ -47,6 +47,10 @@ _WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|�
 _ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑", "한테", "네", "내", "제"}
 
 
+# talk about something that already happened or about the bot's doing, not a request: "조회할 때 링크로 입력했다는 게 실화야?"
+_TALK_ABOUT = re.compile(r"(?:조회|확인|검색|입력|저장|외웠)\s?(?:할\s?때|했[다는던어음냐]|하다가|한\s?거|했다는)|했다는|실화|방금\s.{0,20}(?:했|됐|입력|조회)")
+
+
 def game_in(text: str) -> str | None:
     for key, rx in _GAME_WORDS.items():
         if re.search(rx, text):
@@ -271,8 +275,8 @@ def _maple_nick_in(text: str, roster: dict[str, int]) -> str | None:
 
 def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], allow_nick: bool = True) -> Query | None:
     """"종률이 메이플 보여줘", "내 롤 계정 뭐였지": whose account(s), and which game (None = every game on file)."""
-    if _ER_RE.search(text):
-        return None
+    if _ER_RE.search(text) or _TALK_ABOUT.search(text):
+        return None   # (or only talk about what the bot did: "스팀 조회할 때 링크로 입력했다는 게 실화야?")
     steam = _steam_ref_in(text) if allow_nick else None
     if steam:
         return Query([], "steam", steam)
@@ -451,6 +455,8 @@ def detect_wf_stats(text: str, speaker: tuple[int, str], roster: dict[str, int],
     numbers. General game questions ("마스터리 올리는 법") are not: they name no person and ask how."""
     if _ER_RE.search(text) or not (_WF_WORD.search(text) or chat_is_warframe) or not _WF_STAT.search(text) or _WF_GENERAL.search(text):
         return None
+    if _TALK_ABOUT.search(text) or (not _WF_WORD.search(text) and game_in(text)):
+        return None   # talk about the past, or a message about another game: the chat being on Warframe does not make it a Warframe ask
     if not _SHOW.search(text) and not re.search(r"[?？]|뭐|몇|얼마|높|많", text):
         return None
     people = _people_in(text, speaker, roster, names)

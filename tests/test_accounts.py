@@ -222,3 +222,13 @@ def test_a_steam_profile_link_is_the_account_not_the_word_link():
     q = detect_query(rest, me, roster, names)
     assert q is not None and q.game == "steam" and q.people == [me]               # and the same message asks for it
     assert detect_teachings("희건이 스팀 링크 https://steamcommunity.com/id/abc 보여줘", me, roster, names) == []   # someone else's link is no teaching
+
+
+def test_talk_about_what_the_bot_did_is_no_request_even_while_the_chat_is_on_warframe():
+    from bot.games.accounts import detect_query, detect_wf_stats
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    t = '너 방금 스팀 프로필 조회할 때 캐릭터 이름을 "링크"로 입력했다는게 실화야? 아오 텅텅이 수준 어쩌지'
+    assert detect_wf_stats(t, me, roster, names, chat_is_warframe=True) is None and detect_query(t, me, roster, names) is None
+    assert detect_wf_stats("내 프로필 보여줘", me, roster, names, chat_is_warframe=True) is not None          # a plain ask while the chat is on Warframe still works
+    assert detect_wf_stats("내 메이플 프로필 보여줘", me, roster, names, chat_is_warframe=True) is None         # but not when it names another game
+    assert detect_query("내 스팀 플레이타임 보여줘", me, roster, names).game == "steam"
