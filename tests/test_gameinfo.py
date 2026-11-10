@@ -105,3 +105,14 @@ def test_overwatch_searches_op_gg():
 def test_pokemon_sample_request_is_a_game_question():
     q = detect_info_question("포켓몬 샘플 좀 짜줘")
     assert q and q.game == "pokemon_champions"
+
+
+def test_you_addressed_to_the_bot_means_the_real_yunsoo_account():
+    from bot.main import _ABOUT_REAL
+    assert _ABOUT_REAL.search("니 롤 닉 뭐임") and _ABOUT_REAL.search("너 발로 전적 보여줘")
+    assert not _ABOUT_REAL.search("내 롤 닉 뭐임")
+
+
+def test_persona_rules_spell_out_who_na_and_ni_mean():
+    from bot.persona import RULES
+    assert "나/내" in RULES and "니/네/너" in RULES

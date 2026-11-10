@@ -126,3 +126,43 @@ def test_an_unreadable_name_is_not_saved_as_a_piece_of_the_word_nickname():
     assert detect_teaching("내 워프레임 닉은 Tenno7", me, roster, names).account == "Tenno7"      # the short word still works
     assert detect_teaching("내 워프레임 닉은 불꽃머리", me, roster, names).account == "불꽃머리"
     assert detect_teaching("내 워프레임 닉이 Tenno7야", me, roster, names).account == "Tenno7"      # a particle after the word is fine
+
+
+# --- the scenario: a friend gives an account in their own words, then someone asks for the stats ---------------------------
+_ROSTER = {"희건": 1, "이희건": 1, "민호": 2}
+_NAMES = {1: "이희건", 2: "김민호"}
+_HEEGUN, _MINO = (1, "이희건"), (2, "김민호")
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("text,game,account", [
+    ("내 발로 이름은 Foo#KR1", "valorant", "Foo#KR1"),
+    ("발로란트 이름 Foo#KR1야", "valorant", "Foo#KR1"),
+    ("발로 닉 Foo#KR1", "valorant", "Foo#KR1"),
+    ("나 발로 Foo#KR1로 함", "valorant", "Foo#KR1"),
+    ("발로란트는 Foo#KR1로 해", "valorant", "Foo#KR1"),
+    ("내 롤 닉은 Hide on bush#KR1", "lol", "Hide on bush#KR1"),
+    ("Hide on bush#KR1 이게 내 롤 닉임", "lol", "Hide on bush#KR1"),
+    ("내 옵치 이름은 Foo#1234", "overwatch", "Foo#1234"),
+    ("내 메이플 이름 바보멍청이", "maple", "바보멍청이"),
+    ("Tenno7 이게 내 워프 닉임", "warframe", "Tenno7"),
+])
+def test_account_taught_in_many_phrasings(text, game, account):
+    t = detect_teaching(text, _HEEGUN, _ROSTER, _NAMES)
+    assert t is not None and (t.person_id, t.game, t.account) == (1, game, account)
+
+
+@pytest.mark.parametrize("text,speaker", [
+    ("발로 전적 검색해줘", _HEEGUN), ("내 발로 전적 좀", _HEEGUN), ("희건이 발로 전적검색해줘", _MINO),
+    ("희건 발로란트 이름 알려줘", _MINO), ("이희건 롤 전적 보여줘", _MINO),
+])
+def test_stats_asked_in_many_phrasings(text, speaker):
+    q = detect_query(text, speaker, _ROSTER, _NAMES)
+    assert q is not None and q.game is not None and q.people[0][0] == 1
+
+
+def test_a_chat_line_is_not_taken_for_an_account():
+    assert detect_teaching("그거 내 롤 닉이야", _HEEGUN, _ROSTER, _NAMES) is None
+    assert detect_teaching("철수 롤 닉 Foo123", _HEEGUN, _ROSTER, _NAMES) is None  # not a friend on the roster

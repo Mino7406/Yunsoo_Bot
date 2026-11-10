@@ -13,21 +13,23 @@ from bot.games.common import Cache, http_text
 
 # game key -> (words that name its account, label)
 _TERMS: tuple[tuple[str, str, str], ...] = (
-    ("overwatch", r"배틀\s?태그|배넷|배틀넷|(?:옵치|오버워치)\s?(?:닉네임|닉|계정|아이디)", "옵치"),
+    ("overwatch", r"배틀\s?태그|배넷|배틀넷|(?:옵치|오버워치)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "옵치"),
     ("riot", r"라이엇\s?(?:계정|아이디|닉네임|닉|id)|라이엇id", "라이엇"),
-    ("lol", r"롤\s?(?:닉네임|닉|계정|아이디)|소환사\s?(?:명|이름|닉)|리그\s?오브\s?레전드\s?(?:닉|계정)", "롤"),
-    ("valorant", r"발로(?:란트)?\s?(?:닉네임|닉|계정|아이디)", "발로란트"),
-    ("maple", r"메이플(?:스토리)?\s?(?:닉네임|닉|계정|아이디|본캐|캐릭터|캐릭)|메이플\s?(?=[가-힣A-Za-z0-9_]{2,12}\s?(?:이야|임|이다|야|이에요)\b)", "메이플"),
-    ("warframe", r"(?:워프레임|워프|와프)\s?(?:닉네임|닉|계정|아이디)", "워프레임"),
+    ("lol", r"롤\s?(?:닉네임|닉|계정|아이디|이름|네임|id)|소환사\s?(?:명|이름|닉)|리그\s?오브\s?레전드\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "롤"),
+    ("valorant", r"발로(?:란트)?\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "발로란트"),
+    ("maple", r"메이플(?:스토리)?\s?(?:닉네임|닉|계정|아이디|이름|네임|본캐|캐릭터|캐릭)|메이플\s?(?=[가-힣A-Za-z0-9_]{2,12}\s?(?:이야|임|이다|야|이에요)\b)", "메이플"),
+    ("warframe", r"(?:워프레임|워프|와프)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프레임"),
 )
-_GAME_WORDS = {"overwatch": r"옵치|오버워치|배틀\s?태그|배넷", "lol": r"롤(?![가-힣])|리그\s?오브|소환사", "valorant": r"발로(?:란트)?(?![가-힣])",
+_GAME_WORDS = {"overwatch": r"옵치|오버워치|배틀\s?태그|배넷", "lol": r"롤(?![가-힣])|리그\s?오브(?:\s?레전드)?|소환사", "valorant": r"발로(?:란트)?(?![가-힣])",
                "riot": r"라이엇", "maple": r"메이플", "warframe": r"워프레임|워프(?![가-힣])|와프(?![가-힣])"}
 LABELS = {k: lab for k, _, lab in _TERMS}
-_SELF = r"(?:내|제|저의|나의|내가\s?쓰는|제가\s?쓰는)"
+_SELF = r"(?:내|제|나|저|저의|나의|내가\s?쓰는|제가\s?쓰는)"
 _ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
+_RIOT_ID = r"[A-Za-z0-9가-힣_.\-][A-Za-z0-9가-힣_.\- ]{0,22}#[A-Za-z0-9]{2,6}"  # Riot IDs may hold spaces: "Hide on bush#KR1"
+_ID_ANY = rf"(?:{_RIOT_ID}|{_ID_CHARS})"
 _NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음"}
-_SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘")
-_WHAT = re.compile(r"계정|닉|아이디|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id")
+_SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘|좀|해봐|봐봐")
+_WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id")
 _ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑", "한테", "네", "내", "제"}
 
 
@@ -125,20 +127,28 @@ def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int],
     if _ER_RE.search(text):
         return None  # Eternal Return nicknames have their own flow
     for key, terms, _ in _TERMS:
-        for m in re.finditer(rf"(?P<who>\S+?)\s*(?P<term>{terms})\s*(?:은|는|이|가|:|=|-|→)?\s*(?P<id>{_ID_CHARS})", text):
+        for m in re.finditer(rf"(?:(?P<who>\S+?)\s*)?(?P<term>{terms})\s*(?:은|는|이|가|:|=|-|→)?\s*(?P<id>{_ID_ANY})", text):
             if not _word_ends(text, m.end("term")):
                 continue  # "닉네임은 ○○": the pattern fell back to the shorter word 닉 and took "네임은" for the name
             acc = _clean_account(m.group("id"))
-            who = _find_person(m.group("who"), speaker, roster, names)
+            who = _find_person(m.group("who"), speaker, roster, names) if m.group("who") else speaker  # no owner named: the speaker's own
             if acc and who and not re.search(r"뭐|어디|알려|보여", m.group("id")):
                 return Teaching(who[0], who[1], _game_for(key, acc), acc)
     # "Foo#1234 이거 내 배틀태그야" (the id first)
-    m = re.search(rf"(?P<id>[A-Za-z0-9가-힣_.\-]{{2,24}}#[A-Za-z0-9]{{3,6}})\s*(?:이거|이건|이게)?\s*(?:바로\s*)?(?P<who>\S+?)\s*(?P<term>{'|'.join(t for _, t, _ in _TERMS)})", text)
-    if m:
+    m = re.search(rf"(?P<id>{_ID_ANY})\s*(?P<mk>이거|이건|이게)?\s*(?:바로\s*)?(?P<who>\S+?)\s*(?P<term>{'|'.join(t for _, t, _ in _TERMS)})", text)
+    if m and ("#" in m.group("id") or m.group("mk")) and m.group("id") not in _NOT_IDS:
         who = _find_person(m.group("who"), speaker, roster, names)
         key = next((k for k, t, _ in _TERMS if re.fullmatch(t, m.group("term"))), None) or game_in(m.group("term"))
         if who and key:
             return Teaching(who[0], who[1], _game_for(key, m.group("id")), m.group("id"))
+    games = r"발로(?:란트)?|롤|옵치|오버워치|메이플(?:스토리)?|워프(?:레임)?|와프|리그\s?오브(?:\s?레전드)?|배틀\s?태그|라이엇"  # a particle may follow ("발로는")
+    m = re.search(rf"(?:(?P<who>\S+?)\s+)?(?P<game>{games})\s*(?:은|는|이|가)?\s*(?P<id>{_ID_ANY})\s*(?:으로|로)\s*(?:하고\s?있|함|해|쓰고\s?있|쓰|씀|플레이|뛰)", text)
+    if m:  # "나 발로 Foo#KR1로 함": the account is named by the game word and "로 함"
+        who = _find_person(m.group("who"), speaker, roster, names) if m.group("who") else speaker
+        key = game_in(m.group("game"))
+        acc = _clean_account(m.group("id"))
+        if who and key and acc:
+            return Teaching(who[0], who[1], _game_for(key, acc), acc)
     return None
 
 
