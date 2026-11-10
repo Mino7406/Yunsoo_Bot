@@ -129,47 +129,6 @@ def test_a_failing_source_is_a_shrug_not_a_crash(tmp_path):
     assert len(out.messages) == 1 and "https" not in out.messages[0]
 
 
-def test_trend_question_is_answered_from_the_galleries(tmp_path):
-    from bot.er.community import GalleryRow
-    from bot.er.trends import TrendWatcher
-
-    class G:
-        def rows(self, recommended=False, page=1):
-            return [GalleryRow(1, "리오 너프 소식", "icon_txt", 1100, 18, 43, "2026-11-09 16:00:00"),
-                    GalleryRow(2, "점심 추천좀", "icon_txt", 300, 2, 4, "2026-11-09 16:01:00")]
-
-    bot = make_bot(tmp_path)
-    bot.trend_watchers = {"eternal_return": TrendWatcher(G()), "internet": TrendWatcher(G())}
-    seen = {}
-
-    def answer(history, facts, subject="", live=False, max_lines=3, extra=""):
-        seen.update(facts=facts, subject=subject, live=live, lines=max_lines, extra=extra)
-        return Outcome(["리오 너프 얘기 많음"], None, False)
-
-    bot.responder = SimpleNamespace(answer_character=answer)
-    out = asyncio.run(bot._answer_trend([], ["eternal_return"]))
-    assert out.messages == ["리오 너프 얘기 많음"] and seen["live"] and seen["lines"] == 4
-    assert "[이리갤 개념글" in seen["facts"][0] and "리오 너프 소식 (추천 18, 조회 1,100, 댓글 43)" in seen["facts"][0]
-    assert "욕설·선정적" in seen["extra"]                                   # the brief says what not to repeat
-
-    assert bot._trend_request([line("요즘 이리갤 뭐 얘기함")], 5) == ["eternal_return"]
-    assert bot._trend_request([line("점심 뭐먹지")], 5) is None
-
-
-def test_trend_with_nothing_available_is_a_shrug(tmp_path):
-    from bot.er.news import NewsError
-
-    class Down:
-        def snapshot(self, pages=2):
-            raise NewsError("down")
-
-    bot = make_bot(tmp_path)
-    bot._rng = random.Random(0)
-    bot.trend_watchers = {"lol": Down()}
-    out = asyncio.run(bot._answer_trend([], ["lol"]))
-    assert len(out.messages) == 1 and "갤러리" in out.messages[0] or "트렌드" in out.messages[0]
-
-
 def test_a_game_term_question_is_searched_when_only_character_names_show_the_game(tmp_path):
     from bot.gameinfo import detect_info_question
     assert detect_info_question("마커스 매그너스 맷돌 돌리기가 뭔지알아?").game == "eternal_return"   # 마커스 is one of its keywords

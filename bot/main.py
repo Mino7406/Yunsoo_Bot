@@ -51,7 +51,7 @@ from bot import factlearn
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
 from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
-from bot.er.trends import GALLERIES, RECENT_PAGES, TrendWatcher, detect_trend_request, google_trends
+from bot.er.trends import GALLERIES, TrendWatcher
 from bot.games.common import FeedWatcher, http_text, pick_patch
 from bot.games.notices import EternalReturnFeed, MapleFeed, WutheringFeed, ZenlessFeed, announcement as notice_announcement
 from bot.games.others import MapleStory, Overwatch, Warframe
@@ -1110,48 +1110,6 @@ class YunsooBot(discord.Client):
                  "페이지에 없는 건 지어내지 마라. 로그인·쿠키·광고 문구는 무시해라.\n")
         return await asyncio.to_thread(self.responder.answer_character, history, facts, "링크 내용", True, 4, extra)
 
-    def _trend_request(self, history: list[ChatLine], channel_id: int):
-        """"요즘 이리갤 뭐 얘기함", "롤갤 분위기", "요즘 인터넷 뭐가 유행임": the galleries (game keys, "internet" = everything) asked about."""
-        if not self.trend_watchers:
-            return None
-        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
-        ctx = "eternal_return" if self._game_chat(history, channel_id) else getattr(context_adapter(before, self.game_adapters), "key", None)
-        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            keys = detect_trend_request(line.text, ctx)
-            if keys:
-                return keys
-        return None
-
-    async def _answer_trend(self, history: list[ChatLine], keys: list[str]) -> Outcome:
-        """DCinside's recommended posts and fresh hits for the galleries asked about (and Google's searches for "the internet"),
-        told in 윤수's voice from what is actually there."""
-        pages = RECENT_PAGES if len(keys) == 1 else 1   # all galleries at once: one page each, to stay light
-        facts: list[str] = []
-        for key in keys:
-            watcher = self.trend_watchers.get(key)
-            if watcher is None:
-                continue
-            try:
-                trend = await asyncio.to_thread(watcher.snapshot, pages)
-                facts.append(trend.facts(GALLERIES[key][1]))
-                if key == "internet":
-                    try:
-                        searches = await asyncio.to_thread(google_trends, http_text)
-                        if searches:
-                            facts.append("[구글 인기 검색어] " + ", ".join(f"{w}({t})" if t else w for w, t in searches))
-                    except Exception:
-                        pass
-            except NewsError as e:
-                log.warning("trend for %s failed: %s", key, e)
-            except Exception:
-                log.exception("trend for %s crashed", key)
-        if not facts:
-            return Outcome([self._rng.choice(("지금 갤러리가 안 열림", "트렌드 못 불러옴. 나중에 다시 물어보셈"))], None, False)
-        log.info("trend answered for %s", keys)
-        extra = ("자료는 갤러리 글 제목과 반응(추천·조회·댓글)이다. 가장 눈에 띄는 주제 2~3개를 골라 어떤 글이 뜨는지 제목 그대로 짚어 말해라. "
-                 "여러 갤러리면 갤러리마다 한 가지씩. 욕설·선정적·혐오·특정인 비방 글은 말하지 마라. 자료에 없는 건 지어내지 마라.\n")
-        return await asyncio.to_thread(self.responder.answer_character, history, facts, "요즘 인터넷·게임 갤러리 분위기", True, 4, extra)
-
     async def _account_flow(self, history: list[ChatLine], channel_id: int) -> Outcome | None:
         """"내 배틀태그는 Foo#1234" is remembered under the friend's real name and Discord ID; "종률이 메이플 보여줘" (or just
         "메이플 전적 보여줘" for themselves) shows it. If the account is not known yet the friend is asked, and their next words
@@ -1547,12 +1505,10 @@ class YunsooBot(discord.Client):
         character_request = None
         if patch_request is None and coupon_request is None:
             character_request = self._character_request(history, channel_id)
-        game_request = trend_request = None
+        game_request = None
         link_request = None if account_reply is not None else self._link_request(history)
         if patch_request is None and coupon_request is None and character_request is None and account_reply is None:
             game_request = self._game_request(history, channel_id)
-            if game_request is None:
-                trend_request = self._trend_request(history, channel_id)
         plain_chat = False  # only ordinary conversation answers are worth learning from
         taught = None
         if teach_reply is not None:
@@ -1566,9 +1522,6 @@ class YunsooBot(discord.Client):
         elif game_request is not None:
             async with channel.typing():  # the game's site or API, then maybe one short LLM call
                 outcome = await self._answer_game_request(history, game_request)
-        elif trend_request is not None:
-            async with channel.typing():  # a few small gallery pages, then one short LLM call
-                outcome = await self._answer_trend(history, trend_request)
         elif patch_request is not None:
             async with channel.typing():  # the official site answers in a second or two
                 outcome = await self._answer_patch(patch_request)
