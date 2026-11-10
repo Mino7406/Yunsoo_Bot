@@ -16,6 +16,22 @@ _cache = Cache()
 RIOT_TAG = "KR1"
 
 
+def _fast_get(url: str, headers: dict[str, str] | None = None) -> str:
+    """A short timeout: these pages answer in about 2 seconds or not at all (a connection that hangs is better retried than waited for)."""
+    return http_text(url, headers, timeout=10)
+
+
+def _retrying(get, url: str, headers: dict[str, str] | None = None) -> str:
+    """One more try after a timeout (the source answers in seconds when it answers at all)."""
+    call = (lambda: get(url, headers)) if headers else (lambda: get(url))
+    try:
+        return call()
+    except NewsError as e:
+        if "timed out" not in str(e):
+            raise
+        return call()
+
+
 def _hours(text: str) -> int:
     """"371:15:48" -> 371 (hours)."""
     m = re.match(r"(\d[\d,]*):(\d\d):(\d\d)", text or "")
@@ -89,11 +105,11 @@ def _ko_tier(table: dict[str, str], text: str) -> str:
     return re.sub(r"[A-Za-z]+", lambda m: table.get(m.group(0), m.group(0)), text)
 
 
-def fetch_lol(account: str, get=http_text) -> LolProfile:
+def fetch_lol(account: str, get=_fast_get) -> LolProfile:
     name, tag = split_riot_id(account)
     url = f"https://www.op.gg/summoners/kr/{urllib.parse.quote(name)}-{urllib.parse.quote(tag)}"
     try:
-        page = _cache.get(url, 300, lambda: get(url))
+        page = _cache.get(url, 300, lambda: _retrying(get, url))
     except NewsError as e:
         raise _http_error(e) from e
     m = (re.search(r'<meta[^>]+name="description"[^>]+content="([^"]*)"', page)
@@ -218,13 +234,13 @@ def parse_overwatch(page: str) -> OwProfile:
     return p
 
 
-def fetch_overwatch(account: str, get=http_text) -> OwProfile:
+def fetch_overwatch(account: str, get=_fast_get) -> OwProfile:
     name, sep, tag = account.partition("#")
     if not sep or not tag.strip().isdigit() or not name.strip():
         raise ProfileError("bad_account", account)
     url = f"https://overwatch.blizzard.com/ko-kr/career/{urllib.parse.quote(name.strip())}-{tag.strip()}/"
     try:
-        page = _cache.get(url, 300, lambda: get(url))
+        page = _cache.get(url, 300, lambda: _retrying(get, url))
     except NewsError as e:
         raise _http_error(e) from e
     return parse_overwatch(page)
@@ -274,7 +290,7 @@ def parse_valorant(data) -> ValProfile:
     return p
 
 
-def fetch_valorant(account: str, key: str, get=http_text, regions=("kr", "ap")) -> ValProfile:
+def fetch_valorant(account: str, key: str, get=_fast_get, regions=("kr", "ap")) -> ValProfile:
     if not key:
         raise ProfileError("no_key")
     name, tag = split_riot_id(account)
@@ -282,7 +298,7 @@ def fetch_valorant(account: str, key: str, get=http_text, regions=("kr", "ap")) 
     for region in regions:
         url = f"https://api.henrikdev.xyz/valorant/v3/mmr/{region}/pc/{urllib.parse.quote(name)}/{urllib.parse.quote(tag)}"
         try:
-            body = get(url, {"Authorization": key})
+            body = _retrying(get, url, {"Authorization": key})
             return parse_valorant(json.loads(body))
         except NewsError as e:
             last = _http_error(e)
@@ -329,6 +345,7 @@ ERRORS = {
     "denied": "전적 사이트가 접근을 막음. 나중에 다시 해보셈",
     "no_key": "발로 전적 이미지는 아직 준비 중임",
     "not_found": "그 닉으로는 전적이 안 나옴. 닉이 틀렸거나 비공개일 수 있음",
+    "unavailable": "전적 사이트가 지금 안 열림. 나중에 다시 물어보셈",
 }
 
 
@@ -337,7 +354,7 @@ def _error_line(e: ProfileError) -> str:
     return ERRORS.get(e.kind) or error_line(e)
 
 
-def show(name: str, game: str, account: str, henrik_key: str = "", get=http_text) -> tuple[list[str], list[tuple[str, bytes]]]:
+def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get) -> tuple[list[str], list[tuple[str, bytes]]]:
     """What a friend sees for "종률이 롤 보여줘": a stats card (one short line with it) wherever there is data to draw, and only when
     there is none the old text with the profile link, plus one line saying why. Never raises."""
     import logging

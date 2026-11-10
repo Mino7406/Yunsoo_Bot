@@ -268,3 +268,35 @@ def test_show_maple_and_overwatch_and_games_without_data(monkeypatch):
     assert files == [] and lines[0].startswith("배틀태그는")
     lines, files = gp.show("민호", "warframe", "Tenno7")                                           # a nickname only: no pictures to draw
     assert files == [] and lines == ["민호 워프레임: Tenno7"]
+
+
+def test_a_timeout_is_retried_once_and_other_errors_are_not():
+    calls = []
+
+    def flaky(url, headers=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise NewsError(f"{url}: <urlopen error timed out>")
+        return OW_PAGE
+
+    assert gp.fetch_overwatch("Mino#31848", flaky).name == "Mino" and len(calls) == 2
+    calls.clear()
+
+    def down(url, headers=None):
+        calls.append(url)
+        raise NewsError(f"{url}: timed out")
+
+    with pytest.raises(ProfileError) as e:
+        gp.fetch_overwatch("Other#1", down)
+    assert e.value.kind == "unavailable" and len(calls) == 2                       # one retry, then it says so
+    calls.clear()
+
+    def gone(url, headers=None):
+        calls.append(url)
+        raise NewsError(f"{url}: HTTP Error 404: Not Found")
+
+    with pytest.raises(ProfileError):
+        gp.fetch_overwatch("Gone#1", gone)
+    assert len(calls) == 1                                                         # a 404 is final
+    lines, files = gp.show("민호", "overwatch", "Down#1", get=down)
+    assert files == [] and lines[0] == "전적 사이트가 지금 안 열림. 나중에 다시 물어보셈"

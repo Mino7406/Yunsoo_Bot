@@ -23,10 +23,10 @@ MAX_CACHED = 24        # downloads kept per client: the VPS has little memory
 MAX_PATCH_LINES = 8    # lines of a patch note kept per hero and patch
 
 
-def http_text(url: str, headers: dict[str, str] | None = None) -> str:
+def http_text(url: str, headers: dict[str, str] | None = None, timeout: float = TIMEOUT_S) -> str:
     req = urllib.request.Request(url, headers={**HEADERS, **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read()
             if r.headers.get("Content-Encoding", "").lower() == "gzip":
                 raw = gzip.decompress(raw)
