@@ -40,8 +40,8 @@ _BARE_CHAT = {"잠시만", "잠깐", "잠만", "기다려", "기다려봐", "아
 _BARE_ENDING = re.compile(r"(?:음|함|임|다|요|지|네|냐|까|해|줘|어|야|죠|니|나|군|듯|걸|데|서|면|고)$")
 _NICK_STOP = {"내", "니", "네", "너", "너의", "나", "제", "저", "윤수", "윤수봇", "엄윤수", "진짜", "본체", "요즘", "최근", "오늘", "혹시", "그럼", "일단", "이거", "그거", "다른", "내가", "니가", "네가",
               "캐릭터", "캐릭", "본캐", "부캐", "이미지", "전적", "정보", "레벨", "전투력", "스펙", "랭킹", "랭크", "프로필", "이름", "닉네임", "거기", "여기", "걔", "그분", "누구", "뭐"}
-_SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘|좀|해봐|봐봐")
-_WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id")
+_SHOW = re.compile(r"보여|알려|뭐[였야임냐지]|뭔데|링크|어디|출력|공유|궁금|찾아|검색|확인|가르쳐|줘|좀|해봐|봐봐|조회|뽑아|띄워|보자")
+_WHAT = re.compile(r"계정|닉|아이디|이름|네임|배틀\s?태그|전적|정보|프로필|캐릭|랭크|티어|레벨|id|전투력|유니온|무릉|능력치|스탯|스펙|장비|헥사|스타포스|어빌리티")
 _ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑", "한테", "네", "내", "제"}
 
 
@@ -213,39 +213,49 @@ def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int],
     return None
 
 
-_ASKS_TO_SHOW = re.compile(r"보여|알려|줘|해봐|봐봐|조회해\s?줘|검색해|찾아")
+# A request names what to show and asks for it: "<name> 메이플 전적 보여줘", "메이플 <name> 장비 해줘", "<name> 전투력 조회해줘".
+_ASKS_TO_SHOW = re.compile(r"보여|알려|줘|해봐|봐봐|봐라|조회|검색|찾아|확인\s?(?:해|좀|ㄱ)|출력|뽑아|띄워|궁금|보자|ㄱㄱ")
 _NICK = r"[가-힣A-Za-z0-9_]{2,12}"
-_MAPLE_STATS = r"(?:전적|정보|캐릭터?|프로필|랭킹|랭크|레벨|스펙)"
+_MAPLE_ONLY = r"전투력|유니온|무릉(?:도장)?|헥사|HEXA|스타포스|어빌리티|하이퍼\s?스탯"          # words that only mean MapleStory
+_MAPLE_STATS = rf"(?:전적|정보|캐릭터?|프로필|랭킹|랭크|레벨|스펙|능력치|스탯|장비|템|아이템|세트|심볼|인기도|{_MAPLE_ONLY})"
+_NICK_STOP |= {"새로운", "최신", "이번", "지난", "현재", "이런", "저런", "그런", "좋은", "다음", "모든", "전체", "다시", "한번", "아무", "아무거나", "누군가", "그냥",
+               "해줘", "보여줘", "알려줘", "조회해줘", "검색해줘", "해봐", "봐줘"}
+_PARTICLE = r"(?:이|가|의|은|는|도|를|을|에|나|랑|이랑|한테)$"
 
 
 def _maple_nick_in(text: str, roster: dict[str, int]) -> str | None:
-    """"오교곳 메이플 전적 보여줘" / "메이플 오교곳 전적": a name that is not a friend, said right beside the game word."""
+    """A MapleStory name that is not a friend, said beside the game word (or beside a maple-only word like 전투력) in a request:
+    "오교굣 메이플 전적 보여줘", "메이플 오교굣 장비 해줘", "오교굣 전투력 조회해줘". Talk about maple ("캐릭터의 레벨 조회할 수 있어?") is no request."""
     quoted = re.search(r"메이플(?:스토리)?\s*(?:캐릭터\s*|닉(?:네임)?\s*)?[\"“'‘「](?P<n>[^\"”'’」\s]{2,12})[\"”'’」]", text)
     if quoted and re.search(_MAPLE_STATS, text) and quoted.group("n") not in _NICK_STOP:
         return quoted.group("n")   # a name in quotes right after the game word is a name, whatever the question around it
-    for rx in (rf"(?P<n>{_NICK})\s*(?:의\s*)?메이플(?:스토리)?\s*(?:닉\s*)?{_MAPLE_STATS}",
-               rf"메이플(?:스토리)?\s*(?:닉(?:네임)?\s*)?(?P<n>{_NICK})\s*(?:의\s*)?{_MAPLE_STATS}"):
+    game_word = r"메이플(?:스토리)?"
+    info = rf"(?:{_MAPLE_STATS}\s*)*"
+    for rx in (rf"(?P<n>{_NICK})\s*(?:의\s*)?{game_word}\s*(?:닉(?:네임)?\s*)?{info}(?P<rest>.*)",         # <name> 메이플 [전적] 보여줘
+               rf"{game_word}\s*(?:닉(?:네임)?\s*)?(?P<n>{_NICK})\s*(?:의\s*)?{info}(?P<rest>.*)",            # 메이플 <name> [전적] 보여줘
+               rf"(?P<n>{_NICK})\s*(?:의\s*)?(?={_MAPLE_ONLY})(?P<info>{_MAPLE_STATS})\s*{info}(?P<rest>.*)"):  # <name> 전투력 보여줘
         for m in re.finditer(rx, text):
             n = m.group("n")
-            if re.sub(r"(?:이|가|의|은|는|도|를|을|에|나|랑|이랑|한테)$", "", n) in _NICK_STOP or not _ASKS_TO_SHOW.search(text):
-                continue  # "캐릭터의 레벨 조회할 수 있어?" is talk about maple, not a name
-            if n in _NICK_STOP or n in _CONNECTORS or n in roster or n in _NOT_IDS or n in _BARE_CHAT or re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", n) in roster:
-                continue
-            if re.fullmatch(_MAPLE_STATS, n) or re.fullmatch(r"닉(?:네임)?|메이플(?:스토리)?|보여줘|알려줘", n):
+            if not _ASKS_TO_SHOW.search(m.group("rest")) or re.search(r"수\s?있|가능|할까|될까|되나|되냐|돼\?", m.group("rest")):
+                continue   # no request after it, or only "can you ..?": chat about maple
+            bare = re.sub(_PARTICLE, "", n)
+            if (n in _NICK_STOP or bare in _NICK_STOP or n in _CONNECTORS or n in roster or bare in roster or n in _NOT_IDS or n in _BARE_CHAT
+                    or re.fullmatch(_MAPLE_STATS, bare) or re.fullmatch(r"닉(?:네임)?|메이플(?:스토리)?|캐릭터?", n)):
                 continue
             return n
     return None
 
 
-def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> Query | None:
+def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], allow_nick: bool = True) -> Query | None:
     """"종률이 메이플 보여줘", "내 롤 계정 뭐였지": whose account(s), and which game (None = every game on file)."""
-    if _ER_RE.search(text) or not _SHOW.search(text) or not _WHAT.search(text):
+    if _ER_RE.search(text):
         return None
-    game = game_in(text)
-    if game == "maple":
-        nick = _maple_nick_in(text, roster)
-        if nick:
-            return Query([], game, nick)
+    nick = _maple_nick_in(text, roster) if allow_nick and re.search(rf"메이플|{_MAPLE_ONLY}", text) else None
+    if nick:
+        return Query([], "maple", nick)
+    if not _SHOW.search(text) or not _WHAT.search(text):
+        return None
+    game = game_in(text) or ("maple" if re.search(_MAPLE_ONLY, text) else None)
     people: list[tuple[int, str]] = []
     for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text):
         pid = roster.get(token) or roster.get(re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", token))

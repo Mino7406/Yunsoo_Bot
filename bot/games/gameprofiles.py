@@ -354,7 +354,7 @@ def _error_line(e: ProfileError) -> str:
     return ERRORS.get(e.kind) or error_line(e)
 
 
-def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get) -> tuple[list[str], list[tuple[str, bytes]]]:
+def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "") -> tuple[list[str], list[tuple[str, bytes]]]:
     """What a friend sees for "종률이 롤 보여줘": a stats card (one short line with it) wherever there is data to draw, and only when
     there is none the old text with the profile link, plus one line saying why. Never raises."""
     import logging
@@ -378,6 +378,22 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         attempt("valorant.png", lambda: card_valorant(fetch_valorant(account, henrik_key, get)))
     if game == "overwatch":
         attempt("overwatch.png", lambda: card_overwatch(fetch_overwatch(account, get)))
+    if game == "maple" and nexon_key:   # the full character from Nexon's Open API; if it is down the ranking card below still works
+        from bot.games import maplechar
+        try:
+            try:
+                ranking = maple_data(account, get)   # a bonus line: the world rank, when the name is on the official ranking
+            except Exception:
+                ranking = None
+            files += maplechar.cards_for(account, nexon_key, f"월드 랭킹 {ranking['rank']}위" if ranking else "", get)
+            return [head], files
+        except ProfileError as e:
+            if e.kind == "not_found":
+                return [_error_line(e)], []
+            logging.getLogger(__name__).warning("nexon api: %s", e)
+        except Exception:
+            logging.getLogger(__name__).exception("nexon api crashed")
+        files.clear()
     if game == "maple":
         def maple():
             d = maple_data(account, get)

@@ -1155,9 +1155,9 @@ class YunsooBot(discord.Client):
                     learned_lines.append(f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}")
                     # the same message may also ask for it ("내 오버워치 이름은 Mino#31848 인데 전적 알려줘"): the accounts just taught are no part of the question
                     qtext = qtext.replace(teaching.account, " ")
-            if learned_lines and detect_query(qtext, speaker, roster, names) is None:
+            if learned_lines and detect_query(qtext, speaker, roster, names, allow_nick=False) is None:
                 return Outcome(learned_lines, None, False)
-            query = detect_query(qtext, speaker, roster, names)
+            query = detect_query(qtext, speaker, roster, names, allow_nick=not learned_lines)   # (a name just taught is not also a lookup)
             real = self.cfg.target_user_id
             if query is not None and real and _ABOUT_REAL.search(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
@@ -1213,7 +1213,8 @@ class YunsooBot(discord.Client):
         """A friend's game account as a stats card where there is data to draw (else the link and why): (lines, [(file name, png)])."""
         def run():
             cards.take_facts()
-            out = gameprofiles.show(name, game, account, self.cfg.henrik_api_key)
+            extra = {"nexon_key": self.cfg.nexon_api_key} if game == "maple" and self.cfg.nexon_api_key else {}
+            out = gameprofiles.show(name, game, account, self.cfg.henrik_api_key, **extra)
             if out[1]:
                 self._card_facts += cards.take_facts()
             return out

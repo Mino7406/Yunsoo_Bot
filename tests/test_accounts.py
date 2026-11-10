@@ -197,3 +197,16 @@ def test_a_quoted_maple_name_is_looked_up_even_inside_a_question():
     roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
     q = detect_query('전적 이미지가 뭐야? 거기서 내 메이플 "정기검진"의 레벨이나 전투력을 조회할 수 있어?', me, roster, names)
     assert q is not None and q.nick == "정기검진"
+
+
+def test_every_way_of_asking_for_a_maple_name_is_understood():
+    roster, names, me = {"희건": 1}, {1: "이희건"}, (2, "김민호")
+    q = lambda t: detect_query(t, me, roster, names)
+    for t in ("오교굣 메이플 전적 보여줘", "오교굣 메이플 전적 해줘", "오교굣 메이플 전적 좀 보여줘", "오교굣 메이플 정보 알려줘", "오교굣 메이플 전투력 보여줘",
+              "메이플 오교굣 전적 보여줘", "메이플 오교굣 보여줘", "오교굣 메이플 보여줘", "오교굣 메이플 캐릭터 보여줘", "오교굣 메이플 유니온 보여줘",
+              "오교굣 메이플 장비 보여줘", "오교굣 전투력 보여줘", "오교굣 메이플 스펙 봐줘", "오교굣 메이플 조회해줘", "메이플 오교굣 검색해줘",
+              "오교굣 메이플 전적 보여줘 ㅋㅋ", "오교굣 무릉 보여줘"):
+        assert q(t) is not None and q(t).nick == "오교굣", t
+    for t in ("오교굣 메이플 전적", "메이플 재밌음", "새로운 메이플 정보 알려줘", "요즘 메이플 전적 보여줘", "내 메이플 전적 해줘", "희건이 메이플 장비 보여줘"):
+        assert q(t) is None or q(t).nick is None, t
+    assert q("내 메이플 전투력 보여줘").people == [me] and q("희건이 메이플 장비 보여줘").people == [(1, "이희건")]

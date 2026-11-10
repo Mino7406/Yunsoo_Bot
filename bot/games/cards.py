@@ -83,11 +83,11 @@ def take_facts() -> list[str]:
 
 def render_card(game: str, title: str, subtitle: str = "", headline: str = "", header_icon: bytes | None = None,
                 stats: list[tuple[str, str]] | None = None, rows: list[Row] | None = None, footer: str = "",
-                rows_title: str = "") -> bytes:
+                rows_title: str = "", max_rows: int = MAX_ROWS) -> bytes:
     """title/subtitle/headline: the dark header (headline = the white line with the rank). stats: (label, value) in a grid of four
     columns. rows: the list below with round pictures."""
-    stats, rows = (stats or [])[:MAX_STATS], (rows or [])[:MAX_ROWS]
-    _facts.last = [f"{title} / {subtitle} / {headline}".strip(" /"), *(f"{k}: {v}" for k, v in stats),
+    stats, rows = (stats or [])[:MAX_STATS], (rows or [])[:max_rows]
+    _facts.last = getattr(_facts, "last", []) + [f"{title} / {subtitle} / {headline}".strip(" /"), *(f"{k}: {v}" for k, v in stats),
                    *(" ".join(str(x) for x in (getattr(r, "name", ""), getattr(r, "right", ""), getattr(r, "sub", "")) if x) for r in rows[:5])]
     accent = ACCENTS.get(game, "#3b82f6")
     head = 110 if (headline or header_icon) else 78
