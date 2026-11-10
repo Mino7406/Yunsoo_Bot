@@ -108,3 +108,12 @@ def test_game_feeds_are_adapters_whose_patches_are_update_notices():
     wuwa = WutheringFeed(lambda url: json.dumps({"article": []}))
     assert detect_game_request("명조 패치노트 뭐임", [zzz, wuwa]).adapter is wuwa
     assert detect_game_request("명조체 패치노트", [zzz, wuwa]) is None  # a typeface, not the game
+
+
+def test_er_patch_request_leaves_other_games_alone_even_in_an_er_chat():
+    from bot.er.patchnote import detect_patch_request
+    zzz = ZenlessFeed(lambda url: _zzz([]))
+    text = "가장 최근 젠존제 패치노트 보여줘"
+    assert detect_patch_request(text, context_game=True) is not None            # without knowing the game, an ER chat claims it
+    assert detect_patch_request(text, context_game=True, other_game=True) is None
+    assert detect_patch_request("이리 패치노트 보여줘", context_game=True, other_game=True) is not None  # naming ER wins

@@ -46,7 +46,7 @@ from bot import webread
 from bot.games import accounts as accounts_mod, cards, gameprofiles, intent, wfprofile
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, parse_pending_answer
-from bot.games.ask import GameRequest, context_adapter, detect_game_request
+from bot.games.ask import GameRequest, context_adapter, detect_game_request, game_in
 from bot import factlearn
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
@@ -992,7 +992,7 @@ class YunsooBot(discord.Client):
             return None
         game_chat = self._game_chat(history, channel_id)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            req = detect_patch_request(line.text, context_game=game_chat)
+            req = detect_patch_request(line.text, context_game=game_chat, other_game=game_in(line.text, self.game_adapters) is not None)
             if req is not None:
                 self._er_at[channel_id] = time.time()
                 return req

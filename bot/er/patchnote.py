@@ -39,12 +39,13 @@ class PatchRequest:
     hotfix: bool = False                # hotfix notes wanted too
 
 
-def detect_patch_request(text: str, context_game: bool = False, today: date | None = None) -> PatchRequest | None:
-    """A patch-note request for Eternal Return. Needs "패치노트" and the game (or a game chat without another game named)."""
+def detect_patch_request(text: str, context_game: bool = False, today: date | None = None, other_game: bool = False) -> PatchRequest | None:
+    """A patch-note request for Eternal Return. Needs "패치노트" and the game (or a game chat without another game named).
+    `other_game`: the message names another game the bot knows (Zenless Zone Zero, MapleStory ...)."""
     if not _PATCH_RE.search(text):
         return None
     named = bool(_GAME_RE.search(text))
-    if _OTHER_GAME_RE.search(text) and not named:
+    if (other_game or _OTHER_GAME_RE.search(text)) and not named:
         return None
     if not (named or context_game):
         return None
