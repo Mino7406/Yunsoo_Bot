@@ -43,7 +43,7 @@ from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot.games import gameprofiles, wfprofile
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_query, detect_teaching, parse_pending_answer
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_query, detect_teachings, parse_pending_answer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request
 from bot import factlearn
 from bot import memes as memes_mod
@@ -1132,21 +1132,28 @@ class YunsooBot(discord.Client):
                     return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), *shown], None, False, files=pics)
             wf_code = detect_wf_code(text, speaker, roster, names)
             if wf_code is not None:  # before the nickname teaching: "워프 아이디 <24자리>" is a code, not a nickname
-                return await self._wf_save_and_show(wf_code, "summary")
+                rest = re.sub(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])", " ", text)
+                ask = detect_wf_stats(rest, speaker, roster, names, chat_is_warframe=True)   # "내 워프 코드는 … 인데 무기 사용 빈도 보여줘"
+                return await self._wf_save_and_show(wf_code, ask.kind if ask else "summary")
             wf_req = detect_wf_stats(text, speaker, roster, names, chat_is_warframe=self._chat_is_warframe(history))
             if wf_req is not None:
                 real = self.cfg.target_user_id
                 if real and _ABOUT_REAL.search(line.text):  # "니 워프 전적": the real 우윤수's own account
                     wf_req = type(wf_req)([(real, names.get(real) or people.name_for(real, "우윤수"))], wf_req.key, wf_req.kind)
                 return await self._wf_stats(wf_req, channel_id, line.author_id)
-            teaching = detect_teaching(text, speaker, roster, names)
-            if teaching is not None:
+            learned_lines: list[str] = []
+            qtext = text
+            for teaching in detect_teachings(text, speaker, roster, names):
                 changed = await asyncio.to_thread(self.accounts.learn, teaching)
                 if teaching.person_id is not None:
                     log.info("account %s: %s %s -> %s", "learned" if changed else "already known", teaching.person_name, teaching.game, teaching.account)
                     word = "외웠음" if changed else "알고 있음"
-                    return Outcome([f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}"], None, False)
-            query = detect_query(text, speaker, roster, names)
+                    learned_lines.append(f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}")
+                    # the same message may also ask for it ("내 오버워치 이름은 Mino#31848 인데 전적 알려줘"): the accounts just taught are no part of the question
+                    qtext = qtext.replace(teaching.account, " ")
+            if learned_lines and detect_query(qtext, speaker, roster, names) is None:
+                return Outcome(learned_lines, None, False)
+            query = detect_query(qtext, speaker, roster, names)
             real = self.cfg.target_user_id
             if query is not None and real and _ABOUT_REAL.search(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
@@ -1187,6 +1194,7 @@ class YunsooBot(discord.Client):
                                 log.info("asked %s for their %s account on behalf of %s", pname, query.game, speaker[1])
                         else:
                             out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
+                out[:0] = learned_lines
                 return Outcome(out, None, False, files=pics) if out else None
         return None
 

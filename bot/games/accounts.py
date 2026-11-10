@@ -64,11 +64,11 @@ class Query:
 def _clean_account(raw: str) -> str | None:
     strip = " .,~!?'\"“”‘’()[]"
     acc = raw.strip(strip)
-    latin = re.fullmatch(r"([A-Za-z0-9_#.\-]{2,})(이에요|이야|이다|예요|임|야|이)", acc)
+    latin = re.fullmatch(r"([A-Za-z0-9_#.\-]{2,})(이에요|이야|이다|예요|인데|이고|이며|임|야|이)", acc)
     if latin:  # "Tenno7이야" / "Tenno7야": a Latin name with a Korean ending glued on, the whole ending goes
         acc = latin.group(1)
     elif not re.search(r"[A-Za-z0-9#]$", acc):  # "바보멍청이야" = 바보멍청이 + 야 (the reply shows what was saved, so it can be corrected)
-        for ending in ("이에요", "예요", "이다", "임", "야"):
+        for ending in ("이에요", "예요", "이다", "인데", "이고", "이며", "임", "야"):
             if acc.endswith(ending) and len(acc) - len(ending) >= 2:
                 acc = acc[:-len(ending)]
                 break
@@ -138,19 +138,51 @@ def _find_person(who: str, speaker: tuple[int, str], roster: dict[str, int], nam
     return None
 
 
-def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> Teaching | None:
-    """"내 배틀태그는 Foo#1234", "종률이 메이플 닉 바보임", "Foo#1234 이거 내 배틀태그야" -> what to remember. Strict: the
-    account word, an id-shaped token, and a person it clearly belongs to."""
-    if _ER_RE.search(text):
-        return None  # Eternal Return nicknames have their own flow
+_CONNECTORS = {"이고", "그리고", "고", "이랑", "랑", "하고", "인데", "이며", "며", "또", "또는", "근데", "그리고는", "이구", "구"}
+
+
+def _term_matches(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[tuple[int, Teaching]]:
+    """Every "<owner> <game> 닉은 <account>" in the text, as (position, what to remember), in the order of the game terms.
+    An owner that is only a connecting word ("…이고 옵치 닉은 B#123") is the one the sentence began with."""
+    out: list[tuple[int, Teaching]] = []
     for key, terms, _ in _TERMS:
         for m in re.finditer(rf"(?:(?P<who>\S+?)\s*)?(?P<term>{terms})\s*(?:은|는|이|가|:|=|-|→)?\s*(?P<id>{_ID_ANY})", text):
             if not _word_ends(text, m.end("term")):
                 continue  # "닉네임은 ○○": the pattern fell back to the shorter word 닉 and took "네임은" for the name
             acc = _clean_account(m.group("id"))
-            who = _find_person(m.group("who"), speaker, roster, names) if m.group("who") else speaker  # no owner named: the speaker's own
+            raw = m.group("who")
+            if raw and raw in _CONNECTORS:
+                raw = None
+            who = _find_person(raw, speaker, roster, names) if raw else speaker  # no owner named: the speaker's own
             if acc and who and not re.search(r"뭐|어디|알려|보여", m.group("id")):
-                return Teaching(who[0], who[1], _game_for(key, acc), acc)
+                out.append((m.start("term"), Teaching(who[0], who[1], _game_for(key, acc), acc)))
+    return out
+
+
+def detect_teachings(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[Teaching]:
+    """Everything a message teaches ("내 롤 닉은 A#KR1 이고 옵치는 B#1234"): each account once, in the order said. Falls back to the
+    single-account forms (id first, "로 함") when the plain wording found none."""
+    if _ER_RE.search(text):
+        return []
+    seen, result = set(), []
+    for _, t in sorted(_term_matches(text, speaker, roster, names), key=lambda x: x[0]):
+        if (t.person_id, t.game, t.account) not in seen:
+            seen.add((t.person_id, t.game, t.account))
+            result.append(t)
+    if result:
+        return result
+    one = detect_teaching(text, speaker, roster, names)
+    return [one] if one else []
+
+
+def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> Teaching | None:
+    """"내 배틀태그는 Foo#1234", "종률이 메이플 닉 바보임", "Foo#1234 이거 내 배틀태그야" -> what to remember. Strict: the
+    account word, an id-shaped token, and a person it clearly belongs to."""
+    if _ER_RE.search(text):
+        return None  # Eternal Return nicknames have their own flow
+    found = _term_matches(text, speaker, roster, names)
+    if found:
+        return found[0][1]
     # "Foo#1234 이거 내 배틀태그야" (the id first)
     m = re.search(rf"(?P<id>{_ID_ANY})\s*(?P<mk>이거|이건|이게)?\s*(?:바로\s*)?(?P<who>\S+?)\s*(?P<term>{'|'.join(t for _, t, _ in _TERMS)})", text)
     if m and ("#" in m.group("id") or m.group("mk")) and m.group("id") not in _NOT_IDS:

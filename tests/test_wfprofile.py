@@ -216,3 +216,20 @@ def test_the_nickname_flow_is_untouched(tmp_path, monkeypatch):
     assert flow(bot, "내 워프 닉은 Tenno7").messages == ["ㅇㅋ 김민호 워프레임 Tenno7 외웠음"]
     assert flow(bot, "내 워프 닉 뭐임").messages == ["김민호 warframe: Tenno7"]
     assert flow(bot, "워프레임 마스터리 올리는 법") is None
+
+
+def test_one_message_can_teach_and_ask_and_teach_several(tmp_path, monkeypatch):
+    monkeypatch.setattr(main.gameprofiles, "show", lambda name, game, acc, key="", get=None: ([f"{name} {game}: {acc}"], [("c.png", b"\x89PNG")]))
+    calls = fake_fetch(monkeypatch)
+    bot = make_bot(tmp_path)
+    out = flow(bot, "하이엄윤수 내 오버워치이름은 Mino#31848 인데 오버워치 전적 알려줘")      # taught and asked in one go
+    assert out.messages == ["ㅇㅋ 김민호 옵치 Mino#31848 외웠음", "김민호 overwatch: Mino#31848"] and len(out.files) == 1
+    assert bot.accounts.accounts(2) == {"overwatch": "Mino#31848"}
+    out = flow(bot, "내 롤 닉은 Hide on bush#KR1 이고 옵치 닉은 Foo#1234 이야")             # two accounts, nothing asked
+    assert out.messages == ["ㅇㅋ 김민호 롤 Hide on bush#KR1 외웠음", "ㅇㅋ 김민호 옵치 Foo#1234 외웠음"]
+    assert bot.accounts.accounts(2) == {"overwatch": "Foo#1234", "lol": "Hide on bush#KR1"}
+    out = flow(bot, "종률이 메이플 닉은 불꽃머리인데 메이플 전적 보여줘")                      # someone else's account, asked at once
+    assert out.messages[0] == "ㅇㅋ 이종률 메이플 불꽃머리 외웠음" and "이종률 maple: 불꽃머리" in out.messages[1]
+    out = flow(bot, f"내 워프 코드는 {CODE} 인데 무기 사용 빈도 보여줘")                      # a Warframe code and the weapons question
+    assert out.messages[0] == "ㅇㅋ 김민호 워프레임 코드 외웠음" and is_png(out)
+    assert flow(bot, "내 메이플 닉은 데스녀야").messages == ["ㅇㅋ 김민호 메이플 데스녀 외웠음"]    # a plain teaching stays a plain teaching
