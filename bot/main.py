@@ -1069,12 +1069,22 @@ class YunsooBot(discord.Client):
         new = [l for l in history if l.new and l.kind != "bot"]
         if not new or not card_mod.is_reshow(new[-1].text):
             return None
-        for line in reversed([l for l in history if not l.new][-8:]):
-            if line.kind == "bot":
-                spec = card_mod.parse_marker(line.text, datetime.now(KST).date()) or card_mod.parse_legacy(line.text)
-                if spec:
-                    return spec
-        return None
+        today = datetime.now(KST).date()
+        specs = []
+        for line in reversed([l for l in history if not l.new][-12:]):
+            if line.kind != "bot":
+                if specs:
+                    break
+                continue
+            spec = card_mod.parse_marker(line.text, today) or card_mod.parse_legacy(line.text)
+            if spec:
+                # a note posted in parts (Part.1, Part.2, Part.3) is shown again as a whole: the cards right before it of the same kind belong to it
+                if specs and (spec[0], spec[1], spec[4]) != (specs[0][0], specs[0][1], specs[0][4]):
+                    break
+                specs.append(spec)
+            elif specs:
+                break
+        return list(reversed(specs)) or None
 
     def _coupon_request(self, history: list[ChatLine], channel_id: int):
         """"이리 지난 쿠폰 뭐였지": asking about coupons that already went out."""
@@ -1456,8 +1466,9 @@ class YunsooBot(discord.Client):
             log.warning("patch note lookup failed: %s", e)
             return Outcome([self._rng.choice(("패치노트 못 불러옴. 사이트 터졌나", "지금 패치노트가 안 열림", "그 패치노트는 못 찾겠음"))], None, False)
         intro = self._rng.choice(("ㅇㅇ 이거임", "이거 보셈", "가져옴")) if result.exact else "그 날짜 건 없고 제일 가까운 거 가져옴"
-        log.info("patch note %s (%s) sent, exact=%s", result.post.title, result.day, result.exact)
-        return Outcome([intro], None, False, cards=[("이터널 리턴", PATCH, result.post.title, result.post.url, result.day)])
+        shown = result.parts or (result.post,)   # "13.0 패치노트 Part.1~3": all the parts, not only one
+        log.info("patch note %s (%s) sent, exact=%s", " + ".join(p.title for p in shown), result.day, result.exact)
+        return Outcome([intro], None, False, cards=[("이터널 리턴", PATCH, p.title, p.url, result.day) for p in shown])
 
     async def _answer_coupons(self, req) -> Outcome:
         try:
@@ -1612,7 +1623,7 @@ class YunsooBot(discord.Client):
             async with channel.typing():  # the official site answers in a second or two
                 outcome = await self._answer_patch(patch_request)
         elif reshow is not None:
-            outcome = Outcome([self._rng.choice(("ㅇㅇ 다시 보셈", "여깄음", "다시 가져옴"))], None, False, cards=[reshow])
+            outcome = Outcome([self._rng.choice(("ㅇㅇ 다시 보셈", "여깄음", "다시 가져옴"))], None, False, cards=list(reshow))
         elif coupon_request is not None:
             async with channel.typing():
                 outcome = await self._answer_coupons(coupon_request)

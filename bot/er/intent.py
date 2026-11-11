@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from bot.trigger import is_called, strip_invocation
+from bot.trigger import is_called, mentions_bot, strip_invocation
 
 BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
 
@@ -138,7 +138,7 @@ MAX_TARGETS = 2
 
 def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_game: bool = False,
                       context_targets: list[ErPlayer] | None = None) -> ErRequest | None:
-    called = is_called(text or "")  # "윤수씨 플탐도 알아봐줘": said to the bot, so it is about the one spoken to
+    called = is_called(text or "") or mentions_bot(text or "")  # "윤수씨 플탐도 알아봐줘" / "윤수 이리 전적 보여줘": about the one spoken to
     text = strip_invocation(text or "")
     named_game = bool(_GAME_RE.search(text)) or players.nickname_mentioned(text)
     if not named_game and not (context_game and _STRONG_STATS_RE.search(text)):

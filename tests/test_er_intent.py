@@ -180,6 +180,12 @@ def test_calling_the_bot_by_name_and_asking_for_stats_is_about_the_one_called():
     assert [p.name for p in req2("야 윤수봇 이리 티어 몇임", speaker=2).targets] == ["우윤수"]
 
 
+def test_a_bare_name_of_the_bot_is_about_the_bot_not_the_previous_target():
+    sungjun = [p for p in players()._players if p.name == "김성준"]
+    for text in ("윤수 이터널리턴 전적 보여줘", "?윤수전적보여달라니까"):
+        assert [p.name for p in req2(text, speaker=2, context_targets=sungjun).targets] == ["우윤수"]
+
+
 def test_an_explicit_self_or_name_still_wins_over_the_one_called():
     assert [p.name for p in req2("윤수씨 내 플탐도 알아봐줘", speaker=2).targets] == ["김성준"]
     assert [p.name for p in req2("윤수씨 욱진이 플탐도 알아봐줘", speaker=2).targets] == ["최욱진"]

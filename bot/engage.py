@@ -5,7 +5,7 @@ import random
 from bot.persona import ChatLine
 from bot.trigger import is_called
 
-CHIME_IN_P = 0.12  # how often it joins in when nobody spoke to it
+CHIME_IN_P = 0.04  # how often it joins in when nobody spoke to it
 
 
 def addressed(history: list[ChatLine]) -> bool:
@@ -24,7 +24,17 @@ def bot_spoke_recently(history: list[ChatLine], lines: int = 8) -> bool:
     return any(l.kind == "bot" for l in history[-lines:])
 
 
+def friends_talking_to_each_other(history: list[ChatLine]) -> bool:
+    """Two or more different friends spoke in the new batch and none of it was aimed at the bot: a back-and-forth between them,
+    even if the bot's line happens to sit right before it."""
+    return len({l.author_id or l.author for l in history if l.new and l.kind != "bot"}) >= 2
+
+
 def should_answer(history: list[ChatLine], rng: random.Random, chime_in_p: float = CHIME_IN_P) -> bool:
     if not any(l.new and l.kind != "bot" for l in history):
         return True
-    return addressed(history) or bot_just_spoke(history) or rng.random() < chime_in_p
+    if addressed(history):
+        return True
+    if bot_just_spoke(history) and not friends_talking_to_each_other(history):
+        return True
+    return rng.random() < chime_in_p

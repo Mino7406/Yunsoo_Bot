@@ -263,7 +263,7 @@ def test_reshow_sends_the_last_card_again_even_after_a_restart(tmp_path):
     marker = "[카드: 오버워치 · 새 패치노트 | 오버워치 패치 노트 - 2026년 11월 6일 | 11월 6일 게시 | https://x/ow]"
     history = [ChatLine("김민호", "옵치 패치노트 보여줘", "human"), ChatLine("윤수봇", "이거 보셈", "bot"), ChatLine("윤수봇", marker, "bot"),
                ChatLine("김민호", "다시 보여줘", "human", new=True)]
-    spec = bot._reshow_card(history)
+    spec = bot._reshow_card(history)[0]
     assert spec[:4] == ("오버워치", "patch", "오버워치 패치 노트 - 2026년 11월 6일", "https://x/ow") and spec[4].month == 11 and spec[4].day == 6
     assert bot._reshow_card(history[:3] + [ChatLine("김민호", "롤 하고 싶다", "human", new=True)]) is None
     assert bot._reshow_card([ChatLine("김민호", "다시 보여줘", "human", new=True)]) is None      # nothing to show again
@@ -284,8 +284,29 @@ def test_reshow_also_works_on_a_link_posted_before_cards_existed(tmp_path):
     history = [ChatLine("김민호", "옵치 패치노트 보여줘", "human"), ChatLine("윤수봇", "이거 보셈", "bot"),
                ChatLine("윤수봇", "**오버워치 패치 노트 - 2026년 11월 6일** https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/", "bot"),
                ChatLine("김민호", "다시보여줘", "human", new=True)]
-    spec = bot._reshow_card(history)
+    spec = bot._reshow_card(history)[0]
     assert spec[0] == "오버워치" and spec[1] == "patch" and spec[3].startswith("https://overwatch.blizzard.com")
+
+
+def test_reshow_sends_every_part_of_a_multi_part_patch_note(tmp_path):
+    bot = make_bot(tmp_path)
+    marks = [f"[카드: 이터널 리턴 · 새 패치노트 | 13.0 패치노트 Part.{i} - {t} (2026.11.12) | 11월 11일 게시 | https://er/{i}]"
+             for i, t in ((1, "메인"), (2, "실험체 및 아이템"), (3, "럼블 아웃"))]
+    history = [ChatLine("윤수봇", m, "bot") for m in marks] + [ChatLine("김민호", "다시 보여줘", "human", new=True)]
+    specs = bot._reshow_card(history)
+    assert [s[3] for s in specs] == ["https://er/1", "https://er/2", "https://er/3"]
+
+
+def test_a_patch_note_request_gives_all_parts_of_a_multi_part_patch(tmp_path):
+    from types import SimpleNamespace as NS
+    from bot.er.patchnote import PatchNotes
+    bot = make_bot(tmp_path)
+    bot._rng = random.Random(0)
+    posts = [NS(id=3 - i, title=f"13.0 패치노트 Part.{3 - i} - x (2026.11.12)", url=f"https://er/{3 - i}", day=date(2026, 11, 11),
+                created=3 - i) for i in range(3)]          # the board lists the newest first: Part.3 on top
+    bot.patchnotes = PatchNotes(SimpleNamespace(posts=lambda category, page=1: posts if page == 1 else []))
+    out = asyncio.run(bot._answer_patch(PatchRequest()))
+    assert [c[3] for c in out.cards] == ["https://er/1", "https://er/2", "https://er/3"]
 
 
 def test_a_game_name_alone_after_a_patch_card_asks_for_that_games_patch_note(tmp_path):

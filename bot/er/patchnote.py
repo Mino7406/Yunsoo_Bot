@@ -117,6 +117,7 @@ class PatchResult:
     day: date
     exact: bool         # False: nothing on the asked date, this is the closest one
     messages: list[str]
+    parts: tuple[Post, ...] = ()   # every part of a multi-part patch note (Part.1, Part.2 ...), in order; empty = just `post`
 
 
 class PatchNotes:
@@ -158,26 +159,26 @@ class PatchNotes:
                 posts = self._candidates(req, date(today.year - 2, 1, 1))
                 by_version = [p for p in posts if _version_of(p) == wanted]
             if by_version:
-                return self._result(by_version[0], True)
+                return self._result(by_version[0], True, posts)
             target = _nearest_year(req.dot[0], req.dot[1], today)
         if target is None and req.month is not None:
             posts = self._candidates(req, date(today.year - 1, req.month, 1))
             in_month = [p for p in posts if patch_day(p).month == req.month]
             if not in_month:
                 raise NewsError(f"no patch note in month {req.month}")
-            return self._result(in_month[0], True)
+            return self._result(in_month[0], True, posts)
         if target is None:
             posts = self._candidates(req, None)
             if not posts:
                 raise NewsError("no patch notes listed")
             pick = posts[1] if req.previous and len(posts) > 1 else posts[0]
-            return self._result(pick, True)
+            return self._result(pick, True, posts)
         posts = self._candidates(req, target - timedelta(days=45))
         if not posts:
             raise NewsError("no patch notes listed")
         best = min(posts, key=lambda p: (abs((patch_day(p) - target).days), -patch_day(p).toordinal()))
         exact = patch_day(best) == target
-        return self._result(best, exact)
+        return self._result(best, exact, posts)
 
     def recent(self, n: int = 2) -> list[tuple[Post, str]]:
         """The text of the newest `n` regular patch notes (cached by the news client), newest first."""
@@ -189,8 +190,26 @@ class PatchNotes:
                 continue
         return out
 
-    def _result(self, post: Post, exact: bool) -> PatchResult:
-        return PatchResult(post, patch_day(post), exact, [f"**{post.title}**\n{post.url}"])  # just the link: Discord shows its preview
+    def _result(self, post: Post, exact: bool, pool: list[Post] | None = None) -> PatchResult:
+        parts = _parts_of(post, pool or [])
+        return PatchResult(post, patch_day(post), exact, [f"**{p.title}**\n{p.url}" for p in parts], tuple(parts))  # just the links: Discord shows the previews
+
+
+_PART_RE = re.compile(r"^(?P<head>.*?)\s*Part\.?\s*(?P<n>\d+)", re.I)
+
+
+def _parts_of(post: Post, pool: list[Post]) -> list[Post]:
+    """A big patch is posted as "13.0 패치노트 Part.1 - 메인", "Part.2 ...", "Part.3 ...": the whole set, in order. A normal note is just itself."""
+    m = _PART_RE.match(post.title)
+    if not m:
+        return [post]
+    head, day = m.group("head"), patch_day(post)
+    group = {post.id: (int(m.group("n")), post)}
+    for p in pool:
+        pm = _PART_RE.match(p.title)
+        if pm and pm.group("head") == head and patch_day(p) == day:
+            group[p.id] = (int(pm.group("n")), p)
+    return [p for _, p in sorted(group.values(), key=lambda t: t[0])]
 
 
 def _version_of(post: Post) -> str | None:

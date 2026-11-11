@@ -21,7 +21,13 @@ FRIENDS_ONLY = chat(("윤수봇", "원딜이 제일 재밌음", "bot", False, Fa
 
 def test_friends_talking_among_themselves_are_mostly_left_alone():
     answered = sum(should_answer(FRIENDS_ONLY, random.Random(s)) for s in range(500))
-    assert 20 < answered < 120               # about 12%: it chimes in now and then, not every time
+    assert 5 < answered < 50                 # about 4%: it chimes in only rarely
+
+
+def test_a_back_and_forth_between_friends_right_after_the_bot_is_not_taken_as_an_answer():
+    h = chat(("윤수봇", "원딜이 제일 재밌음", "bot", False, False), ("철수", "야 너 어제 뭐함", "human", True, False),
+             ("영희", "나 걍 잤음", "human", True, False))
+    assert not should_answer(h, random.Random(1), chime_in_p=0.0)
 
 
 def test_anything_said_to_the_bot_is_answered():
