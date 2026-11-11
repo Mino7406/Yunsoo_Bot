@@ -166,6 +166,16 @@ def locate(place: str | None) -> tuple[str, float, float] | None:
     if key in PLACES:
         lat, lon = PLACES[key]
         return key, lat, lon
+    try:  # OpenStreetMap knows Korean towns down to the 읍/면/동 ("왜관읍", "칠곡군"), which Open-Meteo's geocoder does not
+        osm = _get("https://nominatim.openstreetmap.org/search",
+                   {"q": name, "format": "json", "limit": 5, "accept-language": "ko", "countrycodes": "kr"})
+        if not osm:
+            osm = _get("https://nominatim.openstreetmap.org/search", {"q": name, "format": "json", "limit": 5, "accept-language": "ko"})
+        if osm:
+            best = max(osm, key=lambda r: float(r.get("importance") or 0))
+            return name, float(best["lat"]), float(best["lon"])
+    except (WeatherError, KeyError, ValueError):
+        pass
     data = _get("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 5, "language": "ko"})
     found = [r for r in data.get("results", []) if r.get("latitude") is not None]
     if not found:
