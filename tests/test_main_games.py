@@ -286,3 +286,20 @@ def test_reshow_also_works_on_a_link_posted_before_cards_existed(tmp_path):
                ChatLine("김민호", "다시보여줘", "human", new=True)]
     spec = bot._reshow_card(history)
     assert spec[0] == "오버워치" and spec[1] == "patch" and spec[3].startswith("https://overwatch.blizzard.com")
+
+
+def test_a_game_name_alone_after_a_patch_card_asks_for_that_games_patch_note(tmp_path):
+    from bot.games.ask import detect_game_request
+    from bot.games.riot import LeagueOfLegends
+    from bot.games.others import Overwatch
+    bot = make_bot(tmp_path)
+    bot.game_adapters = [LeagueOfLegends(), Overwatch()]
+    marker = "[카드: 발로란트 · 새 패치노트 | 발로란트 13.10 패치 노트 | 11월 10일 게시 | https://playvalorant.com/x]"
+    history = [ChatLine("윤수봇", marker, "bot"), ChatLine("김민호", "오버워치도", "human", new=True)]
+    assert bot._also_patch(history, "오버워치도") == "오버워치 패치노트"
+    req = detect_game_request(bot._also_patch(history, "오버워치도"), bot.game_adapters, context=None)
+    assert req is not None and req.kind == "patch" and req.adapter.key == "overwatch"
+    assert bot._also_patch(history, "이리도") == "이리 패치노트"                       # Eternal Return too
+    assert bot._also_patch(history, "오버워치 하고 싶다") == "오버워치 하고 싶다"         # ordinary talk is left alone
+    assert bot._also_patch([ChatLine("김민호", "오버워치도", "human", new=True)], "오버워치도") == "오버워치도"   # no patch note shown before
+    assert bot._also_patch([ChatLine("윤수봇", "ㅋㅋ", "bot")], "오버워치도") == "오버워치도"

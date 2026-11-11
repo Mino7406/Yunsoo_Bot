@@ -107,6 +107,8 @@ def test_reshow_wording():
 
 def test_old_plain_link_posts_can_be_shown_again_as_cards():
     old = "**오버워치 패치 노트 - 2026년 11월 6일** https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/"
-    assert card.parse_legacy(old) == ("오버워치", PATCH, "오버워치 패치 노트 - 2026년 11월 6일", "https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/", None)
+    assert card.parse_legacy(old) == ("오버워치", PATCH, "오버워치 패치 노트 - 2026년 11월 6일", "https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/", date(2026, 11, 6))
     assert card.parse_legacy("**11월 12일 정기 점검 안내**\nhttps://playeternalreturn.com/posts/news/1")[:2] == ("이터널 리턴", MAINTENANCE)
     assert card.parse_legacy("**제목** https://example.com/x") is None and card.parse_legacy("그냥 말") is None
+    assert card.parse_legacy("**2026.10.29 - 12.7 패치노트** https://playeternalreturn.com/posts/patchnote/1")[4] == date(2026, 10, 29)
+    assert card.parse_legacy("**11월 12일 정기 점검 안내** https://playeternalreturn.com/posts/news/1")[4] is None

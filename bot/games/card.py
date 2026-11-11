@@ -171,4 +171,11 @@ def parse_legacy(text: str) -> tuple | None:
     if game is None:
         return None
     kind = MAINTENANCE if "점검" in title else EVENT if "이벤트" in title and "패치" not in title else PATCH
-    return game, kind, title, url, None
+    d = re.search(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})", title)  # the day is often in the title itself
+    day = None
+    if d:
+        try:
+            day = date(int(d.group(1)), int(d.group(2)), int(d.group(3)))
+        except ValueError:
+            day = None
+    return game, kind, title, url, day

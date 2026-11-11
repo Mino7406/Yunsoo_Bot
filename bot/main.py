@@ -237,6 +237,9 @@ def _is_gif(attachment) -> bool:
     return (getattr(attachment, "content_type", "") or "") == "image/gif" or (getattr(attachment, "filename", "") or "").lower().endswith(".gif")
 
 
+_ALSO_RE = re.compile(r"^\s*(?:이터널\s?리턴|[가-힣A-Za-z0-9]{2,10}?)\s*(?:도|은|는|꺼|껀|거는|건)?\s*[?？!.ㅋㅎ]*\s*$")
+
+
 def _message_text(m: discord.Message) -> str:
     parts = [fix_typing(m.content)] if m.content else []
     parts += ["[GIF]" if _is_gif(a) else "[사진/파일]" for a in m.attachments]
@@ -1025,13 +1028,29 @@ class YunsooBot(discord.Client):
         log.info("weather for %s day=%s week=%s focus=%s", req.place, req.day, req.week, req.focus)
         return await asyncio.to_thread(self.responder.answer_character, history, [facts], "날씨", True, 3, weather.prompt_extra(req))
 
+    def _also_patch(self, history: list[ChatLine], text: str) -> str:
+        """"오버워치도", "이리는?" right after the bot showed a patch note: asking for that game's patch note too. Returns the text
+        with "패치노트" added in that case, else the text unchanged."""
+        if len(text) > 14 or not _ALSO_RE.match(text):
+            return text
+        core = re.sub(r"(?:도|은|는|꺼|껀|거는|건)?[?？!.ㅋㅎ\s]*$", "", text)  # "오버워치도" -> "오버워치"
+        if not core or not (_GAME_WORD_RE.search(core) or game_in(core, self.game_adapters) is not None):
+            return text
+        for line in reversed([l for l in history if not l.new][-8:]):
+            if line.kind == "bot":
+                spec = card_mod.parse_marker(line.text) or card_mod.parse_legacy(line.text)
+                if spec and spec[1] == PATCH:
+                    return core + " 패치노트"
+        return text
+
     def _patch_request(self, history: list[ChatLine], channel_id: int):
         """"이리 패치노트 보여줘" (maybe with a date) in the newest messages."""
         if self.patchnotes is None:
             return None
         game_chat = self._game_chat(history, channel_id)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            req = detect_patch_request(line.text, context_game=game_chat, other_game=game_in(line.text, self.game_adapters) is not None)
+            text = self._also_patch(history, line.text)
+            req = detect_patch_request(text, context_game=game_chat, other_game=game_in(text, self.game_adapters) is not None)
             if req is not None:
                 self._er_at[channel_id] = time.time()
                 return req
@@ -1098,7 +1117,7 @@ class YunsooBot(discord.Client):
             return None
         context = context_adapter([l.text for l in history if not l.new and l.kind != "bot"][-8:], self.game_adapters)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            req = detect_game_request(line.text, self.game_adapters, context=context)
+            req = detect_game_request(self._also_patch(history, line.text), self.game_adapters, context=context)
             if req is not None:
                 return req
         return None
