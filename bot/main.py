@@ -771,6 +771,12 @@ class YunsooBot(discord.Client):
                 sent.append(await channel.send(text, reference=target, mention_author=False))
             else:
                 sent.append(await channel.send(text))
+        for game, kind, title, url, day in getattr(outcome, "cards", None) or []:
+            try:
+                await channel.send(view=notice_card(game, kind, title, url, day))
+            except Exception:
+                log.exception("card failed; sending the plain link")
+                await channel.send(f"**{title}**\n{url}")
         if outcome.gif:
             await channel.send(outcome.gif)
         sticker_name = getattr(outcome, "sticker", None)
@@ -1090,7 +1096,8 @@ class YunsooBot(discord.Client):
                 entry, exact = pick_patch(entries, req.patch, datetime.now(KST).date())
                 intro = self._rng.choice(("ㅇㅇ 이거임", "이거 보셈", "가져옴")) if exact else "그 날짜 건 없고 제일 가까운 거 가져옴"
                 log.info("%s patch note %s sent, exact=%s", adapter.key, entry.title, exact)
-                return Outcome([intro, f"**{entry.title}**\n{entry.url}"], None, False)  # only the link: the notes are far too long to post
+                card = (GAME_NAMES.get(adapter.key, adapter.key), PATCH, entry.title, entry.url, entry.day)
+                return Outcome([intro], None, False, cards=[card])  # only a card with the link: the notes are far too long to post
             if req.kind == "world":
                 facts = await asyncio.to_thread(adapter.world, req.topics)
                 log.info("warframe live state %s", req.topics)
@@ -1409,7 +1416,7 @@ class YunsooBot(discord.Client):
             return Outcome([self._rng.choice(("패치노트 못 불러옴. 사이트 터졌나", "지금 패치노트가 안 열림", "그 패치노트는 못 찾겠음"))], None, False)
         intro = self._rng.choice(("ㅇㅇ 이거임", "이거 보셈", "가져옴")) if result.exact else "그 날짜 건 없고 제일 가까운 거 가져옴"
         log.info("patch note %s (%s) sent, exact=%s", result.post.title, result.day, result.exact)
-        return Outcome([intro, *result.messages], None, False)
+        return Outcome([intro], None, False, cards=[("이터널 리턴", PATCH, result.post.title, result.post.url, result.day)])
 
     async def _answer_coupons(self, req) -> Outcome:
         try:
@@ -1616,7 +1623,7 @@ class YunsooBot(discord.Client):
             asyncio.create_task(self._learn_correction(history))  # after the reply, so it never slows the answer
         if plain_chat and sent and not outcome.end_session:
             self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time())
-        if outcome.messages or outcome.gif or getattr(outcome, "files", None) or getattr(outcome, "sticker", None):
+        if outcome.messages or outcome.gif or getattr(outcome, "files", None) or getattr(outcome, "sticker", None) or getattr(outcome, "cards", None):
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:
             session.end()

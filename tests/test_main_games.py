@@ -96,9 +96,9 @@ def test_patch_request_sends_only_the_link(tmp_path):
     bot = make_bot(tmp_path)
     bot._rng = random.Random(0)
     out = asyncio.run(bot._answer_game_request([], GameRequest("patch", FakeAdapter(), patch=PatchRequest())))
-    assert out.messages[1] == "**26.22 패치 노트**\nhttps://x/2" and len(out.messages) == 2
+    assert out.cards == [("롤", "patch", "26.22 패치 노트", "https://x/2", date(2026, 11, 4))] and len(out.messages) == 1  # a card, not a bare link
     old = asyncio.run(bot._answer_game_request([], GameRequest("patch", FakeAdapter(), patch=PatchRequest(previous=True))))
-    assert old.messages[1].startswith("**26.21")
+    assert old.cards[0][2] == "26.21 패치 노트"
     near = asyncio.run(bot._answer_game_request([], GameRequest("patch", FakeAdapter(), patch=PatchRequest(day=date(2026, 10, 25)))))
     assert near.messages[0] == "그 날짜 건 없고 제일 가까운 거 가져옴"
 
@@ -211,3 +211,48 @@ def test_a_link_a_friend_hands_over_is_read_and_told(tmp_path, monkeypatch):
     assert out.messages == ["겨울 세일 시작이라 함"] and "할인율은 최대 90%" in seen[0]
     monkeypatch.setattr(main.webread, "read", lambda url: (_ for _ in ()).throw(ValueError("not a public address")))
     assert "링크" in asyncio.run(bot._answer_link(history, "http://127.0.0.1/x")).messages[0]            # a refused address is said plainly
+
+
+class _Chan:
+    id = 5
+
+    def __init__(self, fail_views=False):
+        self.sent, self.fail_views = [], fail_views
+
+    def typing(self):
+        class _T:
+            async def __aenter__(self_): return None
+            async def __aexit__(self_, *a): return False
+        return _T()
+
+    async def send(self, content=None, *, view=None, **kw):
+        if view is not None and self.fail_views:
+            raise RuntimeError("components v2 unsupported")
+        self.sent.append(("view" if view is not None else "text", content))
+        return SimpleNamespace(id=len(self.sent), content=content or "")
+
+
+def test_a_requested_patch_note_goes_out_as_the_intro_and_then_a_card(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "TYPING_BEFORE_FIRST_S", 0)
+    monkeypatch.setattr(main, "split_delays", lambda texts: [0] * len(texts))
+    bot = make_bot(tmp_path)
+    bot._rng = random.Random(0)
+    out = asyncio.run(bot._answer_game_request([], GameRequest("patch", FakeAdapter(), patch=PatchRequest())))
+    ch = _Chan()
+    asyncio.run(bot._send(ch, out, False))
+    assert [k for k, _ in ch.sent] == ["text", "view"]
+    broken = _Chan(fail_views=True)           # an old library or a Discord hiccup: the plain link still goes out
+    asyncio.run(bot._send(broken, out, False))
+    assert broken.sent[-1] == ("text", "**26.22 패치 노트**\nhttps://x/2")
+
+
+def test_eternal_return_patch_request_is_a_card_too(tmp_path):
+    from bot.er.news import Post
+    from bot.er.patchnote import PatchNotes
+    from datetime import datetime, timezone
+    post = Post(2, "2026.11.12 - 12.8 패치노트", "", datetime(2026, 11, 11, 20, tzinfo=timezone.utc), "patchnote", "https://er/2")
+    bot = make_bot(tmp_path)
+    bot._rng = random.Random(0)
+    bot.patchnotes = PatchNotes(SimpleNamespace(posts=lambda category, page=1: [post] if page == 1 else []))
+    out = asyncio.run(bot._answer_patch(PatchRequest()))
+    assert out.cards == [("이터널 리턴", "patch", "2026.11.12 - 12.8 패치노트", "https://er/2", date(2026, 11, 12))] and len(out.messages) == 1

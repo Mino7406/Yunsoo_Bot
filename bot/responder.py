@@ -204,6 +204,7 @@ class Outcome:
     learn: str | None = None        # fact a friend taught/corrected, to store
     files: list[tuple[str, bytes]] = field(default_factory=list)  # images to post (stat cards)
     sticker: str | None = None      # name of a server sticker to send instead of words
+    cards: list[tuple] = field(default_factory=list)  # notice cards to post after the words: (game, kind, title, url, day)
 
 
 _STICKER_ONLY_RE = re.compile(r"^\s*(?:\[스티커:[^\]]+\]\s*)+$")
