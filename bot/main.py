@@ -53,7 +53,9 @@ from bot.er.community import DcGallery as DcGalleryClient
 from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
 from bot.er.trends import GALLERIES, TrendWatcher
 from bot.games.common import FeedWatcher, http_text, pick_patch
-from bot.games.notices import EternalReturnFeed, MapleFeed, WutheringFeed, ZenlessFeed, announcement as notice_announcement
+from bot.games import card as card_mod
+from bot.games.card import coupon_card, notice_card
+from bot.games.notices import PATCH, EternalReturnFeed, MapleFeed, WutheringFeed, ZenlessFeed
 from bot.games.others import MapleStory, Overwatch, Warframe
 from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
@@ -301,6 +303,12 @@ class YunsooBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.tree.add_command(self._settings_command())
+        try:  # the bot's own emojis are the games' card thumbnails (names are matched loosely; see card.EMOJI_WORDS)
+            emojis = await self.fetch_application_emojis()
+            card_mod.THUMBNAILS.update(card_mod.thumbnails_from_emojis(emojis))
+            log.info("card thumbnails: %s (bot emojis: %s)", sorted(card_mod.THUMBNAILS), [e.name for e in emojis])
+        except Exception:
+            log.exception("could not read the bot's emojis; cards go without thumbnails")
         self.loop.create_task(self._tick())
         if self.coupons is not None:
             self.loop.create_task(self._coupon_loop())
@@ -323,7 +331,7 @@ class YunsooBot(discord.Client):
             if self.patchwatch is not None:
                 try:
                     for post in await asyncio.to_thread(self.patchwatch.check):
-                        if await self._post_everywhere(f"📢 **이리 새 패치노트 올라옴**\n**{post.title}**\n{post.url}"):
+                        if await self._post_everywhere(card=lambda post=post: notice_card("이터널 리턴", PATCH, post.title, post.url, post.day)):
                             self.patchwatch.confirm(post)
                             log.info("announced patch note %s", post.title)
                 except NewsError as e:
@@ -337,7 +345,8 @@ class YunsooBot(discord.Client):
                 self._game_next[adapter.key] = time.monotonic() + GAME_POLL_S
                 try:
                     for entry in await asyncio.to_thread(watcher.check):
-                        if await self._post_everywhere(f"📢 **{GAME_NAMES.get(adapter.key, adapter.key)} 새 패치노트 올라옴**\n**{entry.title}**\n{entry.url}"):
+                        if await self._post_everywhere(card=lambda adapter=adapter, entry=entry: notice_card(
+                                GAME_NAMES.get(adapter.key, adapter.key), PATCH, entry.title, entry.url, entry.day)):
                             watcher.confirm(entry)
                             log.info("announced %s patch note %s", adapter.key, entry.title)
                 except NewsError as e:
@@ -355,7 +364,8 @@ class YunsooBot(discord.Client):
                         if watcher is None:
                             continue
                         for notice in await asyncio.to_thread(watcher.check):
-                            if await self._post_everywhere(notice_announcement(feed.name, notice)):
+                            if await self._post_everywhere(card=lambda feed=feed, notice=notice: notice_card(
+                                    feed.name, notice.kind, notice.title, notice.url, notice.day)):
                                 watcher.confirm(notice)
                                 log.info("announced %s %s notice %s", feed.key, kind, notice.title)
                 except NewsError as e:
@@ -461,8 +471,9 @@ class YunsooBot(discord.Client):
         log.info("meme learning: %d candidates, %d new memes, %d kept: %s", len(cands), new, len(self.learned_memes.memes),
                  [f["phrase"] for f in found])
 
-    async def _post_everywhere(self, text: str) -> int:
-        """Post a plain notice in every bot channel; returns in how many it went out (0 = try again next round)."""
+    async def _post_everywhere(self, text: str | None = None, card: Callable[[], discord.ui.LayoutView] | None = None) -> int:
+        """Post a notice (plain text, or a card built fresh per channel) in every bot channel; returns in how many it went
+        out (0 = try again next round)."""
         if self.paused:
             return 0
         sent = 0
@@ -470,7 +481,10 @@ class YunsooBot(discord.Client):
             if channel is None or not hasattr(channel, "send"):
                 continue
             try:
-                await channel.send(text)
+                if card is not None:
+                    await channel.send(view=card())
+                else:
+                    await channel.send(text)
                 sent += 1
             except Exception:
                 log.exception("notice failed in %s", channel.id)
@@ -482,12 +496,8 @@ class YunsooBot(discord.Client):
         channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)) if c is not None and hasattr(c, "send")]
         sent = 0
         for channel in channels:
-            embed = None
-            if coupon.image:
-                embed = discord.Embed(color=0x4FA3E0)
-                embed.set_image(url=coupon.image)
             try:
-                await channel.send(announcement(coupon), embed=embed)
+                await channel.send(view=coupon_card(coupon))
                 sent += 1
             except Exception:
                 log.exception("coupon post failed in %s", channel.id)
