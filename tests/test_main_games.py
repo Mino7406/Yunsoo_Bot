@@ -277,3 +277,12 @@ def test_message_text_reads_a_card_from_its_components():
     msg = SimpleNamespace(content="", attachments=[], stickers=[], components=comps)
     assert main._message_text(msg).startswith("[카드: 롤 · 새 패치노트 | 26.21 패치 노트")
     assert main._message_text(SimpleNamespace(content="", attachments=[], stickers=[], components=[])) == "[임베드]"
+
+
+def test_reshow_also_works_on_a_link_posted_before_cards_existed(tmp_path):
+    bot = make_bot(tmp_path)
+    history = [ChatLine("김민호", "옵치 패치노트 보여줘", "human"), ChatLine("윤수봇", "이거 보셈", "bot"),
+               ChatLine("윤수봇", "**오버워치 패치 노트 - 2026년 11월 6일** https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/", "bot"),
+               ChatLine("김민호", "다시보여줘", "human", new=True)]
+    spec = bot._reshow_card(history)
+    assert spec[0] == "오버워치" and spec[1] == "patch" and spec[3].startswith("https://overwatch.blizzard.com")

@@ -103,3 +103,10 @@ def test_reshow_wording():
         assert card.is_reshow(yes), yes
     for no in ("다시 보여줘 롤 패치 내용이랑 챔피언 변경점 전부 알려주고 정리해서", "다시는 안 볼 거야", "롤 하고 싶다", "보여줘", "패치노트 다시 정리해서 요약해줘 길게"):
         assert not card.is_reshow(no), no
+
+
+def test_old_plain_link_posts_can_be_shown_again_as_cards():
+    old = "**오버워치 패치 노트 - 2026년 11월 6일** https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/"
+    assert card.parse_legacy(old) == ("오버워치", PATCH, "오버워치 패치 노트 - 2026년 11월 6일", "https://overwatch.blizzard.com/ko-kr/news/patch-notes/live/2026/11/", None)
+    assert card.parse_legacy("**11월 12일 정기 점검 안내**\nhttps://playeternalreturn.com/posts/news/1")[:2] == ("이터널 리턴", MAINTENANCE)
+    assert card.parse_legacy("**제목** https://example.com/x") is None and card.parse_legacy("그냥 말") is None

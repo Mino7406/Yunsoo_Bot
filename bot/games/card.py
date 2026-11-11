@@ -152,3 +152,23 @@ _RESHOW_RE = re.compile(r"^[\s\W]*(?:윤수야?[,\s]*)?(?:(?:그거|그것|그|�
 def is_reshow(text: str) -> bool:
     """"다시 보여줘", "한 번 더", "그거 다시 줘": asking for what was just shown (short messages only)."""
     return len(text) <= 24 and bool(_RESHOW_RE.match(text))
+
+
+# the plain "**제목**\n링크" messages the bot posted before there were cards: still in the chat, still worth showing again
+_GAME_OF_HOST = (("overwatch.blizzard.com", "오버워치"), ("leagueoflegends.com", "롤"), ("playvalorant.com", "발로란트"),
+                 ("warframe.com", "워프레임"), ("maplestory.nexon.com", "메이플스토리"), ("hoyoverse.com", "젠레스 존 제로"),
+                 ("kurogames.com", "명조"), ("playeternalreturn.com", "이터널 리턴"))
+_LEGACY_RE = re.compile(r"\*\*(.+?)\*\*\s*(https?://\S+)")
+
+
+def parse_legacy(text: str) -> tuple | None:
+    """(game, kind, title, url, None) for an old plain "**제목** 링크" post of a known game's site, else None."""
+    m = _LEGACY_RE.search(text)
+    if not m:
+        return None
+    title, url = m.group(1).strip(), m.group(2)
+    game = next((g for host, g in _GAME_OF_HOST if host in url), None)
+    if game is None:
+        return None
+    kind = MAINTENANCE if "점검" in title else EVENT if "이벤트" in title and "패치" not in title else PATCH
+    return game, kind, title, url, None

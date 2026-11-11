@@ -1045,7 +1045,7 @@ class YunsooBot(discord.Client):
             return None
         for line in reversed([l for l in history if not l.new][-8:]):
             if line.kind == "bot":
-                spec = card_mod.parse_marker(line.text, datetime.now(KST).date())
+                spec = card_mod.parse_marker(line.text, datetime.now(KST).date()) or card_mod.parse_legacy(line.text)
                 if spec:
                     return spec
         return None
