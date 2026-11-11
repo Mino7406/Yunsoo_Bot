@@ -61,6 +61,7 @@ from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer,
 from bot.er.render import RenderError
 from bot.er.service import ErService
 from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
+from bot import weather
 from config import load_config
 from persona.build import _slug as gif_slug, load_blocklist
 from persona.sources import TENOR_RE
@@ -186,7 +187,8 @@ def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
     for l in lines:
         if l.kind == "bot":
             continue
-        if is_dismissal(l.text, l.to_bot) or detect_info_question(strip_invocation(l.text)) is not None:
+        if (is_dismissal(l.text, l.to_bot) or detect_info_question(strip_invocation(l.text)) is not None
+                or weather.detect_weather_request(strip_invocation(l.text)) is not None):
             return True
         if er_players is not None and detect_er_request(l.text, l.author_id, er_players) is not None:
             return True
@@ -986,6 +988,25 @@ class YunsooBot(discord.Client):
                 return req, line
         return None
 
+    def _weather_request(self, history: list[ChatLine]):
+        """"내일 비 와?", "날씨 알려줘": a weather question in the newest messages."""
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            req = weather.detect_weather_request(strip_invocation(line.text))
+            if req is not None:
+                return req
+        return None
+
+    async def _answer_weather(self, history: list[ChatLine], req) -> Outcome:
+        try:
+            facts = await asyncio.to_thread(weather.fetch_facts, req)
+        except LookupError:
+            return Outcome([self._rng.choice(("그 동네는 어딘지 모르겠음", "거기 날씨는 못 찾겠음. 동네 이름 다시 말해봐"))], None, False)
+        except Exception as e:
+            log.warning("weather failed: %s", e)
+            return Outcome([self._rng.choice(("날씨 지금 안 불러와짐. 폰으로 보셈", "날씨 서버 터진 듯 ㅋㅋ 좀 이따 다시 물어봐"))], None, False)
+        log.info("weather for %s day=%s week=%s focus=%s", req.place, req.day, req.week, req.focus)
+        return await asyncio.to_thread(self.responder.answer_character, history, [facts], "날씨", True, 3, weather.prompt_extra(req))
+
     def _patch_request(self, history: list[ChatLine], channel_id: int):
         """"이리 패치노트 보여줘" (maybe with a date) in the newest messages."""
         if self.patchnotes is None:
@@ -1506,6 +1527,9 @@ class YunsooBot(discord.Client):
         if patch_request is None and coupon_request is None:
             character_request = self._character_request(history, channel_id)
         game_request = None
+        weather_request = None
+        if teach_reply is None and nick_reply is None and account_reply is None:
+            weather_request = self._weather_request(history)
         link_request = None if account_reply is not None else self._link_request(history)
         if patch_request is None and coupon_request is None and character_request is None and account_reply is None:
             game_request = self._game_request(history, channel_id)
@@ -1519,6 +1543,9 @@ class YunsooBot(discord.Client):
             outcome = self.responder.greet()  # instant, no LLM
         elif account_reply is not None:
             outcome = account_reply
+        elif weather_request is not None:
+            async with channel.typing():  # Open-Meteo answers in a second, then one short LLM call
+                outcome = await self._answer_weather(history, weather_request)
         elif game_request is not None:
             async with channel.typing():  # the game's site or API, then maybe one short LLM call
                 outcome = await self._answer_game_request(history, game_request)

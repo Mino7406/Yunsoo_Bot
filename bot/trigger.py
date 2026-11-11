@@ -33,9 +33,15 @@ _DISMISS_BROAD_RE = re.compile(
     r"입\s?닥|닥쳐|그만\s?(?:해|하셈|하라|하자)|비켜|사라져|좀\s?나가|(?:저리|좀|잠깐)\s?가\s?있")
 
 
+# "루미아 섬에서 꺼져라 콘 달아줘": a sticker/GIF named after a phrase and ASKED for. The "꺼져라" in it is a name, not an order to leave.
+_ASK_MEDIA_RE = re.compile(r"(?:스티커|이모티콘|콘|짤|gif)\s*(?:좀\s*)?(?:하나\s*)?(?:달아|붙여|보내|써|쓰|올려|날려|줘|주라|줄래|해라|해줘|ㄱ)", re.I)
+
+
 def is_dismissal(text: str, addressed: bool = False) -> bool:
     """Being sent away. "꺼져" and friends always count; the wider wording only when it is said to the bot."""
     text = text or ""
+    if _ASK_MEDIA_RE.search(text):
+        return False
     if _DISMISS_RE.search(text):
         return True
     return bool(_DISMISS_BROAD_RE.search(text)) and (addressed or is_called(text))

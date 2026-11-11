@@ -217,7 +217,7 @@ def is_empty_agreement(messages: list[str]) -> bool:
     return bool(messages) and all(_EMPTY_AGREEMENT_RE.match(m) for m in messages)
 
 
-_STICKER_ASK_RE = re.compile(r"(?:스티커|[가-힣]{1,6}콘)")
+_STICKER_ASK_RE = re.compile(r"(?:스티커|이모티콘|콘(?!서트|텐츠|크리트|센트|솔|도))")
 _STICKER_VERB_RE = re.compile(r"(?:달아|붙여|보내|써|쓰|올려|날려|줘|주라|줄래|해라)")
 
 
