@@ -112,3 +112,14 @@ def test_old_plain_link_posts_can_be_shown_again_as_cards():
     assert card.parse_legacy("**제목** https://example.com/x") is None and card.parse_legacy("그냥 말") is None
     assert card.parse_legacy("**2026.10.29 - 12.7 패치노트** https://playeternalreturn.com/posts/patchnote/1")[4] == date(2026, 10, 29)
     assert card.parse_legacy("**11월 12일 정기 점검 안내** https://playeternalreturn.com/posts/news/1")[4] is None
+
+
+def test_coupon_card_shown_on_request_says_whether_it_still_works():
+    from bot.er.coupons import Coupon
+    c = Coupon("ABC12345", None, "10월 19일까지", "가을 쿠폰", "https://x/1", 1, "https://img/c.png", posted=date(2026, 10, 12))
+    live, over = card.coupon_card(c, False, asked=True), card.coupon_card(c, True, asked=True)
+    assert _texts(live)[0] == "-# 🎁 **이터널 리턴** · 쿠폰" and _texts(live)[-1] == "-# ✅ 아직 사용 가능 · 10월 12일 게시"
+    assert _texts(over)[-1] == "-# ⏰ 기간 끝남 · 10월 12일 게시" and over.children[0].accent_colour.value == 0x868E96
+    assert live.children[0].accent_colour.value == card.COLORS["이터널 리턴"]
+    no_link = Coupon("ABC", None, None, "n", "", 0, None)
+    assert card.coupon_card(no_link, None, asked=True).children[0].children[-1].__class__.__name__ == "TextDisplay"   # no button without a link

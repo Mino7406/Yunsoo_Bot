@@ -65,10 +65,14 @@ def notice_card(game: str, kind: str, title: str, url: str, day: date | None = N
     return view
 
 
-def coupon_card(c) -> discord.ui.LayoutView:
+STATE_WORDS = {True: "⏰ 기간 끝남", False: "✅ 아직 사용 가능"}
+
+
+def coupon_card(c, over: bool | None = None, asked: bool = False) -> discord.ui.LayoutView:
     """A coupon (bot.er.coupons.Coupon) as a card: the code alone in a fenced block (copy button), the reward and period,
     the official picture when there is one, and a button to the post. A gallery tip says it is not confirmed yet."""
-    head = "🎁 **이터널 리턴** · 새 쿠폰" if c.verified else "👀 **이터널 리턴** · 갤러리 쿠폰 제보 (공식 확인 전)"
+    # asked=True: shown because a friend asked for coupons (not announced as new), so it says whether it still works
+    head = ("🎁 **이터널 리턴** · 쿠폰" if asked else "🎁 **이터널 리턴** · 새 쿠폰") if c.verified else "👀 **이터널 리턴** · 갤러리 쿠폰 제보 (공식 확인 전)"
     name = c.name if len(c.name) <= 200 else c.name[:199] + "…"
     lines = [discord.ui.TextDisplay(f"-# {head}"), discord.ui.TextDisplay(f"### {name}"),
              discord.ui.TextDisplay(f"```\n{c.code}\n```")]
@@ -76,9 +80,10 @@ def coupon_card(c) -> discord.ui.LayoutView:
     facts = [f for f in facts if f]
     if facts and not c.image:  # the official picture already has the reward and period; the text is only for a coupon without one
         lines.append(discord.ui.TextDisplay("\n".join(facts)))
-    if day_text(c.posted):
-        lines.append(discord.ui.TextDisplay(f"-# {day_text(c.posted)}"))
-    container = discord.ui.Container(accent_colour=discord.Colour(COLORS["이터널 리턴"] if c.verified else 0x868E96))
+    foot = [STATE_WORDS.get(over) if asked else None, day_text(c.posted)]
+    if any(foot):
+        lines.append(discord.ui.TextDisplay("-# " + " · ".join(f for f in foot if f)))
+    container = discord.ui.Container(accent_colour=discord.Colour(0x868E96 if (not c.verified or (asked and over)) else COLORS["이터널 리턴"]))
     thumb = THUMBNAILS.get("이터널 리턴")
     if thumb:
         container.add_item(discord.ui.Section(*lines[:2], accessory=discord.ui.Thumbnail(thumb, description="이터널 리턴")))
@@ -89,7 +94,8 @@ def coupon_card(c) -> discord.ui.LayoutView:
             container.add_item(line)
     if c.image:
         container.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem(c.image)))
-    container.add_item(discord.ui.ActionRow(discord.ui.Button(style=discord.ButtonStyle.link, label="내용 보기", emoji="🔗", url=c.url)))
+    if c.url:
+        container.add_item(discord.ui.ActionRow(discord.ui.Button(style=discord.ButtonStyle.link, label="내용 보기", emoji="🔗", url=c.url)))
     view = discord.ui.LayoutView()
     view.add_item(container)
     return view

@@ -303,3 +303,20 @@ def test_a_game_name_alone_after_a_patch_card_asks_for_that_games_patch_note(tmp
     assert bot._also_patch(history, "오버워치 하고 싶다") == "오버워치 하고 싶다"         # ordinary talk is left alone
     assert bot._also_patch([ChatLine("김민호", "오버워치도", "human", new=True)], "오버워치도") == "오버워치도"   # no patch note shown before
     assert bot._also_patch([ChatLine("윤수봇", "ㅋㅋ", "bot")], "오버워치도") == "오버워치도"
+
+
+def test_coupon_question_is_answered_with_a_line_and_cards(tmp_path, monkeypatch):
+    from bot.er.coupons import Coupon
+    c = Coupon("ABC12345", None, "2026.11.30 23:59 (KST)까지", "가을 쿠폰", "https://x/1", 1, "https://img/c.png", posted=date(2026, 11, 3))
+    monkeypatch.setattr(main, "coupon_answer", lambda archive, req, rng: ("지금 되는 쿠폰 이거임", [("coupon", c, False)]))
+    monkeypatch.setattr(main, "TYPING_BEFORE_FIRST_S", 0)
+    monkeypatch.setattr(main, "split_delays", lambda texts: [0] * len(texts))
+    bot = make_bot(tmp_path)
+    out = asyncio.run(bot._answer_coupons(SimpleNamespace()))
+    assert out.messages == ["지금 되는 쿠폰 이거임"] and out.cards[0][1] is c
+    ch = _Chan()
+    asyncio.run(bot._send(ch, out, False))
+    assert [k for k, _ in ch.sent] == ["text", "view"]
+    broken = _Chan(fail_views=True)           # no cards available: the old text form still goes out
+    asyncio.run(bot._send(broken, out, False))
+    assert any("ABC12345" in (t or "") for _, t in broken.sent)

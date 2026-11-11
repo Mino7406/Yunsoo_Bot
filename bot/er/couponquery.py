@@ -182,6 +182,13 @@ _INTRO = {
 }
 
 
+def answer_cards(archive: CouponArchive, req: CouponRequest, rng, now: datetime | None = None) -> tuple[str, list[tuple]]:
+    """The reply to a coupon question as (one short line, cards): each card is ("coupon", coupon, over) for the card builder."""
+    now = now or datetime.now(KST)
+    coupons, mode = archive.find(req, now)
+    return rng.choice(_INTRO[mode]), [("coupon", c, is_over(c, now)) for c in coupons]
+
+
 def answer(archive: CouponArchive, req: CouponRequest, rng, now: datetime | None = None) -> list[str]:
     """The reply messages for a coupon question: one short line, then each coupon (facts, copyable code, picture)."""
     now = now or datetime.now(KST)

@@ -105,3 +105,13 @@ def test_latest_coupon_question_needs_no_game_name_and_shows_only_the_newest():
     assert ask("최신 쿠폰 코드 알려줘").latest
     assert ask("쿠폰 있음?") is None                 # casual talk about some other coupon: no game, no coupon wording
     assert ask("워프레임 이벤트쿠폰 뭐임") is None    # another game is named
+
+
+def test_answer_cards_gives_one_line_and_a_card_per_coupon_with_its_state():
+    from bot.er.couponquery import answer_cards
+    intro, cards = answer_cards(archive(COUPONS), CouponRequest(past=True), random.Random(1), NOW)
+    assert intro in ("지난 거 이거임", "끝난 쿠폰 이거였음")
+    assert [(c[0], c[1].code, c[2]) for c in cards] == [("coupon", "MID", True), ("coupon", "OLD", True)]
+    intro, cards = answer_cards(archive(COUPONS), CouponRequest(), random.Random(1), NOW)
+    assert [(c[1].code, c[2]) for c in cards] == [("NEW", False)]
+    assert answer_cards(archive([]), CouponRequest(), random.Random(1), NOW)[1] == []

@@ -38,7 +38,7 @@ from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.charinfo import CharInfo, detect_character_request
 from bot.er.client import DakClient, ErError
 from bot.er.community import DcGallery
-from bot.er.couponquery import CouponArchive, answer as coupon_answer, detect_coupon_request
+from bot.er.couponquery import CouponArchive, answer_cards as coupon_answer, describe as coupon_describe, detect_coupon_request
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
@@ -776,12 +776,19 @@ class YunsooBot(discord.Client):
                 sent.append(await channel.send(text, reference=target, mention_author=False))
             else:
                 sent.append(await channel.send(text))
-        for game, kind, title, url, day in getattr(outcome, "cards", None) or []:
+        for spec in getattr(outcome, "cards", None) or []:
             try:
-                await channel.send(view=notice_card(game, kind, title, url, day))
+                if spec[0] == "coupon":
+                    await channel.send(view=coupon_card(spec[1], spec[2], asked=True))
+                else:
+                    await channel.send(view=notice_card(*spec))
             except Exception:
-                log.exception("card failed; sending the plain link")
-                await channel.send(f"**{title}**\n{url}")
+                log.exception("card failed; sending it as plain text")
+                if spec[0] == "coupon":
+                    for text in coupon_describe(spec[1], datetime.now(KST)):
+                        await channel.send(text)
+                else:
+                    await channel.send(f"**{spec[2]}**\n{spec[3]}")
         if outcome.gif:
             await channel.send(outcome.gif)
         sticker_name = getattr(outcome, "sticker", None)
@@ -1454,12 +1461,12 @@ class YunsooBot(discord.Client):
 
     async def _answer_coupons(self, req) -> Outcome:
         try:
-            messages = await asyncio.to_thread(coupon_answer, self.coupon_archive, req, self._rng)
+            intro, cards = await asyncio.to_thread(coupon_answer, self.coupon_archive, req, self._rng)
         except NewsError as e:
             log.warning("coupon lookup failed: %s", e)
             return Outcome([self._rng.choice(("쿠폰 못 불러옴. 사이트 터졌나", "지금 쿠폰 목록이 안 열림"))], None, False)
-        log.info("coupon question answered with %d message(s)", len(messages))
-        return Outcome(messages, None, False)
+        log.info("coupon question answered with %d card(s)", len(cards))
+        return Outcome([intro], None, False, cards=cards)
 
     def _er_context_targets(self, history: list[ChatLine], channel_id: int):
         """Whose stats the chat was on: the last player asked about a few minutes ago, else the player named in the latest lines."""
