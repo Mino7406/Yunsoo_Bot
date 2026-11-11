@@ -256,3 +256,24 @@ def test_eternal_return_patch_request_is_a_card_too(tmp_path):
     bot.patchnotes = PatchNotes(SimpleNamespace(posts=lambda category, page=1: [post] if page == 1 else []))
     out = asyncio.run(bot._answer_patch(PatchRequest()))
     assert out.cards == [("이터널 리턴", "patch", "2026.11.12 - 12.8 패치노트", "https://er/2", date(2026, 11, 12))] and len(out.messages) == 1
+
+
+def test_reshow_sends_the_last_card_again_even_after_a_restart(tmp_path):
+    bot = make_bot(tmp_path)
+    marker = "[카드: 오버워치 · 새 패치노트 | 오버워치 패치 노트 - 2026년 11월 6일 | 11월 6일 게시 | https://x/ow]"
+    history = [ChatLine("김민호", "옵치 패치노트 보여줘", "human"), ChatLine("윤수봇", "이거 보셈", "bot"), ChatLine("윤수봇", marker, "bot"),
+               ChatLine("김민호", "다시 보여줘", "human", new=True)]
+    spec = bot._reshow_card(history)
+    assert spec[:4] == ("오버워치", "patch", "오버워치 패치 노트 - 2026년 11월 6일", "https://x/ow") and spec[4].month == 11 and spec[4].day == 6
+    assert bot._reshow_card(history[:3] + [ChatLine("김민호", "롤 하고 싶다", "human", new=True)]) is None
+    assert bot._reshow_card([ChatLine("김민호", "다시 보여줘", "human", new=True)]) is None      # nothing to show again
+
+
+def test_message_text_reads_a_card_from_its_components():
+    from datetime import date as d
+    from bot.games.card import notice_card
+    from discord import components as c
+    comps = [c._component_factory(x) for x in notice_card("롤", "patch", "26.21 패치 노트", "https://x/1", d(2026, 10, 29)).to_components()]
+    msg = SimpleNamespace(content="", attachments=[], stickers=[], components=comps)
+    assert main._message_text(msg).startswith("[카드: 롤 · 새 패치노트 | 26.21 패치 노트")
+    assert main._message_text(SimpleNamespace(content="", attachments=[], stickers=[], components=[])) == "[임베드]"

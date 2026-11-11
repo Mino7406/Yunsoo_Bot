@@ -241,7 +241,9 @@ def _message_text(m: discord.Message) -> str:
     parts = [fix_typing(m.content)] if m.content else []
     parts += ["[GIF]" if _is_gif(a) else "[사진/파일]" for a in m.attachments]
     parts += [f"[스티커:{s.name}]" for s in m.stickers]
-    return " ".join(parts) or "[임베드]"
+    if not parts:  # a card has no text of its own: it is read back from its components
+        parts = [card_mod.card_marker(getattr(m, "components", None)) or ""]
+    return " ".join(p for p in parts if p) or "[임베드]"
 
 
 class YunsooBot(discord.Client):
@@ -1035,6 +1037,19 @@ class YunsooBot(discord.Client):
                 return req
         return None
 
+    def _reshow_card(self, history: list[ChatLine]):
+        """"다시 보여줘" right after the bot showed a patch / maintenance / event card: that card again (read back from the chat,
+        so it works after a restart too). None when the message is something else or there is no such card nearby."""
+        new = [l for l in history if l.new and l.kind != "bot"]
+        if not new or not card_mod.is_reshow(new[-1].text):
+            return None
+        for line in reversed([l for l in history if not l.new][-8:]):
+            if line.kind == "bot":
+                spec = card_mod.parse_marker(line.text, datetime.now(KST).date())
+                if spec:
+                    return spec
+        return None
+
     def _coupon_request(self, history: list[ChatLine], channel_id: int):
         """"이리 지난 쿠폰 뭐였지": asking about coupons that already went out."""
         if self.coupon_archive is None:
@@ -1539,7 +1554,8 @@ class YunsooBot(discord.Client):
         if teach_reply is None and nick_reply is None:
             account_reply = await self._account_flow(history, channel_id)
         patch_request = self._patch_request(history, channel_id)
-        coupon_request = None if patch_request is not None else self._coupon_request(history, channel_id)
+        reshow = None if patch_request is not None else self._reshow_card(history)
+        coupon_request = None if patch_request is not None or reshow is not None else self._coupon_request(history, channel_id)
         character_request = None
         if patch_request is None and coupon_request is None:
             character_request = self._character_request(history, channel_id)
@@ -1569,6 +1585,8 @@ class YunsooBot(discord.Client):
         elif patch_request is not None:
             async with channel.typing():  # the official site answers in a second or two
                 outcome = await self._answer_patch(patch_request)
+        elif reshow is not None:
+            outcome = Outcome([self._rng.choice(("ㅇㅇ 다시 보셈", "여깄음", "다시 가져옴"))], None, False, cards=[reshow])
         elif coupon_request is not None:
             async with channel.typing():
                 outcome = await self._answer_coupons(coupon_request)

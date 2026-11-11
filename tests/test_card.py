@@ -78,3 +78,28 @@ def test_thumbnails_come_from_bot_emojis_by_name():
 def test_zzz_and_wuwa_emojis_are_matched_too():
     from types import SimpleNamespace as E
     assert card.thumbnails_from_emojis([E(name="wuwa", url="a"), E(name="zzz", url="b")]) == {"명조": "a", "젠레스 존 제로": "b"}
+
+
+def _posted(view):
+    """What Discord hands back for a posted card: the components, not the view."""
+    from discord import components as c
+    return [c._component_factory(d) for d in view.to_components()]
+
+
+def test_a_posted_card_reads_back_as_words_and_parses_again():
+    v = notice_card("오버워치", PATCH, "오버워치 패치 노트 - 2026년 11월 6일", "https://x/ow", date(2026, 11, 6))
+    marker = card.card_marker(_posted(v))
+    assert marker == "[카드: 오버워치 · 새 패치노트 | 오버워치 패치 노트 - 2026년 11월 6일 | 11월 6일 게시 | https://x/ow]"
+    assert card.parse_marker(marker, date(2026, 11, 11)) == ("오버워치", PATCH, "오버워치 패치 노트 - 2026년 11월 6일", "https://x/ow", date(2026, 11, 6))
+    m = card.card_marker(_posted(notice_card("명조", MAINTENANCE, "서버 점검", "https://x/m")))
+    assert card.parse_marker(m) == ("명조", MAINTENANCE, "서버 점검", "https://x/m", None)
+    from bot.er.coupons import Coupon
+    coupon = card.card_marker(_posted(card.coupon_card(Coupon("ABC", None, None, "n", "https://x/c", 1, None))))
+    assert coupon.startswith("[카드:") and card.parse_marker(coupon) is None      # coupons are shown in the history but not re-sent
+
+
+def test_reshow_wording():
+    for yes in ("다시 보여줘", "다시 보여줘.", "한번 더 보여줘", "그거 다시 줘", "윤수야 다시 보내줘", "다시 좀 보여줘ㅋㅋ", "또 보여줘"):
+        assert card.is_reshow(yes), yes
+    for no in ("다시 보여줘 롤 패치 내용이랑 챔피언 변경점 전부 알려주고 정리해서", "다시는 안 볼 거야", "롤 하고 싶다", "보여줘", "패치노트 다시 정리해서 요약해줘 길게"):
+        assert not card.is_reshow(no), no

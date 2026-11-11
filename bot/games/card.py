@@ -1,6 +1,7 @@
 """Patch-note / maintenance / event announcements as a card (Discord components v2), like Arcade_BOT's:
 a small header line, the title big, the posting day small, a colored side bar and a link button.
 Thumbnails are optional: put an image URL for a game into THUMBNAILS and it appears at the card's right side."""
+import re
 from datetime import date
 
 import discord
@@ -92,3 +93,62 @@ def coupon_card(c) -> discord.ui.LayoutView:
     view = discord.ui.LayoutView()
     view.add_item(container)
     return view
+
+
+# --- reading a card back (the chat history only sees a card as components, never as words) -----------------------------------
+_KIND_OF_WORDS = {"새 패치노트": PATCH, "점검 공지": MAINTENANCE, "새 이벤트": EVENT}
+
+
+def _walk(c, texts: list[str], urls: list[str]) -> None:
+    content = getattr(c, "content", None)
+    if isinstance(content, str):
+        texts.append(content)
+    url = getattr(c, "url", None)
+    if isinstance(url, str) and url.startswith("http"):
+        urls.append(url)
+    for attr in ("children", "components"):
+        for child in getattr(c, attr, None) or []:
+            _walk(child, texts, urls)
+    if getattr(c, "accessory", None) is not None:
+        _walk(c.accessory, texts, urls)
+
+
+def card_marker(components) -> str | None:
+    """The words a posted card stands for in the chat history: "[카드: 롤 · 새 패치노트 | 26.21 패치 노트 | 10월 29일 게시 | https://…]"."""
+    texts: list[str] = []
+    urls: list[str] = []
+    for c in components or []:
+        _walk(c, texts, urls)
+    if len(texts) < 2 or not texts[0].startswith("-# ") or not texts[1].startswith("### ") or not urls:
+        return None
+    head = re.sub(r"^\S+\s+", "", texts[0][3:].replace("**", "").strip())  # drop the leading icon
+    day = next((t[3:].strip() for t in texts[2:] if t.startswith("-# ") and t.endswith("게시")), "")
+    return f"[카드: {head} | {texts[1][4:].strip()} | {day} | {urls[-1]}]"
+
+
+_MARKER_RE = re.compile(r"\[카드: (.+?) · (새 패치노트|점검 공지|새 이벤트) \| (.+?) \| (.*?) \| (https?://\S+?)\]")
+
+
+def parse_marker(text: str, today: date | None = None) -> tuple | None:
+    """(game, kind, title, url, day) for a patch / maintenance / event card marker in `text`, else None (coupons are not re-sent)."""
+    m = _MARKER_RE.search(text)
+    if not m:
+        return None
+    game, words, title, day_words, url = m.groups()
+    d = re.match(r"(\d{1,2})월 (\d{1,2})일", day_words)
+    day = None
+    if d:
+        today = today or date.today()
+        try:
+            day = date(today.year, int(d.group(1)), int(d.group(2)))
+        except ValueError:
+            day = None
+    return game, _KIND_OF_WORDS[words], title, url, day
+
+
+_RESHOW_RE = re.compile(r"^[\s\W]*(?:윤수야?[,\s]*)?(?:(?:그거|그것|그|아까\s?그거|방금\s?그거|저거)\s*)?(?:다시|한\s?번\s?더|또)\s*(?:좀\s*)?(?:보여|보내|줘|올려|띄워|가져)\S*[\s\W]*$")
+
+
+def is_reshow(text: str) -> bool:
+    """"다시 보여줘", "한 번 더", "그거 다시 줘": asking for what was just shown (short messages only)."""
+    return len(text) <= 24 and bool(_RESHOW_RE.match(text))
