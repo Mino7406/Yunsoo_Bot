@@ -226,11 +226,15 @@ class NewsView(_AdminView):
         box.add_item(discord.ui.Section(
             "**소식 알림**\n" + ("⏸️ 일시정지 중 (그 사이 올라온 소식은 알리지 않고 넘김)" if paused else "▶️ 작동 중"), accessory=pause))
         box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay("**게임별 알림**\n-# 누르면 켜고 끔\n" + "\n".join(f"· **{name}** — {what}" for _, name, what in NEWS_GAMES)))
+        buttons = []
         for key, name, what in NEWS_GAMES:
             on = key not in off
-            btn = discord.ui.Button(label=_onoff(on), style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
+            btn = discord.ui.Button(label=f"{name} {_onoff(on)}", style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
             btn.callback = self._apply_with(news_toggle=key)
-            box.add_item(discord.ui.Section(f"**{name}**\n-# {what}", accessory=btn))
+            buttons.append(btn)
+        for i in range(0, len(buttons), 5):
+            box.add_item(discord.ui.ActionRow(*buttons[i:i + 5]))
         box.add_item(discord.ui.Separator())
         box.add_item(discord.ui.TextDisplay("**🔎 출처별 마지막 확인**\n" + "\n".join(source_line(name, status.get(key)) for key, name, _ in NEWS_GAMES)))
         box.add_item(discord.ui.Separator())

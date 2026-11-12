@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 
 from bot.er.news import KST, NewsError
 from bot.games.common import FeedWatcher
-from bot.games.notices import (EVENT, MAINTENANCE, PATCH, MapleFeed, Notice, WutheringFeed, ZenlessFeed, announcement,
+from bot.games.notices import (EVENT, MAINTENANCE, PATCH, DnfFeed, EndfieldFeed, MapleFeed, SteamFeed, UmamusumeFeed, Notice, WutheringFeed, ZenlessFeed, announcement,
                                classify)
 
 
@@ -126,3 +126,60 @@ def test_er_requests_typed_without_spaces():
     assert detect_coupon_request("이터쿠폰 뭐있음") is not None
     assert detect_patch_request("이리패치노트 보여줘") is not None
     assert detect_coupon_request("리쿠폰 알려줘") is None
+
+
+DNF_UPDATE = """
+<ul style=""><li class="category">일반</li><li class="title"  data-no="2928962">
+ 11/12(목) 정기점검 업데이트 안내
+ <div class="iconset"></div></li><li class="date">2026.11.11</li><li class="hits">1</li></ul>
+"""
+DNF_NOTICE = """
+<ul><li class="title" data-no="2928985"><a href="    /community/news/notice/2928985
+">
+ (14:30 추가) 11/12(목) 확인된 오류 안내
+ </a><div class="iconset"></div></li><li class="date">14:05</li></ul>
+<ul><li class="title" data-no="2928900"><a href="/community/news/notice/2928900">
+ 11/12(목) 임시 점검 안내
+ </a><div class="iconset"></div></li><li class="date">2026.11.10</li></ul>
+"""
+
+
+def test_dnf_feed_update_board_is_patch_and_notice_board_keeps_only_maintenance():
+    got = DnfFeed(lambda url: DNF_UPDATE if "/update/" in url else DNF_NOTICE).notices()
+    assert [(n.kind, n.title) for n in got] == [(PATCH, "11/12(목) 정기점검 업데이트 안내"), (MAINTENANCE, "11/12(목) 임시 점검 안내")]
+    assert got[0].url == "https://df.nexon.com/community/news/update/2928962" and got[0].day == date(2026, 11, 11)
+
+
+UMA_BOARD_HTML = """
+<a href="/umamusume-kor/ZBhu/229?" class="link_cafe"><span class="txt_detail">11월 10일(화) 업데이트 안내</span>
+<span class="created_at">26.11.06</span></a>
+<a href="/umamusume-kor/Z4os/799?" class="link_cafe"><span class="txt_detail">(수정) 우마무스메 프리티 더비 11월 스케줄</span>
+<span class="created_at">26.10.29</span></a>
+<a href="/umamusume-kor/Z4os/810?" class="link_cafe"><span class="txt_detail">11월 12일(목) 긴급 점검 안내</span>
+<span class="created_at">26.11.12</span></a>
+"""
+
+
+def test_umamusume_feed_keeps_updates_and_maintenance_only():
+    got = UmamusumeFeed(lambda url: UMA_BOARD_HTML).notices()
+    assert [(n.kind, n.url.rsplit("/", 2)[1:]) for n in got] == [(PATCH, ["ZBhu", "229"]), (MAINTENANCE, ["Z4os", "810"])]
+    assert got[0].day == date(2026, 11, 6)
+
+
+def test_steam_feed_keeps_update_and_maintenance_posts_only():
+    import json as _json
+    items = [{"gid": "1", "title": "2026, Nov. 12th Scheduled Update Notice", "date": 1794220755},
+             {"gid": "2", "title": "Update Ver. 1.042 — Maintenance Notice", "date": 1785793837},
+             {"gid": "3", "title": "The 10th Walpurgis Night - PV", "date": 1793956010}]
+    got = SteamFeed("limbus", "림버스 컴퍼니", 1973530, lambda url: _json.dumps({"appnews": {"newsitems": items}})).notices()
+    assert [(n.kind, n.url.rsplit("/", 1)[1]) for n in got] == [(PATCH, "1"), (MAINTENANCE, "2")]
+    assert got[0].url == "https://store.steampowered.com/news/app/1973530/view/1"
+
+
+def test_endfield_feed_reads_embedded_json_and_keeps_update_and_maintenance_notices():
+    row = lambda cid, tab, title, t: ('\\"cid\\":\\"%s\\",\\"tab\\":\\"%s\\",\\"sticky\\":true,\\"title\\":\\"%s\\",'
+                                     '\\"author\\":\\"\\",\\"displayTime\\":%d,' % (cid, tab, title, t))
+    page = row("9560", "notices", "「단청도」 버전 업데이트 설명", 1792026000) + row("7012", "notices", "특별 허가 헤드헌팅", 1793786400)         + row("1", "notices", "11/12 긴급 점검 안내", 1793786400) + row("2", "events", "업데이트 기념 이벤트", 1793786400)
+    got = EndfieldFeed(lambda url: page).notices()
+    assert [(n.kind, n.url.rsplit("/", 1)[1]) for n in got] == [(PATCH, "9560"), (MAINTENANCE, "1")]
+    assert got[0].day == date(2026, 10, 15)

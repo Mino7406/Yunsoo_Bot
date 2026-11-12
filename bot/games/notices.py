@@ -198,3 +198,148 @@ class EternalReturnFeed:
                 if kind in (MAINTENANCE, EVENT) and "쿠폰" not in p.title:  # coupons have their own watcher
                     out.append(Notice(p.url, p.title, p.url, p.day, kind))
         return out
+
+
+# ------------------------------------------------------------------------------------------------- Dungeon & Fighter
+DNF = "https://df.nexon.com"
+_DNF_ROW = re.compile(r'<li class="title"[^>]*data-no="(\d+)"[^>]*>\s*(?:<a[^>]*>)?\s*(.*?)\s*(?:</a>)?\s*<div class="iconset">.*?<li class="date">([^<]+)</li>', re.S)
+
+
+def _list_day(text: str, fmt: str) -> date | None:
+    """A board's date cell: a full date, or just a time of day for a post made today."""
+    text = text.strip()
+    if re.fullmatch(r"\d{1,2}:\d{2}", text):
+        return datetime.now(KST).date()
+    try:
+        return datetime.strptime(text, fmt).date()
+    except ValueError:
+        return None
+
+
+class DnfFeed:
+    """Dungeon & Fighter: the update board is the patch notes, 점검 posts of the notice board are maintenance."""
+    key = "dnf"
+    name = "던전앤파이터"
+    kinds = (PATCH, MAINTENANCE)
+
+    def __init__(self, get=http_text):
+        self._get = get
+
+    def _rows(self, board: str) -> list[tuple[str, str, date | None]]:
+        page = re.sub(r"<script.*?</script>", "", self._get(f"{DNF}/community/news/{board}/list"), flags=re.S)
+        return [(no, _plain(title), _list_day(day, "%Y.%m.%d")) for no, title, day in _DNF_ROW.findall(page)]
+
+    def notices(self) -> list[Notice]:
+        out: list[Notice] = []
+        for no, title, day in self._rows("update"):
+            url = f"{DNF}/community/news/update/{no}"
+            out.append(Notice(url, title, url, day, PATCH))
+        for no, title, day in self._rows("notice"):
+            if "점검" in title:
+                url = f"{DNF}/community/news/notice/{no}"
+                out.append(Notice(url, title, url, day, MAINTENANCE))
+        if not out:
+            raise NewsError("dnf boards unreadable")
+        return out
+
+
+# ------------------------------------------------------------------------------------------------- Umamusume (Korea)
+UMA_CAFE = "https://m.cafe.daum.net/umamusume-kor"
+UMA_BOARD = "Z4os"  # 공지사항
+# the pinned posts at the top come from the cafe's other boards (업데이트 etc.), so any board id is accepted
+_UMA_ROW = re.compile(r'href="/umamusume-kor/(\w+/\d+)\?"[^>]*>(?:(?!</a>).)*?<span class="txt_detail">(.*?)</span>(?:(?!</a>).)*?<span class="created_at">([^<]+)</span>', re.S)
+
+
+class UmamusumeFeed:
+    """Umamusume Pretty Derby (Korea): the official Daum cafe's notice board. 업데이트 안내 = patch, 점검 = maintenance."""
+    key = "uma"
+    name = "우마무스메"
+    kinds = (PATCH, MAINTENANCE)
+
+    def __init__(self, get=http_text):
+        self._get = get
+
+    def notices(self) -> list[Notice]:
+        page = self._get(f"{UMA_CAFE}/{UMA_BOARD}")
+        out: list[Notice] = []
+        for path, title, day in _UMA_ROW.findall(page):
+            title = _plain(title)
+            kind = MAINTENANCE if "점검" in title else PATCH if "업데이트" in title else None
+            if kind is None:
+                continue
+            url = f"{UMA_CAFE}/{path}"
+            if url not in {n.url for n in out}:
+                out.append(Notice(url, title, url, _list_day(day, "%y.%m.%d"), kind))
+        if not out and "umamusume-kor" not in page:
+            raise NewsError("uma board unreadable")
+        return out
+
+
+# ------------------------------------------------------------------------------------------------- Steam announcements
+STEAM_NEWS = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={app}&count=30&maxlength=1&feeds=steam_community_announcements"
+_STEAM_MAINTENANCE = re.compile(r"maintenance|downtime|점검", re.I)
+_STEAM_PATCH = re.compile(r"update|patch|hotfix|업데이트|패치", re.I)
+
+
+class SteamFeed:
+    """A game whose official notices are its Steam community announcements (keyless API): maintenance and update/patch posts.
+    The titles are the publisher's own (often English); previews, events and videos are not announced."""
+    kinds = (PATCH, MAINTENANCE)
+
+    def __init__(self, key: str, name: str, appid: int, get=http_text):
+        self.key, self.name, self.appid, self._get = key, name, appid, get
+
+    def notices(self) -> list[Notice]:
+        try:
+            items = json.loads(self._get(STEAM_NEWS.format(app=self.appid)))["appnews"]["newsitems"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise NewsError(f"{self.key} steam news unreadable: {e}") from e
+        out: list[Notice] = []
+        for it in items:
+            title = (it.get("title") or "").strip()
+            kind = MAINTENANCE if _STEAM_MAINTENANCE.search(title) else PATCH if _STEAM_PATCH.search(title) else None
+            if kind is None or not it.get("gid"):
+                continue
+            url = f"https://store.steampowered.com/news/app/{self.appid}/view/{it['gid']}"
+            try:
+                day = datetime.fromtimestamp(int(it["date"]), KST).date()
+            except (KeyError, TypeError, ValueError):
+                day = None
+            out.append(Notice(url, title, url, day, kind))
+        return out
+
+
+# ------------------------------------------------------------------------------------------------- Arknights: Endfield
+ENDFIELD_NEWS = "https://endfield.gryphline.com/ko-kr/news"
+# the news page carries its list as escaped JSON inside the page: {"cid":"7012","tab":"notices","sticky":..,"title":"..","author":"..","displayTime":1793786400,...}
+_ENDFIELD_ROW = re.compile(r'\\"cid\\":\\"(\d+)\\",\\"tab\\":\\"(\w+)\\",\\"sticky\\":\w+,\\"title\\":\\"(.*?)\\",\\"author\\":\\"[^"]*?\\",\\"displayTime\\":(\d+)')
+
+
+class EndfieldFeed:
+    """Arknights: Endfield (Korean official site): the notices tab. 업데이트 = patch, 점검 = maintenance; headhunting, sales and events are not announced."""
+    key = "endfield"
+    name = "명일방주: 엔드필드"
+    kinds = (PATCH, MAINTENANCE)
+
+    def __init__(self, get=http_text):
+        self._get = get
+
+    def notices(self) -> list[Notice]:
+        page = self._get(ENDFIELD_NEWS)
+        rows = _ENDFIELD_ROW.findall(page)
+        if not rows:
+            raise NewsError("endfield news list unreadable")
+        out: list[Notice] = []
+        for cid, tab, title, shown in rows:
+            if tab != "notices":
+                continue
+            try:
+                title = json.loads(f'"{title}"')
+            except ValueError:
+                pass
+            kind = MAINTENANCE if "점검" in title else PATCH if "업데이트" in title or "패치" in title else None
+            if kind is None:
+                continue
+            url = f"{ENDFIELD_NEWS}/{cid}"
+            out.append(Notice(url, title, url, datetime.fromtimestamp(int(shown), KST).date(), kind))
+        return out

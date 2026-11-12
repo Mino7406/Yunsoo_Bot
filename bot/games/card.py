@@ -13,6 +13,7 @@ DEFAULT_COLOR = 0x4FA3E0
 COLORS = {
     "이터널 리턴": 0x2EA6E0, "롤": 0xC89B3C, "리그 오브 레전드": 0xC89B3C, "발로란트": 0xFF4655, "오버워치": 0xF99E1A,
     "워프레임": 0x6C8EBF, "메이플스토리": 0xF5A623, "젠레스 존 제로": 0xF2C94C, "명조": 0x6FA8DC,
+    "던전앤파이터": 0xC0392B, "우마무스메": 0xFF8FB1, "림버스 컴퍼니": 0xD4AF37, "몬스터 헌터 와일즈": 0xE67E22, "명일방주: 엔드필드": 0xF2D024,
 }
 # game name -> image URL for the right-side thumbnail; filled in by hand (empty = no thumbnail)
 THUMBNAILS: dict[str, str] = {}
@@ -22,6 +23,9 @@ EMOJI_WORDS = {
     "이터널 리턴": ("이리", "이터널", "er", "eternal"), "롤": ("롤", "lol", "league"), "발로란트": ("발로", "valo"),
     "오버워치": ("오버워치", "옵치", "overwatch", "ow"), "워프레임": ("워프레임", "워프", "warframe", "wf"),
     "메이플스토리": ("메이플", "maple"), "젠레스 존 제로": ("젠존제", "젠레스", "zzz", "zenless"), "명조": ("명조", "wuwa", "wuthering"),
+    "던전앤파이터": ("던파", "dnf"), "우마무스메": ("말딸", "우마", "uma", "umamusume"),
+    "림버스 컴퍼니": ("림버스", "limbus"), "몬스터 헌터 와일즈": ("몬헌", "와일즈", "mhwilds", "wilds"),
+    "명일방주: 엔드필드": ("엔드필드", "endfield"),
 }
 
 
