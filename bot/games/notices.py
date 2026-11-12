@@ -349,3 +349,29 @@ class EndfieldFeed:
             out.append(Notice(url, title, url, datetime.fromtimestamp(int(shown), KST).date(), kind))
         return out
 
+
+# ------------------------------------------------------------------------------------------------- Monster Hunter Wilds (Korean update information)
+MHW_UPDATES = "https://info.monsterhunter.com/wilds/update/ko-kr/"
+_MHW_ROW = re.compile(r'<li class="latest_update_list [^"]*"><a href="\./(Ver\.[\d.]+)\.html">.*?<dd>(\d{4})년 (\d{1,2})월 (\d{1,2})일[^<]*</dd>.*?<dt>【주요 업데이트 내용】</dt><dd>(.*?)</dd></dl>', re.S)
+
+
+class MonsterHunterWildsFeed:
+    """Monster Hunter Wilds: Capcom's Korean "타이틀 업데이트 일람" (one entry per version). Every entry is a patch note."""
+    key = "mhwilds"
+    name = "몬스터 헌터 와일즈"
+    kinds = (PATCH,)
+
+    def __init__(self, get=http_text):
+        self._get = get
+
+    def notices(self) -> list[Notice]:
+        page = self._get(MHW_UPDATES)
+        out: list[Notice] = []
+        for ver, y, m, d, what in _MHW_ROW.findall(page):
+            summary = " · ".join(x for x in (_plain(t) for t in re.findall(r"<li>(.*?)</li>", what, re.S)) if x)
+            title = f"{ver} 업데이트" + (f" ({summary})" if summary else "")
+            url = f"{MHW_UPDATES}{ver}.html"
+            out.append(Notice(url, title, url, date(int(y), int(m), int(d)), PATCH))
+        if not out:
+            raise NewsError("mhwilds update list unreadable")
+        return out

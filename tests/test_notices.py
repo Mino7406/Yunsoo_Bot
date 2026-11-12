@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 
 from bot.er.news import KST, NewsError
 from bot.games.common import FeedWatcher
-from bot.games.notices import (EVENT, MAINTENANCE, PATCH, DnfFeed, EndfieldFeed, MapleFeed, SteamFeed, UmamusumeFeed, Notice, WutheringFeed, ZenlessFeed, announcement,
+from bot.games.notices import (EVENT, MAINTENANCE, PATCH, DnfFeed, EndfieldFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, Notice, WutheringFeed, ZenlessFeed, announcement,
                                classify)
 
 
@@ -190,3 +190,12 @@ def test_steam_feed_classic_mode_keeps_the_original_links():
     items = [{"gid": "7", "title": "Update Summary (Ver.1.042.00.03)", "date": 1793184879}]
     got = SteamFeed("mhwilds", "몬스터 헌터 와일즈", 2246340, lambda url: _json.dumps({"appnews": {"newsitems": items}}), classic=True).notices()
     assert [(n.kind, n.url) for n in got] == [(PATCH, "https://store.steampowered.com/news/app/2246340/view/7")]
+
+
+def test_monster_hunter_wilds_feed_reads_korean_update_list():
+    page = ('<ul class="latest_update"><li class="latest_update_list Ver-1-042-00-03"><a href="./Ver.1.042.00.03.html"><p>Ver.1.042.00.03</p>'
+            '<dl class="latest_update_list_date"><dt>배포일</dt><dd>2026년 10월 27일(화)</dd></dl><dl class="latest_update_list_detail">'
+            '<dt>【주요 업데이트 내용】</dt><dd><ul><li>오류 수정</li></ul></dd></dl></a></li></ul>')
+    got = MonsterHunterWildsFeed(lambda url: page).notices()
+    assert [(n.kind, n.title, n.day) for n in got] == [(PATCH, "Ver.1.042.00.03 업데이트 (오류 수정)", date(2026, 10, 27))]
+    assert got[0].url == "https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.042.00.03.html"
