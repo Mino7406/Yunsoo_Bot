@@ -428,6 +428,10 @@ class Responder:
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         if not r.reply:
+            if sticker_request(history) is not None:  # "잘자콘 달아줘" with no words to add: the sticker IS the answer, never a 🦆
+                sticker = self._sticker(r.sticker, history)
+                if sticker:
+                    return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
             aimed = any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) for l in history)  # called by name counts too
             if aimed and self._data.settings.get("emoji_enabled", True):
                 # said to the bot but nothing worth saying back: 윤수's lone 🦆 instead of silence

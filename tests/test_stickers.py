@@ -88,6 +88,14 @@ def test_asking_for_a_sticker_always_gets_it_even_at_zero_probability():
     assert out.sticker is None                                                  # the switch still wins
 
 
+def test_a_sticker_request_gets_the_sticker_not_a_duck_even_when_the_model_says_no_words():
+    for seed in range(40):                                                       # the model's "no words" (reply false) used to mean 🦆
+        for pick in ("잘자", None):
+            out = make(LLMReply(False, [], None, sticker=pick), probability=0.0, seed=seed).respond(say("윤수봇 잘자콘 달아줘"))
+            assert out.messages != ["🦆"]
+            assert out.sticker == "잘자" or (out.sticker is None and out.messages)   # the sticker, or (now and then) a refusal
+
+
 def test_now_and_then_a_sticker_request_is_refused():
     from bot.responder import STICKER_REFUSALS
     refused = 0
