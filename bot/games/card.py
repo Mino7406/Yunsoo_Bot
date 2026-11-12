@@ -13,7 +13,7 @@ DEFAULT_COLOR = 0x4FA3E0
 COLORS = {
     "이터널 리턴": 0x2EA6E0, "롤": 0xC89B3C, "리그 오브 레전드": 0xC89B3C, "발로란트": 0xFF4655, "오버워치": 0xF99E1A,
     "워프레임": 0x6C8EBF, "메이플스토리": 0xF5A623, "젠레스 존 제로": 0xF2C94C, "명조": 0x6FA8DC,
-    "던전앤파이터": 0xC0392B, "우마무스메": 0xFF8FB1, "사이퍼즈": 0x3FA9F5, "림버스 컴퍼니": 0xD4AF37, "몬스터 헌터 와일즈": 0xE67E22, "명일방주: 엔드필드": 0xF2D024,
+    "던전앤파이터": 0xC0392B, "우마무스메": 0xFF8FB1, "사이퍼즈": 0xD32F2F, "림버스 컴퍼니": 0xD4AF37, "몬스터 헌터 와일즈": 0xE67E22, "명일방주: 엔드필드": 0xF2D024,
 }
 # game name -> image URL for the right-side thumbnail; filled in by hand (empty = no thumbnail)
 THUMBNAILS: dict[str, str] = {}
