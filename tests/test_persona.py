@@ -333,3 +333,12 @@ def test_curated_good_examples_are_in_the_cached_part_and_unprompted_may_ambush(
     static = system.split(CACHE_BREAK)[0]
     assert "[잘 받아친 예시" in static
     assert "기습" in ask
+
+
+def test_prompt_says_stats_lookup_is_off_only_when_it_is():
+    hist = [ChatLine("철수", "롤 전적 보여줘", "human")]
+    off = data()
+    off.settings["stats_enabled"] = False
+    assert "전적 검색 꺼짐" in build_prompt(off, ExampleIndex(off.examples), hist)[0]
+    on = data()
+    assert "전적 검색 꺼짐" not in build_prompt(on, ExampleIndex(on.examples), hist)[0]

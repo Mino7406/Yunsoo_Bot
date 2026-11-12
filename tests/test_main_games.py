@@ -341,3 +341,31 @@ def test_coupon_question_is_answered_with_a_line_and_cards(tmp_path, monkeypatch
     broken = _Chan(fail_views=True)           # no cards available: the old text form still goes out
     asyncio.run(bot._send(broken, out, False))
     assert any("ABC12345" in (t or "") for _, t in broken.sent)
+
+
+def test_stats_switch_off_makes_stat_questions_plain_chat(tmp_path, monkeypatch):
+    monkeypatch.setattr(main.gameprofiles, "show", lambda name, game, acc, key="", get=None: ([f"{name} {game}: {acc}"], []))
+    bot = make_bot(tmp_path)
+    asks = ["내 메이플 닉은 데스녀야", "메이플 전적 보여줘", "롤 계정 보여줘", "종률이 메이플 닉은 불꽃머리임"]
+    for text in asks:                                           # on: every one of them is answered (account flow)
+        assert flow(bot, text) is not None, text
+    (tmp_path / "off").mkdir()
+    bot = make_bot(tmp_path / "off")
+    bot.data.settings["stats_enabled"] = False
+    for text in asks:                                           # off: nothing is taught, looked up or asked
+        assert flow(bot, text) is None, text
+    assert bot.accounts.accounts(2) == {} and bot.accounts.accounts(1) == {}
+    bot.er_players, bot.er_service = object(), object()         # the Eternal Return lookup is not even tried
+    assert bot._er_request([line("이리 전적 보여줘")], 5) is None
+
+
+def test_a_stat_question_while_stats_are_off_gets_the_off_line_or_a_brush_off(tmp_path):
+    from bot.responder import ER_REFUSALS
+    bot = make_bot(tmp_path)
+    called = lambda text: ChatLine("김민호", text, "human", new=True, msg_id=1, author_id=2, to_bot=True)
+    assert bot._feature_off_line([called("윤수야 롤 전적 보여줘")]) is None                       # on: not this function's business
+    bot.data.settings["stats_enabled"] = False
+    seen = {bot._feature_off_line([called("윤수야 롤 전적 보여줘")]) for _ in range(80)}
+    assert any("꺼져있음" in s for s in seen) and any(s in ER_REFUSALS for s in seen) and None not in seen
+    assert bot._feature_off_line([called("윤수야 점심 뭐먹지")]) is None                            # other talk is untouched
+    assert bot._feature_off_line([ChatLine("김민호", "롤 전적 보여줘", "human", new=True, msg_id=1, author_id=2)]) is None  # not addressed to him

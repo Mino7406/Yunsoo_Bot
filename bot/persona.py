@@ -735,6 +735,9 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                      + shown)
     else:
         parts.append("[이모지] 이모지는 쓰지 마라.")
+    if not data.settings.get("stats_enabled", True):
+        parts.append("[전적 검색 꺼짐] 지금은 게임 전적을 찾아볼 수 없다. 누가 전적·계정·닉네임 조회를 시키면 '지금 전적 못 봄' 정도로 "
+                     "짧게 말하고 끝내라. 닉을 물어보거나, 곧 보여줄 것처럼, 준비 중인 것처럼 말하지 마라. 전적 수치를 지어내지 마라.")
     cut = len(parts)
     parts += voice_flex(data, rng)
     if data.settings.get("sticker_enabled", True) and data.sticker_names and not farewell:

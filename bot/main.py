@@ -25,6 +25,7 @@ from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.settings import is_admin, save_settings
+from bot.featureoff import off_reply
 from bot.settings_ui import SettingsHome
 from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, detect_info_question
 from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
@@ -1120,6 +1121,20 @@ class YunsooBot(discord.Client):
             return True
         return any(_GAME_WORD_RE.search(l.text) for l in history[-8:] if l.kind != "bot")
 
+    def _feature_off_line(self, history: list[ChatLine]) -> str | None:
+        """"전적 보여줘" while 전적 검색 is off in /설정: "전적 검색 지금 꺼져있음 ㅇㅇ;;" or a usual brush-off (only when he was addressed)."""
+        if self.data.settings.get("stats_enabled", True):
+            return None
+        for line in reversed([l for l in history if l.new and l.kind != "bot"]):
+            if not (line.to_bot or is_called(line.text)):
+                continue
+            ER = self.er_players
+            sharp = (lambda t: detect_er_request(t, line.author_id, ER) is not None) if ER is not None else None
+            reply = off_reply(self.data.settings, line.text, self._rng, extra_ask=sharp)
+            if reply is not None:
+                return reply
+        return None
+
     def _er_request(self, history: list[ChatLine], channel_id: int = 0):
         """An explicit Eternal Return stats request in the newest messages (None = just chat)."""
         if self.er_players is None or self.er_service is None or not self.data.settings.get("stats_enabled", True):
@@ -1704,6 +1719,12 @@ class YunsooBot(discord.Client):
             session.end()
             self._remember(channel_id, history)
             log.info("session ended (dismissed) in %s", channel_id)
+            return
+        off_line = self._feature_off_line(history)
+        if off_line is not None:  # asked for something switched off in /설정: say so, look nothing up
+            await self._send(channel, Outcome([off_line], None, False))
+            session.mark_replied()
+            log.info("feature off: said %r", off_line)
             return
         teach_reply = await self._teach_nickname(channel_id, history)
         nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, history)
