@@ -565,15 +565,8 @@ class YunsooBot(discord.Client):
             return False
 
     def _news_channels(self) -> list:
-        """The channels automatic notices go to: every bot channel except the ones in NEWS_SKIP_ID (the test server)."""
-        skip = self.cfg.news_skip_ids
-        out = []
-        for i in sorted(self.cfg.bot_channel_ids):
-            c = self.get_channel(i)
-            if i in skip or (c is not None and getattr(getattr(c, "guild", None), "id", None) in skip):
-                continue
-            out.append(c)
-        return out
+        """The only channels automatic notices go to: NEWS_CHANNEL_ID."""
+        return [self.get_channel(i) for i in sorted(self.cfg.news_channel_ids)]
 
     async def _post_everywhere(self, text: str | None = None, card: Callable[[], discord.ui.LayoutView] | None = None,
                                key: str | None = None) -> int:

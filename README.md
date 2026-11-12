@@ -72,7 +72,7 @@ python -m bot.main
 | `LLM_PROVIDER` | `claude`(기본 모델 `claude-haiku-5-5`) 또는 `gemini`, `LLM_MODEL` 로 모델 지정 |
 | `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | 선택한 제공자의 키 |
 | `BOT_CHANNEL_ID` | 봇이 동작할 채널 또는 서버 ID (쉼표로 여러 개) |
-| `NEWS_SKIP_ID` | 소식 자동 공지(패치노트·점검·쿠폰)를 보내지 않을 채널/서버 ID (기본: 테스트 서버 채널) |
+| `NEWS_CHANNEL_ID` | 소식 자동 공지(패치노트·점검·쿠폰)가 올라올 채널 ID (쉼표로 여러 개, 기본 1570271993004032020) |
 | `TARGET_USER_ID` | 말투를 흉내 낼 진짜 윤수의 유저 ID |
 | `HENRIK_API_KEY` | (선택) 발로란트 카드. 없으면 링크만 |
 | `NEXON_API_KEY` | (선택) 메이플 캐릭터 카드. 없으면 공식 랭킹 카드만 |
