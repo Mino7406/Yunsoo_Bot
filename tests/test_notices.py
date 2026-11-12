@@ -168,12 +168,12 @@ def test_umamusume_feed_keeps_updates_and_maintenance_only():
 
 def test_steam_feed_keeps_update_and_maintenance_posts_only():
     import json as _json
-    items = [{"gid": "1", "title": "2026, Nov. 12th Scheduled Update Notice", "date": 1794220755},
-             {"gid": "2", "title": "Update Ver. 1.042 — Maintenance Notice", "date": 1785793837},
-             {"gid": "3", "title": "The 10th Walpurgis Night - PV", "date": 1793956010}]
-    got = SteamFeed("limbus", "림버스 컴퍼니", 1973530, lambda url: _json.dumps({"appnews": {"newsitems": items}})).notices()
-    assert [(n.kind, n.url.rsplit("/", 1)[1]) for n in got] == [(PATCH, "1"), (MAINTENANCE, "2")]
-    assert got[0].url == "https://store.steampowered.com/news/app/1973530/view/1"
+    items = [{"gid": "1", "event_name": "2026, Nov. 12th Scheduled Update Notice", "rtime32_start_time": 1794220755},
+             {"gid": "2", "event_name": "Update Ver. 1.042 — Maintenance Notice", "rtime32_start_time": 1785793837},
+             {"gid": "3", "event_name": "The 10th Walpurgis Night - PV", "rtime32_start_time": 1793956010}]
+    got = SteamFeed("limbus", "림버스 컴퍼니", 1973530, lambda url: _json.dumps({"events": items})).notices()
+    assert [(n.kind, n.url.rsplit("/", 1)[1].split("?")[0]) for n in got] == [(PATCH, "1"), (MAINTENANCE, "2")]
+    assert got[0].url == "https://store.steampowered.com/news/app/1973530/view/1?l=koreana"
 
 
 def test_endfield_feed_reads_embedded_json_and_keeps_update_and_maintenance_notices():
@@ -183,3 +183,10 @@ def test_endfield_feed_reads_embedded_json_and_keeps_update_and_maintenance_noti
     got = EndfieldFeed(lambda url: page).notices()
     assert [(n.kind, n.url.rsplit("/", 1)[1]) for n in got] == [(PATCH, "9560"), (MAINTENANCE, "1")]
     assert got[0].day == date(2026, 10, 15)
+
+
+def test_steam_feed_classic_mode_keeps_the_original_links():
+    import json as _json
+    items = [{"gid": "7", "title": "Update Summary (Ver.1.042.00.03)", "date": 1793184879}]
+    got = SteamFeed("mhwilds", "몬스터 헌터 와일즈", 2246340, lambda url: _json.dumps({"appnews": {"newsitems": items}}), classic=True).notices()
+    assert [(n.kind, n.url) for n in got] == [(PATCH, "https://store.steampowered.com/news/app/2246340/view/7")]

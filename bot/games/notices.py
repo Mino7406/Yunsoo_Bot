@@ -276,7 +276,8 @@ class UmamusumeFeed:
 
 
 # ------------------------------------------------------------------------------------------------- Steam announcements
-STEAM_NEWS = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={app}&count=30&maxlength=1&feeds=steam_community_announcements"
+STEAM_NEWS = "https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?appid={app}&count_before=0&count_after=30&l=koreana"  # the store's own list: its ids open the Korean-interface page
+STEAM_NEWS_OLD = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={app}&count=30&maxlength=1&feeds=steam_community_announcements"
 _STEAM_MAINTENANCE = re.compile(r"maintenance|downtime|점검", re.I)
 _STEAM_PATCH = re.compile(r"update|patch|hotfix|업데이트|패치", re.I)
 
@@ -286,23 +287,27 @@ class SteamFeed:
     The titles are the publisher's own (often English); previews, events and videos are not announced."""
     kinds = (PATCH, MAINTENANCE)
 
-    def __init__(self, key: str, name: str, appid: int, get=http_text):
-        self.key, self.name, self.appid, self._get = key, name, appid, get
+    def __init__(self, key: str, name: str, appid: int, get=http_text, classic: bool = False):
+        # classic: the first version of this feed (the keyless news API and its plain /view/ links), kept for Monster Hunter Wilds
+        self.key, self.name, self.appid, self._get, self._classic = key, name, appid, get, classic
 
     def notices(self) -> list[Notice]:
         try:
-            items = json.loads(self._get(STEAM_NEWS.format(app=self.appid)))["appnews"]["newsitems"]
+            if self._classic:
+                items = json.loads(self._get(STEAM_NEWS_OLD.format(app=self.appid)))["appnews"]["newsitems"]
+            else:
+                items = json.loads(self._get(STEAM_NEWS.format(app=self.appid)))["events"]
         except (ValueError, KeyError, TypeError) as e:
             raise NewsError(f"{self.key} steam news unreadable: {e}") from e
         out: list[Notice] = []
         for it in items:
-            title = (it.get("title") or "").strip()
+            title = (it.get("title" if self._classic else "event_name") or "").strip()
             kind = MAINTENANCE if _STEAM_MAINTENANCE.search(title) else PATCH if _STEAM_PATCH.search(title) else None
             if kind is None or not it.get("gid"):
                 continue
-            url = f"https://store.steampowered.com/news/app/{self.appid}/view/{it['gid']}"
+            url = f"https://store.steampowered.com/news/app/{self.appid}/view/{it['gid']}" + ("" if self._classic else "?l=koreana")
             try:
-                day = datetime.fromtimestamp(int(it["date"]), KST).date()
+                day = datetime.fromtimestamp(int(it["date" if self._classic else "rtime32_start_time"]), KST).date()
             except (KeyError, TypeError, ValueError):
                 day = None
             out.append(Notice(url, title, url, day, kind))
@@ -343,3 +348,4 @@ class EndfieldFeed:
             url = f"{ENDFIELD_NEWS}/{cid}"
             out.append(Notice(url, title, url, datetime.fromtimestamp(int(shown), KST).date(), kind))
         return out
+

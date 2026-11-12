@@ -1881,7 +1881,7 @@ def main() -> None:
     bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory(), zzz, wuwa]
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
     bot.notice_feeds = [zzz, wuwa, MapleFeed(), EternalReturnFeed(news), DnfFeed(), UmamusumeFeed(),
-                        EndfieldFeed(), SteamFeed("limbus", "림버스 컴퍼니", 1973530), SteamFeed("mhwilds", "몬스터 헌터 와일즈", 2246340)]
+                        EndfieldFeed(), SteamFeed("limbus", "림버스 컴퍼니", 1973530), SteamFeed("mhwilds", "몬스터 헌터 와일즈", 2246340, classic=True)]
     bot.notice_watchers = {(f.key, k): FeedWatcher(lambda f=f, k=k: [n for n in bot._notice_listed.get(f.key, []) if n.kind == k],
                                                    cfg.persona_dir / f"notices_{f.key}_{k}.json")
                            for f in bot.notice_feeds for k in f.kinds}
