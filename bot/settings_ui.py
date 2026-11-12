@@ -13,6 +13,13 @@ _NUM_RE = re.compile(r"-?\d+")
 Save = Callable[[dict], Awaitable[None]]
 
 
+def _current(ctx, fallback: dict) -> dict:
+    """The settings as they are right now: several admins may have /설정 open, and a card is only a snapshot from when it was drawn,
+    so a button changes the live settings (not the card's old copy) and never undoes what another admin just did."""
+    live = getattr(getattr(ctx, "data", None), "settings", None)
+    return dict(live) if isinstance(live, dict) and live else fallback
+
+
 def parse_percent(text: str) -> int | None:
     m = _NUM_RE.search(text or "")
     return None if m is None else max(0, min(100, int(m.group())))
@@ -54,7 +61,7 @@ class PercentModal(discord.ui.Modal, title="확률 바꾸기"):
             self.add_item(box)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        new = apply_changes(self._settings, **{kw: parse_percent(box.value) for kw, box in self._inputs.items()})
+        new = apply_changes(_current(self._ctx, self._settings), **{kw: parse_percent(box.value) for kw, box in self._inputs.items()})
         await self._save(new)
         await interaction.response.edit_message(view=SettingsView(new, self._save, self._ctx))
 
@@ -92,20 +99,20 @@ class SettingsView(discord.ui.LayoutView):
         return False
 
     async def _apply(self, interaction: discord.Interaction, **change) -> None:
-        new = apply_changes(self._settings, **change)
+        new = apply_changes(_current(self._ctx, self._settings), **change)
         await self._save(new)
         await interaction.response.edit_message(view=SettingsView(new, self._save, self._ctx))
 
     def _toggler(self, kw: str, key: str, default: bool):
         async def callback(interaction: discord.Interaction) -> None:
-            await self._apply(interaction, **{kw: not self._settings.get(key, default)})
+            await self._apply(interaction, **{kw: not _current(self._ctx, self._settings).get(key, default)})
         return callback
 
     async def _percent(self, interaction: discord.Interaction) -> None:
-        await interaction.response.send_modal(PercentModal(self._settings, self._save, self._ctx))
+        await interaction.response.send_modal(PercentModal(_current(self._ctx, self._settings), self._save, self._ctx))
 
     async def _pause(self, interaction: discord.Interaction) -> None:
-        await self._apply(interaction, paused=not self._settings.get("paused", False))
+        await self._apply(interaction, paused=not _current(self._ctx, self._settings).get("paused", False))
 
 
 _LINK_RE = re.compile(r"discord(?:app)?\.com/channels/(?:\d+|@me)/(\d+)/(\d+)")
@@ -141,7 +148,7 @@ class BotMessageModal(discord.ui.Modal, title="봇 메시지 삭제"):
 
 def _go_home(settings: dict, save: Save, ctx):
     async def callback(interaction: discord.Interaction) -> None:
-        await interaction.response.edit_message(view=SettingsHome(settings, save, ctx))
+        await interaction.response.edit_message(view=SettingsHome(_current(ctx, settings), save, ctx))
     return callback
 
 
@@ -176,11 +183,11 @@ class SettingsHome(_AdminView):
         box.add_item(discord.ui.TextDisplay("## 윤수봇 설정\n" + ("🔴 **중지됨** (모든 기능 정지)" if paused else "🟢 **작동 중**")))
         box.add_item(discord.ui.Separator())
         ai = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
-        ai.callback = self._open(lambda: SettingsView(settings, save, ctx))
+        ai.callback = self._open(lambda: SettingsView(_current(ctx, settings), save, ctx))
         box.add_item(discord.ui.Section("**AI 설정**\n-# GIF · 이모지 · 스티커 · 자발적 발언 · 학습 · 확률 · 중지", accessory=ai))
         off = len(settings.get("news_off") or [])
         news = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
-        news.callback = self._open(lambda: NewsView(settings, save, ctx))
+        news.callback = self._open(lambda: NewsView(_current(ctx, settings), save, ctx))
         state = "⏸️ 전체 일시정지" if settings.get("news_paused") else "▶️ 작동 중" + (f" · {off}개 꺼짐" if off else "")
         box.add_item(discord.ui.Section(f"**소식 설정**\n-# 패치노트 · 점검 · 이벤트 · 쿠폰 알림 — {state}", accessory=news))
         box.add_item(discord.ui.Separator())
@@ -238,7 +245,7 @@ class NewsView(_AdminView):
 
     def _apply_with(self, **change):
         async def callback(interaction: discord.Interaction) -> None:
-            new = apply_changes(self._settings, **change) if change else self._settings
+            new = apply_changes(_current(self._ctx, self._settings), **change) if change else _current(self._ctx, self._settings)
             if change:
                 await self._save(new)
             await interaction.response.edit_message(view=NewsView(new, self._save, self._ctx))
@@ -247,7 +254,7 @@ class NewsView(_AdminView):
     async def _delete(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()  # reading the channel history can take longer than 3 seconds
         posts = await self._ctx.recent_news() if self._ctx is not None else []
-        await interaction.edit_original_response(view=DeleteView(self._settings, self._save, self._ctx, posts))
+        await interaction.edit_original_response(view=DeleteView(_current(self._ctx, self._settings), self._save, self._ctx, posts))
 
 
 class DeleteView(_AdminView):
@@ -275,12 +282,12 @@ class DeleteView(_AdminView):
         self.add_item(box)
 
     async def _back(self, interaction: discord.Interaction) -> None:
-        await interaction.response.edit_message(view=NewsView(self._settings, self._save, self._ctx))
+        await interaction.response.edit_message(view=NewsView(_current(self._ctx, self._settings), self._save, self._ctx))
 
     def _pick(self, menu):
         async def callback(interaction: discord.Interaction) -> None:
             picked = self._posts[int(menu.values[0])]
-            await interaction.response.edit_message(view=DeleteView(self._settings, self._save, self._ctx, self._posts, picked=picked))
+            await interaction.response.edit_message(view=DeleteView(_current(self._ctx, self._settings), self._save, self._ctx, self._posts, picked=picked))
         return callback
 
     def _confirm(self, picked):
@@ -289,5 +296,5 @@ class DeleteView(_AdminView):
             ok = await self._ctx.delete_news(picked[0], picked[1])
             rest = [p for p in self._posts if p[1] != picked[1]] if ok else self._posts
             await interaction.edit_original_response(view=DeleteView(
-                self._settings, self._save, self._ctx, rest, note="지웠음" if ok else "못 지웠음 (이미 지워졌거나 권한이 없음)"))
+                _current(self._ctx, self._settings), self._save, self._ctx, rest, note="지웠음" if ok else "못 지웠음 (이미 지워졌거나 권한이 없음)"))
         return callback

@@ -196,3 +196,29 @@ def test_stats_switch_in_settings_and_panel():
         return SettingsView({**DEFAULTS, "stats_enabled": False}, None)
     t = _texts(asyncio.run(build()))
     assert "전적 검색" in t and t.index("밈 학습") < t.index("전적 검색")
+
+
+def test_two_admins_with_the_panel_open_do_not_undo_each_other():
+    import asyncio
+    from types import SimpleNamespace
+
+    from bot.settings_ui import SettingsView
+
+    live = dict(DEFAULTS)
+    ctx = SimpleNamespace(data=SimpleNamespace(settings=live))
+
+    async def save(new):
+        live.clear()
+        live.update(new)
+
+    async def edit_message(view):
+        pass
+    click = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(edit_message=edit_message))
+
+    async def run():
+        a = SettingsView(dict(live), save, ctx)      # both opened from the same snapshot
+        b = SettingsView(dict(live), save, ctx)
+        await a._apply(click, gif=False)             # one admin turns GIF off ...
+        await b._toggler("sticker", "sticker_enabled", True)(click)   # ... the other turns stickers off from the old card
+    asyncio.run(run())
+    assert live["gif_enabled"] is False and live["sticker_enabled"] is False
