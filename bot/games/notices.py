@@ -375,3 +375,35 @@ class MonsterHunterWildsFeed:
         if not out:
             raise NewsError("mhwilds update list unreadable")
         return out
+
+
+# ------------------------------------------------------------------------------------------------- Cyphers
+CYPHERS = "https://cyphers.nexon.com"
+_CYPHERS_ROW = re.compile(r'<a href="/article/(?:notice|update)/topic/(\d+)" title="([^"]*)">.*?<dd class="date">\s*(\d{4}-\d{2}-\d{2})', re.S)
+
+
+class CyphersFeed:
+    """Cyphers: the update board is the patch notes, 점검 posts of the notice board are maintenance (reward-payout posts are not)."""
+    key = "cyphers"
+    name = "사이퍼즈"
+    kinds = (PATCH, MAINTENANCE)
+
+    def __init__(self, get=http_text):
+        self._get = get
+
+    def _rows(self, board: str) -> list[tuple[str, str, date | None]]:
+        page = re.sub(r"<script.*?</script>", "", self._get(f"{CYPHERS}/article/{board}"), flags=re.S)
+        return [(no, _plain(title), _day(day)) for no, title, day in _CYPHERS_ROW.findall(page)]
+
+    def notices(self) -> list[Notice]:
+        out: list[Notice] = []
+        for no, title, day in self._rows("update"):
+            url = f"{CYPHERS}/article/update/topic/{no}"
+            out.append(Notice(url, title, url, day, PATCH))
+        for no, title, day in self._rows("notice"):
+            if "점검" in title and "보상" not in title:
+                url = f"{CYPHERS}/article/notice/topic/{no}"
+                out.append(Notice(url, title, url, day, MAINTENANCE))
+        if not out:
+            raise NewsError("cyphers boards unreadable")
+        return out

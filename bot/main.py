@@ -56,7 +56,7 @@ from bot.er.trends import GALLERIES, TrendWatcher
 from bot.games.common import FeedWatcher, http_text, pick_patch
 from bot.games import card as card_mod
 from bot.games.card import coupon_card, notice_card
-from bot.games.notices import PATCH, DnfFeed, EndfieldFeed, EternalReturnFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, WutheringFeed, ZenlessFeed
+from bot.games.notices import PATCH, CyphersFeed, DnfFeed, EndfieldFeed, EternalReturnFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, WutheringFeed, ZenlessFeed
 from bot.games.others import MapleStory, Overwatch, Warframe
 from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
@@ -1880,7 +1880,7 @@ def main() -> None:
     zzz, wuwa = ZenlessFeed(), WutheringFeed()  # notice boards that are also game adapters (patch notes on request and as a watcher)
     bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory(), zzz, wuwa]
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
-    bot.notice_feeds = [zzz, wuwa, MapleFeed(), EternalReturnFeed(news), DnfFeed(), UmamusumeFeed(),
+    bot.notice_feeds = [zzz, wuwa, MapleFeed(), EternalReturnFeed(news), DnfFeed(), CyphersFeed(), UmamusumeFeed(),
                         EndfieldFeed(), SteamFeed("limbus", "림버스 컴퍼니", 1973530), MonsterHunterWildsFeed()]
     bot.notice_watchers = {(f.key, k): FeedWatcher(lambda f=f, k=k: [n for n in bot._notice_listed.get(f.key, []) if n.kind == k],
                                                    cfg.persona_dir / f"notices_{f.key}_{k}.json")

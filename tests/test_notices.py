@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 
 from bot.er.news import KST, NewsError
 from bot.games.common import FeedWatcher
-from bot.games.notices import (EVENT, MAINTENANCE, PATCH, DnfFeed, EndfieldFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, Notice, WutheringFeed, ZenlessFeed, announcement,
+from bot.games.notices import (EVENT, MAINTENANCE, PATCH, CyphersFeed, DnfFeed, EndfieldFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, Notice, WutheringFeed, ZenlessFeed, announcement,
                                classify)
 
 
@@ -199,3 +199,21 @@ def test_monster_hunter_wilds_feed_reads_korean_update_list():
     got = MonsterHunterWildsFeed(lambda url: page).notices()
     assert [(n.kind, n.title, n.day) for n in got] == [(PATCH, "Ver.1.042.00.03 업데이트 (오류 수정)", date(2026, 10, 27))]
     assert got[0].url == "https://info.monsterhunter.com/wilds/update/ko-kr/Ver.1.042.00.03.html"
+
+
+CYPHERS_NOTICE = """
+<dl><a href="/article/notice/topic/28619564" title="11월 12일 정기점검 보상지급"><dd class="cont"><p class="lst_cate">공지</p></dd><dd class="date">
+ 2026-11-10 </dd></a></dl>
+<dl><a href="/article/notice/topic/28619563" title="[완료] 11월 12일 정기점검 안내(06:00~10:00)"><dd class="cont"></dd><dd class="date">
+ 2026-11-10 </dd></a></dl>
+"""
+CYPHERS_UPDATE = """
+<dl><a href="/article/update/topic/28619672" title="11월 12일 정기점검 업데이트"><dd class="cont"></dd><dd class="date">
+ 2026-11-11 </dd></a></dl>
+"""
+
+
+def test_cyphers_feed_update_board_is_patch_and_notice_board_keeps_maintenance_only():
+    got = CyphersFeed(lambda url: CYPHERS_UPDATE if url.endswith("/update") else CYPHERS_NOTICE).notices()
+    assert [(n.kind, n.url.rsplit("/", 1)[1]) for n in got] == [(PATCH, "28619672"), (MAINTENANCE, "28619563")]
+    assert got[0].day == date(2026, 11, 11)
