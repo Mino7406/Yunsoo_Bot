@@ -22,10 +22,9 @@ GREETINGS = ("왜", "왜 이년아.", "왜 이씨1발아", "왜 날 부름", "�
 ER_REFUSALS = ("싫음", "귀찮음", "니가 직접 봐라", "알아서 찾아봐라", "내가 왜", "나중에", "다음에", "안 함 ㅅㄱ", "ㅇㅇ 싫음",
                "꺼져", "귀찮다 니가 봐", "ㅅㄱ")
 # "윤수봇 잘자콘 달아줘": now and then (STICKER_REFUSAL_CHANCE) he just won't, and says so instead of sending it. No LLM call.
-STICKER_REFUSAL_CHANCE = 0.1
+STICKER_REFUSAL_CHANCE = 0.25  # 10% was too rare to notice (1 in 20 on the server)
 STICKER_REFUSALS = ("응 싫어 븅1신아", "니애1미요 ㅋㅋ", "조1까쇼", "싫은데?", "ㄴㄴ 안 달아줌", "니가 달아라 븅1신아", "내가 왜 ㅋㅋ",
-                    "응 안해~", "좆1까 ㅋㅋ", "니가 직접 달아 이1년아", "어림도 없지 ㅋㅋ", "싫어 시1발아", "응 ㄴㄴ", "꺼1져 ㅋㅋ",
-                    "그걸 왜 내가 달아줌", "ㅗ")
+                    "응 안해~", "좆1까 ㅋㅋ", "니가 직접 달아 이1년아", "싫어 시1발아", "꺼1져 ㅋㅋ", "느금마", "ㅗ")
 if TYPE_CHECKING:
     from bot.er.service import ErResult
 ER_ASK_NICK = ("니 이리 닉 뭐임", "닉네임 뭔데", "닉 뭐임 알아야 보지", "니 닉이 뭐임 말해봐")
