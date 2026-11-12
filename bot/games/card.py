@@ -49,13 +49,20 @@ def day_text(day: date | None) -> str | None:
     return f"{day.month}월 {day.day}일 게시" if day else None
 
 
+def ko_link(url: str) -> str:
+    """An Eternal Return post link that always opens in Korean (without ?hl the site follows the visitor's browser language)."""
+    if "playeternalreturn.com/posts/" in url and "hl=" not in url:
+        return url + ("&" if "?" in url else "?") + "hl=ko-KR"
+    return url
+
+
 def notice_card(game: str, kind: str, title: str, url: str, day: date | None = None) -> discord.ui.LayoutView:
     title = title if len(title) <= 200 else title[:199] + "…"
     lines = [discord.ui.TextDisplay(f"-# {_HEAD[kind].format(game=game)}"), discord.ui.TextDisplay(f"### {title}")]
     sub = day_text(day)
     if sub:
         lines.append(discord.ui.TextDisplay(f"-# {sub}"))
-    button = discord.ui.Button(style=discord.ButtonStyle.link, label=_BUTTON[kind], emoji="🔗", url=url)
+    button = discord.ui.Button(style=discord.ButtonStyle.link, label=_BUTTON[kind], emoji="🔗", url=ko_link(url))
     container = discord.ui.Container(accent_colour=discord.Colour(COLORS.get(game, DEFAULT_COLOR)))
     thumb = THUMBNAILS.get(game)
     if thumb:
@@ -99,7 +106,7 @@ def coupon_card(c, over: bool | None = None, asked: bool = False) -> discord.ui.
     if c.image:
         container.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem(c.image)))
     if c.url:
-        container.add_item(discord.ui.ActionRow(discord.ui.Button(style=discord.ButtonStyle.link, label="내용 보기", emoji="🔗", url=c.url)))
+        container.add_item(discord.ui.ActionRow(discord.ui.Button(style=discord.ButtonStyle.link, label="내용 보기", emoji="🔗", url=ko_link(c.url))))
     view = discord.ui.LayoutView()
     view.add_item(container)
     return view

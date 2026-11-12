@@ -123,3 +123,10 @@ def test_coupon_card_shown_on_request_says_whether_it_still_works():
     assert live.children[0].accent_colour.value == card.COLORS["이터널 리턴"]
     no_link = Coupon("ABC", None, None, "n", "", 0, None)
     assert card.coupon_card(no_link, None, asked=True).children[0].children[-1].__class__.__name__ == "TextDisplay"   # no button without a link
+
+
+def test_eternal_return_links_open_in_korean():
+    from bot.games.card import ko_link
+    assert ko_link("https://playeternalreturn.com/posts/news/3959") == "https://playeternalreturn.com/posts/news/3959?hl=ko-KR"
+    assert ko_link("https://playeternalreturn.com/posts/news/3959?hl=ko-KR") == "https://playeternalreturn.com/posts/news/3959?hl=ko-KR"
+    assert ko_link("https://df.nexon.com/community/news/update/1") == "https://df.nexon.com/community/news/update/1"
