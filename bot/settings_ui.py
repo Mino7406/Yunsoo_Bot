@@ -189,7 +189,7 @@ class SettingsHome(_AdminView):
         news = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
         news.callback = self._open(lambda: NewsView(_current(ctx, settings), save, ctx))
         state = "⏸️ 전체 일시정지" if settings.get("news_paused") else "▶️ 작동 중" + (f" · {off}개 꺼짐" if off else "")
-        box.add_item(discord.ui.Section(f"**소식 설정**\n-# 패치노트 · 점검 · 이벤트 · 쿠폰 알림 — {state}", accessory=news))
+        box.add_item(discord.ui.Section(f"**소식 설정**\n-# 패치노트 · 점검 · 쿠폰 알림 — {state}", accessory=news))
         box.add_item(discord.ui.Separator())
         wipe = discord.ui.Button(label="삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
         wipe.callback = self._wipe(ctx)

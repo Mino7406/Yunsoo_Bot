@@ -25,14 +25,14 @@ DEFAULTS = {
 }
 # games whose official notices the bot posts: (key used by the watchers, name, what it announces)
 NEWS_GAMES = (
-    ("er", "이터널 리턴", "패치노트·점검·이벤트·쿠폰"),
+    ("er", "이터널 리턴", "패치노트·점검·쿠폰"),
     ("lol", "롤", "패치노트"),
     ("valorant", "발로란트", "패치노트"),
     ("overwatch", "오버워치", "패치노트"),
     ("warframe", "워프레임", "패치노트"),
-    ("maple", "메이플스토리", "패치노트·점검·이벤트"),
-    ("zzz", "젠레스 존 제로", "패치노트·점검·이벤트"),
-    ("wuwa", "명조", "패치노트·점검·이벤트"),
+    ("maple", "메이플스토리", "패치노트·점검"),
+    ("zzz", "젠레스 존 제로", "패치노트·점검"),
+    ("wuwa", "명조", "패치노트·점검"),
 )
 # the only Discord users who may open /설정 (and so stop or restart the bot)
 ADMIN_IDS = frozenset({374042750682791938, 339993938679169024, 457437911869161472})

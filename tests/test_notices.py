@@ -102,7 +102,7 @@ def test_game_feeds_are_adapters_whose_patches_are_update_notices():
             {"sTitle": "서버 점검 안내", "iInfoId": 2, "sChanId": ["296"], "dtStartTime": "2026-11-10 11:00:00"}]
     zzz = ZenlessFeed(lambda url: _zzz(rows))
     assert [p.title for p in zzz.patches()] == ["3.3 버전 업데이트 안내"]  # a maintenance is not a patch note
-    assert zzz.heroes() == [] and zzz.kinds == (MAINTENANCE, EVENT)
+    assert zzz.heroes() == [] and zzz.kinds == (MAINTENANCE,)
     req = detect_game_request("가장 최근 젠존제 패치노트 보여줘", [zzz])
     assert req is not None and req.kind == "patch" and req.adapter is zzz
     wuwa = WutheringFeed(lambda url: json.dumps({"article": []}))

@@ -51,7 +51,7 @@ def _day(text: str | None) -> date | None:
 class _GameFeed:
     """A feed that is also a game adapter with no hero data: patches() are its update notices, so "젠존제 패치노트 보여줘" works."""
     aliases: dict[str, str] = {}
-    kinds = (MAINTENANCE, EVENT)
+    kinds = (MAINTENANCE,)  # events are not announced
 
     def __init__(self, get=http_text):
         self._get = get
@@ -160,7 +160,7 @@ def _plain(s: str) -> str:
 class MapleFeed:
     key = "maple"
     name = "메이플스토리"
-    kinds = (MAINTENANCE, EVENT)
+    kinds = (MAINTENANCE,)  # events are not announced
 
     def __init__(self, get=http_text):
         self._get = get
@@ -185,7 +185,7 @@ class EternalReturnFeed:
     """Maintenance and events from the official news and event boards (patch notes and coupons have their own watchers)."""
     key = "er"
     name = "이터널 리턴"
-    kinds = (MAINTENANCE, EVENT)
+    kinds = (MAINTENANCE,)  # events are not announced
 
     def __init__(self, news: OfficialNews):
         self._news = news
