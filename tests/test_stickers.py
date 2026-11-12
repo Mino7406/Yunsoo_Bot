@@ -106,7 +106,7 @@ def test_now_and_then_a_sticker_request_is_refused():
             assert len(out.messages) == 1 and out.messages[0] in STICKER_REFUSALS and out.reply_to_id == 5
         else:
             assert out.sticker == "잘자" and out.messages == []
-    assert 70 <= refused <= 130                                                  # about 25% of 400
+    assert 160 <= refused <= 240                                                 # about half of 400
     assert {"응 싫어 븅1신아", "니애1미요 ㅋㅋ", "조1까쇼"} <= set(STICKER_REFUSALS) and len(STICKER_REFUSALS) >= 10   # varied
     off = [make(LLMReply(True, ["ㅇㅋ"], None), probability=0.0, enabled=False, seed=s).respond(say("윤수봇 잘자콘 달아줘")) for s in range(60)]
     assert not any(o.messages and o.messages[0] in STICKER_REFUSALS for o in off)   # stickers off: nothing to refuse
