@@ -160,7 +160,7 @@ def test_home_and_news_panels_build_and_toggle_games():
     home, news, dele = asyncio.run(build())
     assert "AI 설정" in _texts(home) and "소식 설정" in _texts(home)
     t = _texts(news)
-    assert all(name in t for _, name, _ in NEWS_GAMES) and "BTN:롤 꺼짐" in t and t.count(" 켜짐") == len(NEWS_GAMES) - 1
+    assert all(name in t for _, name, _ in NEWS_GAMES) and "BTN:롤" in t and sum(getattr(c, "emoji", None) is not None and str(c.emoji) == "🔕" for r in news.walk_children() for c in getattr(r, "children", []) or []) == 1
     assert "지울까요" in _texts(dele)
     assert news.to_components()  # builds under discord's component limits
     assert source_line("롤", None) == "⏳ **롤** — 아직 확인 전"
