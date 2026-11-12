@@ -564,6 +564,17 @@ class YunsooBot(discord.Client):
             log.exception("could not delete notice %s", message_id)
             return False
 
+    def _news_channels(self) -> list:
+        """The channels automatic notices go to: every bot channel except the ones in NEWS_SKIP_ID (the test server)."""
+        skip = self.cfg.news_skip_ids
+        out = []
+        for i in sorted(self.cfg.bot_channel_ids):
+            c = self.get_channel(i)
+            if i in skip or (c is not None and getattr(getattr(c, "guild", None), "id", None) in skip):
+                continue
+            out.append(c)
+        return out
+
     async def _post_everywhere(self, text: str | None = None, card: Callable[[], discord.ui.LayoutView] | None = None,
                                key: str | None = None) -> int:
         """Post a notice (plain text, or a card built fresh per channel) in every bot channel; returns in how many it went
@@ -573,7 +584,7 @@ class YunsooBot(discord.Client):
         if key is not None and self.news_muted(key):
             return 1
         sent = 0
-        for channel in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)):
+        for channel in self._news_channels():
             if channel is None or not hasattr(channel, "send"):
                 continue
             try:
@@ -592,7 +603,7 @@ class YunsooBot(discord.Client):
         if self.news_muted("er"):
             self.coupons.confirm(coupon)  # switched off in /설정: skipped, not held back
             return
-        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)) if c is not None and hasattr(c, "send")]
+        channels = [c for c in self._news_channels() if c is not None and hasattr(c, "send")]
         sent = 0
         for channel in channels:
             try:
