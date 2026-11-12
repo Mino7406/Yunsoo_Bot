@@ -209,6 +209,11 @@ class SettingsHome(_AdminView):
         return callback
 
 
+# short button names so five buttons fit on one line (the full names are in the status list below)
+_SHORT = {"er": "이리", "overwatch": "오버워치", "maple": "메이플", "zzz": "젠존제", "dnf": "던파", "uma": "말딸", "limbus": "림버스",
+          "mhwilds": "몬헌", "endfield": "엔드필드"}
+
+
 class NewsView(_AdminView):
     """소식 설정: pause every notice, switch single games on and off (their last check shown), refresh, delete a wrong post."""
 
@@ -230,7 +235,7 @@ class NewsView(_AdminView):
         buttons = []
         for key, name, what in NEWS_GAMES:
             on = key not in off
-            btn = discord.ui.Button(label=name, emoji="🔔" if on else "🔕", style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
+            btn = discord.ui.Button(label=_SHORT.get(key, name), emoji="🔔" if on else "🔕", style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
             btn.callback = self._apply_with(news_toggle=key)
             buttons.append(btn)
         for i in range(0, len(buttons), 5):
