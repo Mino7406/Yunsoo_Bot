@@ -234,7 +234,7 @@ class NewsView(_AdminView):
         paused = bool(settings.get("news_paused"))
         off = set(settings.get("news_off") or [])
         box = discord.ui.Container(accent_colour=discord.Colour(0xED4245 if paused else 0x57F287))
-        box.add_item(discord.ui.TextDisplay("## 소식 설정" + (f"  ({self._page + 1}/{pages})" if pages > 1 else "")))
+        box.add_item(discord.ui.TextDisplay("## 소식 설정"))
         pause = discord.ui.Button(label="재개" if paused else "일시정지", emoji="▶️" if paused else "⏸️",
                                   style=discord.ButtonStyle.success if paused else discord.ButtonStyle.danger)
         pause.callback = self._apply_with(news_paused=not paused)
@@ -254,14 +254,14 @@ class NewsView(_AdminView):
         refresh.callback = self._apply_with()
         delete = discord.ui.Button(label="소식 삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
         delete.callback = self._delete
-        row = [back, refresh, delete]
-        if pages > 1:
+        if pages > 1:  # first row: previous / page / next; second row: back, refresh, delete
             prev = discord.ui.Button(label="이전", emoji="◀️", style=discord.ButtonStyle.primary, disabled=self._page == 0)
             prev.callback = self._go_page(self._page - 1)
+            here = discord.ui.Button(label=f"{self._page + 1} / {pages}", style=discord.ButtonStyle.secondary, disabled=True)
             nxt = discord.ui.Button(label="다음", emoji="▶️", style=discord.ButtonStyle.primary, disabled=self._page >= pages - 1)
             nxt.callback = self._go_page(self._page + 1)
-            row += [prev, nxt]
-        box.add_item(discord.ui.ActionRow(*row))
+            box.add_item(discord.ui.ActionRow(prev, here, nxt))
+        box.add_item(discord.ui.ActionRow(back, refresh, delete))
         self.add_item(box)
 
     def _go_page(self, page: int):

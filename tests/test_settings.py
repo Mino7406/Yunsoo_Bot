@@ -164,7 +164,7 @@ def test_home_and_news_panels_build_and_toggle_games():
     t2 = _texts(news2)
     # seven games to a page, two pages; each game row has its on/off button (롤 is switched off)
     assert all(name in t + t2 for _, name, _ in NEWS_GAMES) and t.count("BTN:켜짐") + t.count("BTN:꺼짐") == 7
-    assert "BTN:꺼짐" in t and "BTN:꺼짐" not in t2 and "(1/2)" in t and "(2/2)" in t2
+    assert "BTN:꺼짐" in t and "BTN:꺼짐" not in t2 and "BTN:1 / 2" in t and "BTN:2 / 2" in t2
     assert "지울까요" in _texts(dele)
     assert news.to_components() and news2.to_components()  # each page builds under discord's component limits
     assert source_line("롤", None) == "⏳ **롤** — 아직 확인 전"
