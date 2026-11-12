@@ -209,39 +209,44 @@ class SettingsHome(_AdminView):
         return callback
 
 
-# short button names so five buttons fit on one line (the full names are in the status list below)
-_SHORT = {"er": "이리", "overwatch": "오버워치", "maple": "메이플", "zzz": "젠존제", "dnf": "던파", "uma": "말딸", "limbus": "림버스",
-          "mhwilds": "몬헌", "endfield": "엔드필드"}
+NEWS_PER_PAGE = 7  # Discord allows 40 components in one message: a game row costs three, so seven rows per page
+
+
+def _status_text(st: dict | None) -> str:
+    """The short last-check note shown under a game's name: ✅ last good read, ⚠️ failures in a row, ⏳ not checked yet."""
+    if st and st.get("fails"):
+        return f"⚠️ 연속 {st['fails']}회 실패"
+    if st and st.get("ok"):
+        return f"✅ {_rel(st['ok'])}"
+    return "⏳ 확인 전"
 
 
 class NewsView(_AdminView):
-    """소식 설정: pause every notice, switch single games on and off (their last check shown), refresh, delete a wrong post."""
+    """소식 설정: pause every notice, switch single games on and off (their last check shown), refresh, delete a wrong post.
+    The games are listed seven to a page."""
 
-    def __init__(self, settings: dict, save: Save, ctx=None):
+    def __init__(self, settings: dict, save: Save, ctx=None, page: int = 0):
         super().__init__(timeout=300)
         self._settings, self._save, self._ctx = settings, save, ctx
+        pages = (len(NEWS_GAMES) + NEWS_PER_PAGE - 1) // NEWS_PER_PAGE
+        self._page = max(0, min(page, pages - 1))
         status = getattr(ctx, "news_status", {}) or {}
         paused = bool(settings.get("news_paused"))
         off = set(settings.get("news_off") or [])
         box = discord.ui.Container(accent_colour=discord.Colour(0xED4245 if paused else 0x57F287))
-        box.add_item(discord.ui.TextDisplay("## 소식 설정"))
+        box.add_item(discord.ui.TextDisplay("## 소식 설정" + (f"  ({self._page + 1}/{pages})" if pages > 1 else "")))
         pause = discord.ui.Button(label="재개" if paused else "일시정지", emoji="▶️" if paused else "⏸️",
                                   style=discord.ButtonStyle.success if paused else discord.ButtonStyle.danger)
         pause.callback = self._apply_with(news_paused=not paused)
         box.add_item(discord.ui.Section(
             "**소식 알림**\n" + ("⏸️ 일시정지 중 (그 사이 올라온 소식은 알리지 않고 넘김)" if paused else "▶️ 작동 중"), accessory=pause))
         box.add_item(discord.ui.Separator())
-        box.add_item(discord.ui.TextDisplay("**게임별 알림**\n-# 🔔 켜짐 (초록) · 🔕 꺼짐 (회색) — 눌러서 바꿈 · 패치노트와 점검을 알림 (이터널 리턴은 쿠폰도)"))
-        buttons = []
-        for key, name, what in NEWS_GAMES:
+        start = self._page * NEWS_PER_PAGE
+        for key, name, what in NEWS_GAMES[start:start + NEWS_PER_PAGE]:
             on = key not in off
-            btn = discord.ui.Button(label=_SHORT.get(key, name), emoji="🔔" if on else "🔕", style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
+            btn = discord.ui.Button(label=_onoff(on), style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
             btn.callback = self._apply_with(news_toggle=key)
-            buttons.append(btn)
-        for i in range(0, len(buttons), 5):
-            box.add_item(discord.ui.ActionRow(*buttons[i:i + 5]))
-        box.add_item(discord.ui.Separator())
-        box.add_item(discord.ui.TextDisplay("**🔎 출처별 마지막 확인**\n" + "\n".join(source_line(name, status.get(key)) for key, name, _ in NEWS_GAMES)))
+            box.add_item(discord.ui.Section(f"**{name}**\n-# {what} ·{_status_text(status.get(key))}", accessory=btn))
         box.add_item(discord.ui.Separator())
         back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
         back.callback = _go_home(settings, save, ctx)
@@ -249,15 +254,27 @@ class NewsView(_AdminView):
         refresh.callback = self._apply_with()
         delete = discord.ui.Button(label="소식 삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
         delete.callback = self._delete
-        box.add_item(discord.ui.ActionRow(back, refresh, delete))
+        row = [back, refresh, delete]
+        if pages > 1:
+            prev = discord.ui.Button(label="이전", emoji="◀️", style=discord.ButtonStyle.primary, disabled=self._page == 0)
+            prev.callback = self._go_page(self._page - 1)
+            nxt = discord.ui.Button(label="다음", emoji="▶️", style=discord.ButtonStyle.primary, disabled=self._page >= pages - 1)
+            nxt.callback = self._go_page(self._page + 1)
+            row += [prev, nxt]
+        box.add_item(discord.ui.ActionRow(*row))
         self.add_item(box)
+
+    def _go_page(self, page: int):
+        async def callback(interaction: discord.Interaction) -> None:
+            await interaction.response.edit_message(view=NewsView(_current(self._ctx, self._settings), self._save, self._ctx, page))
+        return callback
 
     def _apply_with(self, **change):
         async def callback(interaction: discord.Interaction) -> None:
             new = apply_changes(_current(self._ctx, self._settings), **change) if change else _current(self._ctx, self._settings)
             if change:
                 await self._save(new)
-            await interaction.response.edit_message(view=NewsView(new, self._save, self._ctx))
+            await interaction.response.edit_message(view=NewsView(new, self._save, self._ctx, self._page))
         return callback
 
     async def _delete(self, interaction: discord.Interaction) -> None:

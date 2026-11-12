@@ -155,18 +155,22 @@ def test_home_and_news_panels_build_and_toggle_games():
         s = dict(DEFAULTS)
         home = SettingsHome(s, None)
         news = NewsView({**s, "news_off": ["lol"]}, None)
+        news2 = NewsView({**s, "news_off": ["lol"]}, None, page=1)
         dele = DeleteView(s, None, None, [(1, 2, "롤 | 패치")], picked=(1, 2, "롤 | 패치"))
-        return home, news, dele
-    home, news, dele = asyncio.run(build())
+        return home, news, news2, dele
+    home, news, news2, dele = asyncio.run(build())
     assert "AI 설정" in _texts(home) and "소식 설정" in _texts(home)
     t = _texts(news)
-    assert all(name in t for _, name, _ in NEWS_GAMES) and "BTN:롤" in t and sum(getattr(c, "emoji", None) is not None and str(c.emoji) == "🔕" for r in news.walk_children() for c in getattr(r, "children", []) or []) == 1
+    t2 = _texts(news2)
+    # seven games to a page, two pages; each game row has its on/off button (롤 is switched off)
+    assert all(name in t + t2 for _, name, _ in NEWS_GAMES) and t.count("BTN:켜짐") + t.count("BTN:꺼짐") == 7
+    assert "BTN:꺼짐" in t and "BTN:꺼짐" not in t2 and "(1/2)" in t and "(2/2)" in t2
     assert "지울까요" in _texts(dele)
-    assert news.to_components()  # builds under discord's component limits
+    assert news.to_components() and news2.to_components()  # each page builds under discord's component limits
     assert source_line("롤", None) == "⏳ **롤** — 아직 확인 전"
     assert source_line("롤", {"ok": 100, "fails": 0}) == "✅ **롤** — <t:100:R>"
     assert source_line("롤", {"ok": 100, "fails": 2}) == "⚠️ **롤** — 연속 2회 실패 (마지막 성공 <t:100:R>)"
-    assert "출처별 마지막 확인" in t and t.count("⏳") == len(NEWS_GAMES)
+    assert t.count("⏳ 확인 전") == 7 and t2.count("⏳ 확인 전") == len(NEWS_GAMES) - 7
 
 
 def test_apply_changes_news_toggle_and_pause():
