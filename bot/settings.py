@@ -18,6 +18,7 @@ DEFAULTS = {
     "sticker_reply_probability": 0.5,  # ...and when a friend sent only a sticker
     "fact_learning_enabled": True,   # read the chat every few hours and keep what friends said about themselves (with proof)
     "meme_learning_enabled": False,  # the daily gallery meme pass (off: a small model guesses wrong meanings; new ones wait for approval)
+    "stats_enabled": True,  # look up game stats (전적) when a friend asks; off = those messages are plain chat
     "news_paused": False,  # /설정 > 소식 설정: no notices are posted at all (they are skipped, not held back)
     "news_off": [],        # game keys (NEWS_GAMES) whose notices are switched off
     "paused": False,  # the red button in /설정: everything stops (replies, learning, unprompted posts, coupon alerts)
@@ -61,12 +62,12 @@ def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | 
                   sticker_percent: float | None = None, gif_reply_percent: float | None = None,
                   sticker_reply_percent: float | None = None, unprompted: bool | None = None,
                   fact_learning: bool | None = None, meme_learning: bool | None = None,
-                  news_paused: bool | None = None, news_toggle: str | None = None) -> dict:
+                  news_paused: bool | None = None, news_toggle: str | None = None, stats: bool | None = None) -> dict:
     s = dict(settings)
     for key, value in (("sticker_enabled", sticker), ("paused", paused), ("gif_enabled", gif),
                        ("reaction_enabled", reaction), ("emoji_enabled", emoji), ("unprompted_enabled", unprompted),
                        ("fact_learning_enabled", fact_learning), ("meme_learning_enabled", meme_learning),
-                       ("news_paused", news_paused)):
+                       ("news_paused", news_paused), ("stats_enabled", stats)):
         if value is not None:
             s[key] = value
     for key, value in (("gif_probability", gif_percent), ("reaction_probability", reaction_percent),

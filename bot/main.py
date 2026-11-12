@@ -1122,7 +1122,7 @@ class YunsooBot(discord.Client):
 
     def _er_request(self, history: list[ChatLine], channel_id: int = 0):
         """An explicit Eternal Return stats request in the newest messages (None = just chat)."""
-        if self.er_players is None or self.er_service is None:
+        if self.er_players is None or self.er_service is None or not self.data.settings.get("stats_enabled", True):
             return None
         context_targets = self._er_context_targets(history, channel_id)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
@@ -1324,6 +1324,8 @@ class YunsooBot(discord.Client):
         are taken as the nickname, like for Eternal Return."""
         if self.accounts is None or self.data is None or getattr(self.data, "people", None) is None:
             return None
+        if not self.data.settings.get("stats_enabled", True):
+            return None  # 전적 검색 is off in /설정
         people = self.data.people
         roster = people.id_map()
         names = {pid: people.name_for(pid, n) for n, pid in roster.items()}

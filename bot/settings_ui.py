@@ -35,6 +35,7 @@ SWITCHES = (
     ("unprompted", "unprompted_enabled", True, "자발적 발언", lambda s: "봇이 심심할 때 가끔 아무 말이나 함"),
     ("fact_learning", "fact_learning_enabled", True, "사실 학습", lambda s: "몇 시간마다 대화를 읽고 이야기를 기억/학습"),
     ("meme_learning", "meme_learning_enabled", False, "밈 학습", lambda s: "매일 인터넷 밈을 훑고 기억/학습"),
+    ("stats", "stats_enabled", True, "전적 검색", lambda s: "친구가 물어보면 게임 전적을 찾아서 카드로 보여줌"),
 )
 
 

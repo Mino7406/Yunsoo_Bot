@@ -184,3 +184,15 @@ def test_parse_message_ref_and_home_has_the_delete_row():
     async def build():
         return SettingsHome(dict(DEFAULTS), None)
     assert "봇 메시지 삭제" in _texts(asyncio.run(build()))
+
+
+def test_stats_switch_in_settings_and_panel():
+    import asyncio
+
+    from bot.settings_ui import SettingsView
+    assert DEFAULTS["stats_enabled"] is True and apply_changes(dict(DEFAULTS), stats=False)["stats_enabled"] is False
+
+    async def build():
+        return SettingsView({**DEFAULTS, "stats_enabled": False}, None)
+    t = _texts(asyncio.run(build()))
+    assert "전적 검색" in t and t.index("밈 학습") < t.index("전적 검색")
