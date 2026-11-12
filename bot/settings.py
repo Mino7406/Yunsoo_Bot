@@ -18,8 +18,21 @@ DEFAULTS = {
     "sticker_reply_probability": 0.5,  # ...and when a friend sent only a sticker
     "fact_learning_enabled": True,   # read the chat every few hours and keep what friends said about themselves (with proof)
     "meme_learning_enabled": False,  # the daily gallery meme pass (off: a small model guesses wrong meanings; new ones wait for approval)
+    "news_paused": False,  # /설정 > 소식 설정: no notices are posted at all (they are skipped, not held back)
+    "news_off": [],        # game keys (NEWS_GAMES) whose notices are switched off
     "paused": False,  # the red button in /설정: everything stops (replies, learning, unprompted posts, coupon alerts)
 }
+# games whose official notices the bot posts: (key used by the watchers, name, what it announces)
+NEWS_GAMES = (
+    ("er", "이터널 리턴", "패치노트·점검·이벤트·쿠폰"),
+    ("lol", "롤", "패치노트"),
+    ("valorant", "발로란트", "패치노트"),
+    ("overwatch", "오버워치", "패치노트"),
+    ("warframe", "워프레임", "패치노트"),
+    ("maple", "메이플스토리", "패치노트·점검·이벤트"),
+    ("zzz", "젠레스 존 제로", "패치노트·점검·이벤트"),
+    ("wuwa", "명조", "패치노트·점검·이벤트"),
+)
 # the only Discord users who may open /설정 (and so stop or restart the bot)
 ADMIN_IDS = frozenset({374042750682791938, 339993938679169024, 457437911869161472})
 
@@ -44,22 +57,26 @@ def _pct(value: float) -> float:
 
 def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | None = None,
                   reaction: bool | None = None, reaction_percent: float | None = None,
-                  emoji: bool | None = None, paused: bool | None = None, sticker: bool | None = None) -> dict:
+                  emoji: bool | None = None, paused: bool | None = None, sticker: bool | None = None,
+                  sticker_percent: float | None = None, gif_reply_percent: float | None = None,
+                  sticker_reply_percent: float | None = None, unprompted: bool | None = None,
+                  fact_learning: bool | None = None, meme_learning: bool | None = None,
+                  news_paused: bool | None = None, news_toggle: str | None = None) -> dict:
     s = dict(settings)
-    if sticker is not None:
-        s["sticker_enabled"] = sticker
-    if paused is not None:
-        s["paused"] = paused
-    if gif is not None:
-        s["gif_enabled"] = gif
-    if gif_percent is not None:
-        s["gif_probability"] = _pct(gif_percent)
-    if reaction is not None:
-        s["reaction_enabled"] = reaction
-    if reaction_percent is not None:
-        s["reaction_probability"] = _pct(reaction_percent)
-    if emoji is not None:
-        s["emoji_enabled"] = emoji
+    for key, value in (("sticker_enabled", sticker), ("paused", paused), ("gif_enabled", gif),
+                       ("reaction_enabled", reaction), ("emoji_enabled", emoji), ("unprompted_enabled", unprompted),
+                       ("fact_learning_enabled", fact_learning), ("meme_learning_enabled", meme_learning),
+                       ("news_paused", news_paused)):
+        if value is not None:
+            s[key] = value
+    for key, value in (("gif_probability", gif_percent), ("reaction_probability", reaction_percent),
+                       ("sticker_probability", sticker_percent), ("gif_reply_probability", gif_reply_percent),
+                       ("sticker_reply_probability", sticker_reply_percent)):
+        if value is not None:
+            s[key] = _pct(value)
+    if news_toggle is not None:  # flip one game in news_off
+        off = list(s.get("news_off") or [])
+        s["news_off"] = [k for k in off if k != news_toggle] if news_toggle in off else off + [news_toggle]
     return s
 
 

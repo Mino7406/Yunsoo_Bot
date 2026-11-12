@@ -45,13 +45,36 @@ def test_choose_reaction_respects_switch_probability_and_usability():
     assert picks == {"🦆", "<:stopass:862308255850168340>"}
 
 
-def test_settings_embed_shows_all_values():
-    from bot.settings_ui import settings_embed
-    e = settings_embed({**DEFAULTS, "gif_probability": 0.25, "reaction_enabled": False})
-    fields = {f.name: f.value for f in e.fields}
-    assert fields["GIF"] == "켜짐 · 25%"
-    assert fields["이모지 반응"] == "꺼짐 · 15%"
-    assert fields["답장에 이모지"] == "켜짐"
+def _texts(view):
+    out = []
+
+    def walk(c):
+        if isinstance(getattr(c, "content", None), str):
+            out.append(c.content)
+        for ch in getattr(c, "children", None) or []:
+            walk(ch)
+        if getattr(c, "accessory", None) is not None:
+            out.append("BTN:" + (c.accessory.label or ""))
+    for c in view.children:
+        walk(c)
+    return " | ".join(out)
+
+
+def test_settings_panel_shows_all_values():
+    import asyncio
+    from bot.settings_ui import SettingsView
+
+    async def build(s):
+        return SettingsView(s, save=None)
+    t = _texts(asyncio.run(build({**DEFAULTS, "gif_probability": 0.25, "reaction_enabled": False})))
+    assert "확률 25%" in t and "BTN:꺼짐" in t and "자발적 발언" in t and "사실 학습" in t and "밈 학습" in t
+
+
+def test_apply_changes_new_switches_and_percents():
+    s = apply_changes(dict(DEFAULTS), unprompted=False, fact_learning=False, meme_learning=True,
+                      sticker_percent=40, gif_reply_percent=200, sticker_reply_percent=0)
+    assert (s["unprompted_enabled"], s["fact_learning_enabled"], s["meme_learning_enabled"]) == (False, False, True)
+    assert (s["sticker_probability"], s["gif_reply_probability"], s["sticker_reply_probability"]) == (0.4, 1.0, 0.0)
 
 
 def test_parse_percent():
@@ -82,19 +105,18 @@ def test_panel_shows_state_and_a_red_stop_button_that_turns_green_to_resume():
 
     import discord
 
-    from bot.settings_ui import SettingsView, settings_embed
+    from bot.settings_ui import SettingsView
 
     async def build(s):
         return SettingsView(s, save=None)
 
     running = asyncio.run(build(dict(DEFAULTS)))
     assert running.pause_btn.label == "윤수봇 중지" and running.pause_btn.style == discord.ButtonStyle.danger
-    assert "작동 중" in settings_embed(dict(DEFAULTS)).fields[0].value
+    assert "작동 중" in _texts(running)
 
     paused = asyncio.run(build({**DEFAULTS, "paused": True}))
     assert paused.pause_btn.label == "윤수봇 재개" and paused.pause_btn.style == discord.ButtonStyle.success
-    emb = settings_embed({**DEFAULTS, "paused": True})
-    assert "중지됨" in emb.fields[0].value and emb.color.value == 0xE03131
+    assert "중지됨" in _texts(paused) and paused.children[0].accent_colour.value == 0xE03131
 
 
 def test_panel_buttons_refuse_everyone_but_the_admins():
@@ -119,3 +141,46 @@ def test_panel_buttons_refuse_everyone_but_the_admins():
     allowed, denied = asyncio.run(run())
     assert allowed is True and denied is False
     assert sent == [("이 설정은 관리자만 쓸 수 있음", True)]
+
+
+def test_home_and_news_panels_build_and_toggle_games():
+    import asyncio
+
+    from bot.settings import NEWS_GAMES
+    from bot.settings_ui import DeleteView, NewsView, SettingsHome, source_line
+
+    async def build():
+        s = dict(DEFAULTS)
+        home = SettingsHome(s, None)
+        news = NewsView({**s, "news_off": ["lol"]}, None)
+        dele = DeleteView(s, None, None, [(1, 2, "롤 | 패치")], picked=(1, 2, "롤 | 패치"))
+        return home, news, dele
+    home, news, dele = asyncio.run(build())
+    assert "AI 설정" in _texts(home) and "소식 설정" in _texts(home)
+    t = _texts(news)
+    assert all(name in t for _, name, _ in NEWS_GAMES) and "BTN:꺼짐" in t and t.count("BTN:켜짐") == len(NEWS_GAMES) - 1
+    assert "지울까요" in _texts(dele)
+    assert news.to_components()  # builds under discord's component limits
+    assert source_line("롤", None) == "⏳ **롤** — 아직 확인 전"
+    assert source_line("롤", {"ok": 100, "fails": 0}) == "✅ **롤** — <t:100:R>"
+    assert source_line("롤", {"ok": 100, "fails": 2}) == "⚠️ **롤** — 연속 2회 실패 (마지막 성공 <t:100:R>)"
+    assert "출처별 마지막 확인" in t and t.count("⏳") == len(NEWS_GAMES)
+
+
+def test_apply_changes_news_toggle_and_pause():
+    s = apply_changes(dict(DEFAULTS), news_toggle="lol")
+    assert s["news_off"] == ["lol"] and apply_changes(s, news_toggle="lol")["news_off"] == []
+    assert apply_changes(s, news_paused=True)["news_paused"] is True and DEFAULTS["news_off"] == []
+
+
+def test_parse_message_ref_and_home_has_the_delete_row():
+    import asyncio
+
+    from bot.settings_ui import SettingsHome, parse_message_ref
+    assert parse_message_ref("https://discord.com/channels/1/22/333") == (22, 333)
+    assert parse_message_ref(" 123456789012345678 ") == (None, 123456789012345678)
+    assert parse_message_ref("abc") is None and parse_message_ref("12") is None
+
+    async def build():
+        return SettingsHome(dict(DEFAULTS), None)
+    assert "봇 메시지 삭제" in _texts(asyncio.run(build()))

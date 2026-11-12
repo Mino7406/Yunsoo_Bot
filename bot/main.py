@@ -25,7 +25,7 @@ from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.session import ChannelSession
 from bot.settings import is_admin, save_settings
-from bot.settings_ui import SettingsView, settings_embed
+from bot.settings_ui import SettingsHome
 from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, detect_info_question
 from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
 from bot.unprompted import RecentUnprompted, UnpromptedSchedule, chat_is_alive, choose_kind
@@ -292,6 +292,7 @@ class YunsooBot(discord.Client):
         self.notice_feeds: list = []                        # maintenance / event / update boards (ZZZ, Wuthering Waves, Maple, Eternal Return)
         self.notice_watchers: dict[tuple[str, str], FeedWatcher] = {}  # (game, kind) -> what is new
         self._notice_next: dict[str, float] = {}            # game -> when its notice board is read next
+        self.news_status: dict[str, dict] = {}                # game key -> {"ok": last good read, "fails": in a row, "posted": last card}
         self._notice_listed: dict[str, list] = {}           # game -> what its notice board listed in the last read
         self.trend_watchers: dict[str, TrendWatcher] = {}   # what each game's DCinside gallery (and the whole internet) is talking about
         self.learned_memes: LearnedMemes | None = None      # memes and slang picked up from those galleries
@@ -336,12 +337,16 @@ class YunsooBot(discord.Client):
             if self.patchwatch is not None:
                 try:
                     for post in await asyncio.to_thread(self.patchwatch.check):
-                        if await self._post_everywhere(card=lambda post=post: notice_card("이터널 리턴", PATCH, post.title, post.url, post.day)):
+                        if await self._post_everywhere(card=lambda post=post: notice_card("이터널 리턴", PATCH, post.title, post.url, post.day), key="er"):
                             self.patchwatch.confirm(post)
+                            self._news_ok("er", posted=not self.news_muted("er"))
                             log.info("announced patch note %s", post.title)
+                    self._news_ok("er")
                 except NewsError as e:
+                    self._news_fail("er")
                     log.warning("patch note watch: %s", e)
                 except Exception:
+                    self._news_fail("er")
                     log.exception("patch note watch failed")
             for adapter in self.game_adapters:  # a new patch note in any other game: title and link, like Eternal Return
                 watcher = self.game_watchers.get(adapter.key)
@@ -351,12 +356,16 @@ class YunsooBot(discord.Client):
                 try:
                     for entry in await asyncio.to_thread(watcher.check):
                         if await self._post_everywhere(card=lambda adapter=adapter, entry=entry: notice_card(
-                                GAME_NAMES.get(adapter.key, adapter.key), PATCH, entry.title, entry.url, entry.day)):
+                                GAME_NAMES.get(adapter.key, adapter.key), PATCH, entry.title, entry.url, entry.day), key=adapter.key):
                             watcher.confirm(entry)
+                            self._news_ok(adapter.key, posted=not self.news_muted(adapter.key))
                             log.info("announced %s patch note %s", adapter.key, entry.title)
+                    self._news_ok(adapter.key)
                 except NewsError as e:
+                    self._news_fail(adapter.key)
                     log.warning("%s patch note watch: %s", adapter.key, e)
                 except Exception:
+                    self._news_fail(adapter.key)
                     log.exception("%s patch note watch failed", adapter.key)
             for feed in self.notice_feeds:  # maintenance / event / update notices of the games that have a notice board
                 if time.monotonic() < self._notice_next.get(feed.key, 0.0):
@@ -370,12 +379,16 @@ class YunsooBot(discord.Client):
                             continue
                         for notice in await asyncio.to_thread(watcher.check):
                             if await self._post_everywhere(card=lambda feed=feed, notice=notice: notice_card(
-                                    feed.name, notice.kind, notice.title, notice.url, notice.day)):
+                                    feed.name, notice.kind, notice.title, notice.url, notice.day), key=feed.key):
                                 watcher.confirm(notice)
+                                self._news_ok(feed.key, posted=not self.news_muted(feed.key))
                                 log.info("announced %s %s notice %s", feed.key, kind, notice.title)
+                    self._news_ok(feed.key)
                 except NewsError as e:
+                    self._news_fail(feed.key)
                     log.warning("%s notice watch: %s", feed.key, e)
                 except Exception:
+                    self._news_fail(feed.key)
                     log.exception("%s notice watch failed", feed.key)
             if self.fact_state is not None and self.data.settings.get("fact_learning_enabled", True) and self.fact_state.due(time.time()):
                 self.fact_state.save(time.time())  # not again for hours, whatever happens
@@ -476,11 +489,88 @@ class YunsooBot(discord.Client):
         log.info("meme learning: %d candidates, %d new memes, %d kept: %s", len(cands), new, len(self.learned_memes.memes),
                  [f["phrase"] for f in found])
 
-    async def _post_everywhere(self, text: str | None = None, card: Callable[[], discord.ui.LayoutView] | None = None) -> int:
+    def news_muted(self, key: str) -> bool:
+        """/설정 > 소식 설정: all news paused, or this game switched off (its notices are then skipped, not held back)."""
+        s = self.data.settings
+        return bool(s.get("news_paused")) or key in (s.get("news_off") or [])
+
+    def _news_ok(self, key: str, posted: bool = False) -> None:
+        st = self.news_status.setdefault(key, {"ok": None, "fails": 0, "posted": None})
+        st["ok"], st["fails"] = time.time(), 0
+        if posted:
+            st["posted"] = time.time()
+
+    def _news_fail(self, key: str) -> None:
+        self.news_status.setdefault(key, {"ok": None, "fails": 0, "posted": None})["fails"] += 1
+
+    async def recent_news(self, limit: int = 10) -> list[tuple[int, int, str]]:
+        """The bot's own newest notice cards in the bot channels: (channel id, message id, "game · kind | title"), newest first."""
+        out: list[tuple[int, int, str, float]] = []
+        for ch_id in sorted(self.cfg.bot_channel_ids):
+            channel = self.get_channel(ch_id)
+            if channel is None or not hasattr(channel, "history"):
+                continue
+            try:
+                async for m in channel.history(limit=100):
+                    if m.author.id != self.user.id:
+                        continue
+                    marker = card_mod.card_marker(getattr(m, "components", None))
+                    if marker:
+                        parts = marker.strip("[]").split(" | ")
+                        out.append((ch_id, m.id, f"{parts[0][len('카드: '):]} | {parts[1]}", m.created_at.timestamp()))
+            except Exception:
+                log.exception("could not list notices in %s", ch_id)
+        out.sort(key=lambda o: o[3], reverse=True)
+        return [(c, m, label) for c, m, label, _ in out[:limit]]
+
+    async def delete_bot_message(self, ref: tuple[int | None, int], guild, here) -> str:
+        """Delete one of the bot's own messages named by id or link (a bare id: this channel first, then every channel of the
+        server). Returns the line to show the admin."""
+        channel_id, message_id = ref
+        message = None
+        candidates = [self.get_channel(channel_id)] if channel_id else [here, *(guild.text_channels if guild else [])]
+        seen: set[int] = set()
+        for channel in candidates:
+            if channel is None or channel.id in seen or not hasattr(channel, "fetch_message"):
+                continue
+            seen.add(channel.id)
+            try:
+                message = await channel.fetch_message(message_id)
+                break
+            except discord.HTTPException:
+                continue  # not here (or no access): try the next channel
+        if message is None:
+            return "⚠️ 메시지를 못 찾음. 봇이 볼 수 있는 채널의 메시지여야 함 (확실하지 않으면 메시지 링크로)"
+        if message.author.id != self.user.id:
+            return "⚠️ 봇이 보낸 메시지만 지울 수 있음"
+        try:
+            await message.delete()
+        except discord.HTTPException as e:
+            log.warning("could not delete message %s: %s", message_id, e)
+            return f"⚠️ 지우지 못함 ({e})"
+        log.info("bot message %s deleted from /설정", message_id)
+        return "✅ 메시지를 지웠음"
+
+    async def delete_news(self, channel_id: int, message_id: int) -> bool:
+        channel = self.get_channel(channel_id)
+        try:
+            msg = await channel.fetch_message(message_id)
+            if msg.author.id != self.user.id:  # only the bot's own posts
+                return False
+            await msg.delete()
+            return True
+        except Exception:
+            log.exception("could not delete notice %s", message_id)
+            return False
+
+    async def _post_everywhere(self, text: str | None = None, card: Callable[[], discord.ui.LayoutView] | None = None,
+                               key: str | None = None) -> int:
         """Post a notice (plain text, or a card built fresh per channel) in every bot channel; returns in how many it went
-        out (0 = try again next round)."""
+        out (0 = try again next round). A muted game (key) counts as done: nothing is sent and the notice is remembered as told."""
         if self.paused:
             return 0
+        if key is not None and self.news_muted(key):
+            return 1
         sent = 0
         for channel in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)):
             if channel is None or not hasattr(channel, "send"):
@@ -498,6 +588,9 @@ class YunsooBot(discord.Client):
     async def _announce_coupon(self, coupon: Coupon) -> None:
         if self.paused:
             return  # not confirmed, so it is announced once the bot runs again
+        if self.news_muted("er"):
+            self.coupons.confirm(coupon)  # switched off in /설정: skipped, not held back
+            return
         channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)) if c is not None and hasattr(c, "send")]
         sent = 0
         for channel in channels:
@@ -513,7 +606,7 @@ class YunsooBot(discord.Client):
             log.warning("coupon %s found but no channel to post in", coupon.code)
 
     def _settings_command(self) -> app_commands.Command:
-        @app_commands.command(name="설정", description="윤수봇 GIF·이모지 설정 (나만 보이는 설정창)")
+        @app_commands.command(name="설정", description="윤수봇 AI 설정 · 소식 설정 (나만 보이는 설정창)")
         async def settings_cmd(interaction: discord.Interaction) -> None:
             if not is_admin(interaction.user.id):  # only the three admins may open it (and so stop the bot)
                 log.info("/설정 refused for %s (%s)", interaction.user, interaction.user.id)
@@ -530,8 +623,33 @@ class YunsooBot(discord.Client):
                     log.warning("bot %s by %s", "PAUSED" if self.paused else "RESUMED", interaction.user)
                     await self._apply_pause()
             s = dict(self.data.settings)
-            await interaction.response.send_message(embed=settings_embed(s), view=SettingsView(s, save), ephemeral=True)
+            await interaction.response.send_message(view=SettingsHome(s, save, self), ephemeral=True)
         return settings_cmd
+
+    async def _fix_wuwa_cards(self) -> None:
+        """Once per start: 명조 cards posted with the old /ko/ link (a black page) are edited to the working /kr/ link."""
+        fixed = 0
+        for ch_id in sorted(self.cfg.bot_channel_ids):
+            channel = self.get_channel(ch_id)
+            if channel is None or not hasattr(channel, "history"):
+                continue
+            try:
+                async for m in channel.history(limit=300):
+                    if m.author.id != self.user.id:
+                        continue
+                    marker = card_mod.card_marker(getattr(m, "components", None))
+                    if not marker or "kurogames.com/ko/" not in marker:
+                        continue
+                    spec = card_mod.parse_marker(marker)
+                    if spec is None:
+                        continue
+                    game, kind, title, url, day = spec
+                    await m.edit(view=card_mod.notice_card(game, kind, title, url.replace("kurogames.com/ko/", "kurogames.com/kr/"), day))
+                    fixed += 1
+            except Exception:
+                log.exception("could not fix old 명조 cards in %s", ch_id)
+        if fixed:
+            log.info("fixed %d old 명조 card link(s)", fixed)
 
     @property
     def paused(self) -> bool:
@@ -561,6 +679,7 @@ class YunsooBot(discord.Client):
             await self._resume_conversations()
         if not self._synced:
             self._synced = True
+            asyncio.create_task(self._fix_wuwa_cards())
             for guild in self.guilds:  # per-server sync shows the command right away
                 if guild.id in self.cfg.bot_channel_ids or any(c.id in self.cfg.bot_channel_ids for c in guild.channels):
                     try:

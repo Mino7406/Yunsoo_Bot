@@ -1,12 +1,16 @@
-"""/설정 panel: an embed only the caller sees, toggle buttons, and a modal for the percentages."""
+"""/설정 as components-v2 cards only the caller sees. The home card has two rows, each with its button at the right:
+AI 설정 (one row per switch, the percentages in one form, the red stop button) and 소식 설정 (pause all notices, one row per
+game with its last check, refresh, delete a wrongly posted notice). `ctx` is the bot (news_status, recent_news, delete_news)."""
 import re
+import time
 from collections.abc import Awaitable, Callable
 
 import discord
 
-from bot.settings import apply_changes, is_admin
+from bot.settings import NEWS_GAMES, apply_changes, is_admin
 
 _NUM_RE = re.compile(r"-?\d+")
+Save = Callable[[dict], Awaitable[None]]
 
 
 def parse_percent(text: str) -> int | None:
@@ -18,55 +22,67 @@ def _onoff(v: bool) -> str:
     return "켜짐" if v else "꺼짐"
 
 
-def settings_embed(s: dict) -> discord.Embed:
-    paused = bool(s.get("paused"))
-    e = discord.Embed(title="윤수봇 설정", description="버튼으로 켜고 끄고, 확률은 '확률 바꾸기'로 입력",
-                      color=0xE03131 if paused else 0xF5C518)
-    e.add_field(name="상태", value="🔴 중지됨 (모든 기능 정지)" if paused else "🟢 작동 중", inline=False)
-    e.add_field(name="GIF", value=f"{_onoff(s['gif_enabled'])} · {round(s['gif_probability'] * 100)}%")
-    e.add_field(name="이모지 반응", value=f"{_onoff(s['reaction_enabled'])} · {round(s['reaction_probability'] * 100)}%")
-    e.add_field(name="답장에 이모지", value=_onoff(s["emoji_enabled"]))
-    e.add_field(name="스티커", value=f"{_onoff(s.get('sticker_enabled', True))} · {round(float(s.get('sticker_probability', 0.15)) * 100)}%")
-    return e
+def _pct(s: dict, key: str, default: float) -> int:
+    return round(float(s.get(key, default)) * 100)
 
 
-Save = Callable[[dict], Awaitable[None]]
+# (apply_changes keyword, settings key, default, title, how the row reads given the settings)
+SWITCHES = (
+    ("gif", "gif_enabled", True, "GIF", lambda s: f"확률 {_pct(s, 'gif_probability', 0.15)}% · GIF에 GIF로 답 {_pct(s, 'gif_reply_probability', 0.85)}%"),
+    ("reaction", "reaction_enabled", True, "이모지 반응", lambda s: f"확률 {_pct(s, 'reaction_probability', 0.15)}%"),
+    ("emoji", "emoji_enabled", True, "답장에 이모지", lambda s: "답장에 🦆 같은 이모지를 씀"),
+    ("sticker", "sticker_enabled", True, "스티커", lambda s: f"확률 {_pct(s, 'sticker_probability', 0.15)}% · 스티커에 스티커로 답 {_pct(s, 'sticker_reply_probability', 0.5)}%"),
+    ("unprompted", "unprompted_enabled", True, "자발적 발언", lambda s: "봇이 심심할 때 가끔 아무 말이나 함"),
+    ("fact_learning", "fact_learning_enabled", True, "사실 학습", lambda s: "몇 시간마다 대화를 읽고 이야기를 기억/학습"),
+    ("meme_learning", "meme_learning_enabled", False, "밈 학습", lambda s: "매일 인터넷 밈을 훑고 기억/학습"),
+)
 
 
 class PercentModal(discord.ui.Modal, title="확률 바꾸기"):
-    def __init__(self, settings: dict, save: Save):
+    def __init__(self, settings: dict, save: Save, ctx=None):
         super().__init__()
-        self._settings, self._save = settings, save
-        self.gif = discord.ui.TextInput(label="GIF 확률 (0~100)", default=str(round(settings["gif_probability"] * 100)),
-                                        max_length=3, required=False)
-        self.reaction = discord.ui.TextInput(label="이모지 반응 확률 (0~100)",
-                                             default=str(round(settings["reaction_probability"] * 100)),
-                                             max_length=3, required=False)
-        self.add_item(self.gif)
-        self.add_item(self.reaction)
+        self._settings, self._save, self._ctx = settings, save, ctx
+        self._inputs: dict[str, discord.ui.TextInput] = {}
+        for kw, key, default, label in (("gif_percent", "gif_probability", 0.15, "GIF 확률 (0~100)"),
+                                        ("reaction_percent", "reaction_probability", 0.15, "이모지 반응 확률 (0~100)"),
+                                        ("sticker_percent", "sticker_probability", 0.15, "스티커 확률 (0~100)"),
+                                        ("gif_reply_percent", "gif_reply_probability", 0.85, "GIF에 GIF로 답할 확률 (0~100)"),
+                                        ("sticker_reply_percent", "sticker_reply_probability", 0.5, "스티커에 스티커로 답할 확률 (0~100)")):
+            box = discord.ui.TextInput(label=label, default=str(_pct(settings, key, default)), max_length=3, required=False)
+            self._inputs[kw] = box
+            self.add_item(box)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        new = apply_changes(self._settings, gif_percent=parse_percent(self.gif.value),
-                            reaction_percent=parse_percent(self.reaction.value))
+        new = apply_changes(self._settings, **{kw: parse_percent(box.value) for kw, box in self._inputs.items()})
         await self._save(new)
-        await interaction.response.edit_message(embed=settings_embed(new), view=SettingsView(new, self._save))
+        await interaction.response.edit_message(view=SettingsView(new, self._save, self._ctx))
 
 
-class SettingsView(discord.ui.View):
-    def __init__(self, settings: dict, save: Save):
+class SettingsView(discord.ui.LayoutView):
+    """AI 설정."""
+
+    def __init__(self, settings: dict, save: Save, ctx=None):
         super().__init__(timeout=300)
-        self._settings, self._save = settings, save
-        self.gif_btn.label = f"GIF {_onoff(settings['gif_enabled'])}"
-        self.reaction_btn.label = f"이모지 반응 {_onoff(settings['reaction_enabled'])}"
-        self.emoji_btn.label = f"답장 이모지 {_onoff(settings['emoji_enabled'])}"
-        for btn, on in ((self.gif_btn, settings["gif_enabled"]), (self.reaction_btn, settings["reaction_enabled"]),
-                        (self.emoji_btn, settings["emoji_enabled"])):
-            btn.style = discord.ButtonStyle.success if on else discord.ButtonStyle.secondary
-        self.sticker_btn.label = f"스티커 {_onoff(settings.get('sticker_enabled', True))}"
-        self.sticker_btn.style = discord.ButtonStyle.success if settings.get("sticker_enabled", True) else discord.ButtonStyle.secondary
+        self._settings, self._save, self._ctx = settings, save, ctx
         paused = bool(settings.get("paused"))
-        self.pause_btn.label = "윤수봇 재개" if paused else "윤수봇 중지"
-        self.pause_btn.style = discord.ButtonStyle.success if paused else discord.ButtonStyle.danger  # danger = red
+        box = discord.ui.Container(accent_colour=discord.Colour(0xE03131 if paused else 0xF5C518))
+        box.add_item(discord.ui.TextDisplay("## AI 설정\n" + ("🔴 **중지됨** (모든 기능 정지)" if paused else "🟢 **작동 중**")))
+        box.add_item(discord.ui.Separator())
+        for kw, key, default, title, detail in SWITCHES:
+            on = bool(settings.get(key, default))
+            btn = discord.ui.Button(label=_onoff(on), style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
+            btn.callback = self._toggler(kw, key, default)
+            box.add_item(discord.ui.Section(f"**{title}**\n-# {detail(settings)}", accessory=btn))
+        box.add_item(discord.ui.Separator())
+        self.percent_btn = discord.ui.Button(label="확률 바꾸기", emoji="🎲", style=discord.ButtonStyle.primary)
+        self.percent_btn.callback = self._percent
+        self.pause_btn = discord.ui.Button(label="윤수봇 재개" if paused else "윤수봇 중지", emoji="▶️" if paused else "⏹️",
+                                           style=discord.ButtonStyle.success if paused else discord.ButtonStyle.danger)  # danger = red
+        self.pause_btn.callback = self._pause
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = _go_home(settings, save, ctx)
+        box.add_item(discord.ui.ActionRow(self.percent_btn, self.pause_btn, back))
+        self.add_item(box)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if is_admin(interaction.user.id):
@@ -74,31 +90,203 @@ class SettingsView(discord.ui.View):
         await interaction.response.send_message("이 설정은 관리자만 쓸 수 있음", ephemeral=True)
         return False
 
-    async def _toggle(self, interaction: discord.Interaction, **change) -> None:
+    async def _apply(self, interaction: discord.Interaction, **change) -> None:
         new = apply_changes(self._settings, **change)
         await self._save(new)
-        await interaction.response.edit_message(embed=settings_embed(new), view=SettingsView(new, self._save))
+        await interaction.response.edit_message(view=SettingsView(new, self._save, self._ctx))
 
-    @discord.ui.button(label="GIF")
-    async def gif_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await self._toggle(interaction, gif=not self._settings["gif_enabled"])
+    def _toggler(self, kw: str, key: str, default: bool):
+        async def callback(interaction: discord.Interaction) -> None:
+            await self._apply(interaction, **{kw: not self._settings.get(key, default)})
+        return callback
 
-    @discord.ui.button(label="이모지 반응")
-    async def reaction_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await self._toggle(interaction, reaction=not self._settings["reaction_enabled"])
+    async def _percent(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(PercentModal(self._settings, self._save, self._ctx))
 
-    @discord.ui.button(label="답장 이모지")
-    async def emoji_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await self._toggle(interaction, emoji=not self._settings["emoji_enabled"])
+    async def _pause(self, interaction: discord.Interaction) -> None:
+        await self._apply(interaction, paused=not self._settings.get("paused", False))
 
-    @discord.ui.button(label="확률 바꾸기", style=discord.ButtonStyle.primary)
-    async def percent_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.send_modal(PercentModal(self._settings, self._save))
 
-    @discord.ui.button(label="스티커", row=1)
-    async def sticker_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await self._toggle(interaction, sticker=not self._settings.get("sticker_enabled", True))
+_LINK_RE = re.compile(r"discord(?:app)?\.com/channels/(?:\d+|@me)/(\d+)/(\d+)")
 
-    @discord.ui.button(label="윤수봇 중지", style=discord.ButtonStyle.danger, row=1)
-    async def pause_btn(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await self._toggle(interaction, paused=not self._settings.get("paused", False))
+
+def parse_message_ref(text: str) -> tuple[int | None, int] | None:
+    """(channel id or None, message id) from a message link or a bare id, else None."""
+    text = (text or "").strip()
+    m = _LINK_RE.search(text)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    return (None, int(text)) if re.fullmatch(r"\d{15,25}", text) else None
+
+
+class BotMessageModal(discord.ui.Modal, title="봇 메시지 삭제"):
+    def __init__(self, ctx):
+        super().__init__()
+        self._ctx = ctx
+        self.ref = discord.ui.TextInput(label="삭제할 메시지 ID 또는 링크", placeholder="다른 채널이면 메시지 링크를 붙여넣으세요", max_length=200)
+        self.add_item(self.ref)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not is_admin(interaction.user.id):
+            await interaction.response.send_message("이 설정은 관리자만 쓸 수 있음", ephemeral=True)
+            return
+        ref = parse_message_ref(self.ref.value)
+        if ref is None:
+            await interaction.response.send_message("⚠️ 올바른 메시지 ID나 링크가 아님", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)  # a bare id may make the bot look through every channel
+        await interaction.followup.send(await self._ctx.delete_bot_message(ref, interaction.guild, interaction.channel), ephemeral=True)
+
+
+def _go_home(settings: dict, save: Save, ctx):
+    async def callback(interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(view=SettingsHome(settings, save, ctx))
+    return callback
+
+
+def _rel(t: float) -> str:
+    return f"<t:{int(t)}:R>"  # Discord draws it as "3분 전" and keeps it current
+
+
+def source_line(name: str, st: dict | None) -> str:
+    """One line of "출처별 마지막 확인", as in 길드봇/아케이드봇: ✅ last good read, ⚠️ failures in a row, ⏳ not checked yet."""
+    if st and st.get("fails"):
+        return f"⚠️ **{name}** — 연속 {st['fails']}회 실패" + (f" (마지막 성공 {_rel(st['ok'])})" if st.get("ok") else "")
+    if st and st.get("ok"):
+        return f"✅ **{name}** — {_rel(st['ok'])}"
+    return f"⏳ **{name}** — 아직 확인 전"
+
+
+class _AdminView(discord.ui.LayoutView):
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if is_admin(interaction.user.id):
+            return True
+        await interaction.response.send_message("이 설정은 관리자만 쓸 수 있음", ephemeral=True)
+        return False
+
+
+class SettingsHome(_AdminView):
+    """The first card: AI 설정 and 소식 설정, each with its button at the right."""
+
+    def __init__(self, settings: dict, save: Save, ctx=None):
+        super().__init__(timeout=300)
+        paused = bool(settings.get("paused"))
+        box = discord.ui.Container(accent_colour=discord.Colour(0xE03131 if paused else 0xF5C518))
+        box.add_item(discord.ui.TextDisplay("## 윤수봇 설정\n" + ("🔴 **중지됨** (모든 기능 정지)" if paused else "🟢 **작동 중**")))
+        box.add_item(discord.ui.Separator())
+        ai = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
+        ai.callback = self._open(lambda: SettingsView(settings, save, ctx))
+        box.add_item(discord.ui.Section("**AI 설정**\n-# GIF · 이모지 · 스티커 · 자발적 발언 · 학습 · 확률 · 중지", accessory=ai))
+        off = len(settings.get("news_off") or [])
+        news = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
+        news.callback = self._open(lambda: NewsView(settings, save, ctx))
+        state = "⏸️ 전체 일시정지" if settings.get("news_paused") else "▶️ 작동 중" + (f" · {off}개 꺼짐" if off else "")
+        box.add_item(discord.ui.Section(f"**소식 설정**\n-# 패치노트 · 점검 · 이벤트 · 쿠폰 알림 — {state}", accessory=news))
+        box.add_item(discord.ui.Separator())
+        wipe = discord.ui.Button(label="삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
+        wipe.callback = self._wipe(ctx)
+        box.add_item(discord.ui.Section("**봇 메시지 삭제**\n-# 메시지 ID나 링크로 봇이 보낸 메시지를 지움", accessory=wipe))
+        self.add_item(box)
+
+    @staticmethod
+    def _wipe(ctx):
+        async def callback(interaction: discord.Interaction) -> None:
+            await interaction.response.send_modal(BotMessageModal(ctx))
+        return callback
+
+    @staticmethod
+    def _open(make):
+        async def callback(interaction: discord.Interaction) -> None:
+            await interaction.response.edit_message(view=make())
+        return callback
+
+
+class NewsView(_AdminView):
+    """소식 설정: pause every notice, switch single games on and off (their last check shown), refresh, delete a wrong post."""
+
+    def __init__(self, settings: dict, save: Save, ctx=None):
+        super().__init__(timeout=300)
+        self._settings, self._save, self._ctx = settings, save, ctx
+        status = getattr(ctx, "news_status", {}) or {}
+        paused = bool(settings.get("news_paused"))
+        off = set(settings.get("news_off") or [])
+        box = discord.ui.Container(accent_colour=discord.Colour(0xED4245 if paused else 0x57F287))
+        box.add_item(discord.ui.TextDisplay("## 소식 설정"))
+        pause = discord.ui.Button(label="재개" if paused else "일시정지", emoji="▶️" if paused else "⏸️",
+                                  style=discord.ButtonStyle.success if paused else discord.ButtonStyle.danger)
+        pause.callback = self._apply_with(news_paused=not paused)
+        box.add_item(discord.ui.Section(
+            "**소식 알림**\n" + ("⏸️ 일시정지 중 (그 사이 올라온 소식은 알리지 않고 넘김)" if paused else "▶️ 작동 중"), accessory=pause))
+        box.add_item(discord.ui.Separator())
+        for key, name, what in NEWS_GAMES:
+            on = key not in off
+            btn = discord.ui.Button(label=_onoff(on), style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
+            btn.callback = self._apply_with(news_toggle=key)
+            box.add_item(discord.ui.Section(f"**{name}**\n-# {what}", accessory=btn))
+        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay("**🔎 출처별 마지막 확인**\n" + "\n".join(source_line(name, status.get(key)) for key, name, _ in NEWS_GAMES)))
+        box.add_item(discord.ui.Separator())
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = _go_home(settings, save, ctx)
+        refresh = discord.ui.Button(label="새로고침", emoji="🔄", style=discord.ButtonStyle.secondary)
+        refresh.callback = self._apply_with()
+        delete = discord.ui.Button(label="소식 삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
+        delete.callback = self._delete
+        box.add_item(discord.ui.ActionRow(back, refresh, delete))
+        self.add_item(box)
+
+    def _apply_with(self, **change):
+        async def callback(interaction: discord.Interaction) -> None:
+            new = apply_changes(self._settings, **change) if change else self._settings
+            if change:
+                await self._save(new)
+            await interaction.response.edit_message(view=NewsView(new, self._save, self._ctx))
+        return callback
+
+    async def _delete(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()  # reading the channel history can take longer than 3 seconds
+        posts = await self._ctx.recent_news() if self._ctx is not None else []
+        await interaction.edit_original_response(view=DeleteView(self._settings, self._save, self._ctx, posts))
+
+
+class DeleteView(_AdminView):
+    """Pick one of the bot's last notice cards, confirm, delete it from the channel."""
+
+    def __init__(self, settings: dict, save: Save, ctx, posts: list, picked: tuple | None = None, note: str = ""):
+        super().__init__(timeout=300)
+        self._settings, self._save, self._ctx, self._posts = settings, save, ctx, posts
+        box = discord.ui.Container(accent_colour=discord.Colour(0xED4245))
+        box.add_item(discord.ui.TextDisplay("## 소식 삭제\n" + (note or ("지울 소식을 고르세요. (봇이 올린 최근 소식 10개)" if posts else "지울 수 있는 최근 소식이 없음"))))
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = self._back
+        if picked is not None:
+            box.add_item(discord.ui.TextDisplay(f"이 소식을 지울까요? 되돌릴 수 없음\n**{picked[2][:200]}**"))
+            yes = discord.ui.Button(label="지우기", emoji="🗑️", style=discord.ButtonStyle.danger)
+            yes.callback = self._confirm(picked)
+            box.add_item(discord.ui.ActionRow(yes, back))
+        else:
+            if posts:
+                menu = discord.ui.Select(placeholder="최근 올라온 소식", options=[
+                    discord.SelectOption(label=label[:100], value=str(i)) for i, (_, _, label) in enumerate(posts)])
+                menu.callback = self._pick(menu)
+                box.add_item(discord.ui.ActionRow(menu))
+            box.add_item(discord.ui.ActionRow(back))
+        self.add_item(box)
+
+    async def _back(self, interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(view=NewsView(self._settings, self._save, self._ctx))
+
+    def _pick(self, menu):
+        async def callback(interaction: discord.Interaction) -> None:
+            picked = self._posts[int(menu.values[0])]
+            await interaction.response.edit_message(view=DeleteView(self._settings, self._save, self._ctx, self._posts, picked=picked))
+        return callback
+
+    def _confirm(self, picked):
+        async def callback(interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
+            ok = await self._ctx.delete_news(picked[0], picked[1])
+            rest = [p for p in self._posts if p[1] != picked[1]] if ok else self._posts
+            await interaction.edit_original_response(view=DeleteView(
+                self._settings, self._save, self._ctx, rest, note="지웠음" if ok else "못 지웠음 (이미 지워졌거나 권한이 없음)"))
+        return callback

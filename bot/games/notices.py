@@ -114,7 +114,8 @@ class ZenlessFeed(_GameFeed):
 
 # ------------------------------------------------------------------------------------------------- Wuthering Waves
 WW_JSON = "https://hw-media-cdn-mingchao.kurogame.com/akiwebsite/website2.0/json/G152/kr/MainMenu.json"
-WW_NEWS = "https://wutheringwaves.kurogames.com/ko/main/news/detail"
+WW_NEWS = "https://wutheringwaves.kurogames.com/kr/main/news/detail"  # the site calls Korean "kr"; "ko" lands on a black page
+WW_KEY = "https://wutheringwaves.kurogames.com/ko/main/news/detail"  # what "already announced" was remembered by: kept so old notices do not look new
 WW_EVENT_TYPE = "64"
 
 
@@ -139,7 +140,8 @@ class WutheringFeed(_GameFeed):
             if kind is None:
                 continue
             url = f"{WW_NEWS}/{aid}"
-            out.setdefault(url, Notice(url, title, url, _day(a.get("startTime")), kind))  # each article is listed twice
+            key = f"{WW_KEY}/{aid}"
+            out.setdefault(key, Notice(key, title, url, _day(a.get("startTime")), kind))  # each article is listed twice
         return sorted(out.values(), key=lambda n: n.day or date.min, reverse=True)[:60]
 
 

@@ -117,16 +117,19 @@ def test_unprompted_can_be_a_sticker_and_not_the_one_just_sent():
 
 
 def test_settings_defaults_toggle_and_panel():
-    from bot.settings_ui import SettingsView, settings_embed
+    from bot.settings_ui import SettingsView
     assert DEFAULTS["sticker_enabled"] is True and DEFAULTS["sticker_probability"] == 0.15
     assert apply_changes(dict(DEFAULTS), sticker=False)["sticker_enabled"] is False
-    assert any(f.name == "스티커" and "켜짐" in f.value for f in settings_embed(dict(DEFAULTS)).fields)
 
     async def build(s):
         return SettingsView(s, save=None)
 
-    assert asyncio.run(build(dict(DEFAULTS))).sticker_btn.label == "스티커 켜짐"
-    assert asyncio.run(build({**DEFAULTS, "sticker_enabled": False})).sticker_btn.label == "스티커 꺼짐"
+    def sticker_label(s):
+        view = asyncio.run(build(s))
+        sec = [c for c in view.children[0].children if getattr(c, "accessory", None) is not None and "스티커" in c.children[0].content][0]
+        return sec.accessory.label
+
+    assert sticker_label(dict(DEFAULTS)) == "켜짐" and sticker_label({**DEFAULTS, "sticker_enabled": False}) == "꺼짐"
 
 
 # --- sending (main.py) --------------------------------------------------------------------------------------------------
