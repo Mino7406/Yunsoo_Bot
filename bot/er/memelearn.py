@@ -137,8 +137,9 @@ class LearnedMemes:
             if f["phrase"] in by_phrase:
                 by_phrase[f["phrase"]]["seen"] = now
             else:
-                # "approved": false = waiting for someone to read it: a small model guesses meanings from titles and gets some wrong
-                by_phrase[f["phrase"]] = {**f, "learned": now, "seen": now, "approved": False}
+                # auto-approved on purpose (owner's call): a small model guesses meanings from titles and some are wrong;
+                # set "approved": false in learned_memes.json to switch one off
+                by_phrase[f["phrase"]] = {**f, "learned": now, "seen": now, "approved": True}
                 new += 1
         for p in seen_phrases & set(by_phrase):
             by_phrase[p]["seen"] = now
@@ -149,7 +150,7 @@ class LearnedMemes:
         return new
 
     def as_memes(self) -> list[Meme]:
-        """Only the approved ones are used in the prompt (set "approved": true in learned_memes.json after reading the meaning)."""
+        """Only the approved ones are used in the prompt (new ones are approved automatically; set "approved": false to disable one)."""
         out = []
         for m in self.memes:
             if not m.get("approved"):

@@ -66,12 +66,12 @@ def test_a_learned_meme_reaches_the_prompt_after_the_built_in_ones():
         memes_mod.set_learned([])
 
 
-def test_new_memes_wait_for_approval_and_learning_is_off_by_default(tmp_path):
+def test_new_memes_are_auto_approved_and_learning_is_off_by_default(tmp_path):
     from bot.settings import DEFAULTS
     assert DEFAULTS["meme_learning_enabled"] is False
     store = LearnedMemes(tmp_path / "m.json")
     store.merge([{"phrase": "말랑말랑", "meaning": "m", "reply": "r"}], set())
-    assert store.memes[0]["approved"] is False and store.as_memes() == []
+    assert store.memes[0]["approved"] is True and len(store.as_memes()) == 1
 
 
 def test_nothing_learned_yet_is_retried_every_hour_not_every_day(tmp_path):
