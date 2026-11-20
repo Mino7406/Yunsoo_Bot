@@ -1699,9 +1699,7 @@ class YunsooBot(discord.Client):
             return
         if session.is_expired():
             ended = await self._history(channel, start_id=session.start_id)
-            outcome = await asyncio.to_thread(self.responder.farewell, ended)
-            await self._send(channel, outcome)
-            session.end()
+            session.end()  # timed out: leave without a word (a goodbye is only said when told to leave)
             self._remember(channel_id, ended)
             log.info("session ended (idle) in %s; stats %s", channel_id, self.responder.stats)
             return
