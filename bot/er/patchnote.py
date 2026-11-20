@@ -228,14 +228,14 @@ class PatchWatcher:
         self._path = Path(state_path)
         try:
             s = json.loads(self._path.read_text(encoding="utf-8"))
-            self._seen, self._seeded = set(s.get("seen", [])), bool(s.get("seeded"))
+            self._seen, self._seeded = dict.fromkeys(s.get("seen", [])), bool(s.get("seeded"))
         except (OSError, ValueError):
-            self._seen, self._seeded = set(), False
+            self._seen, self._seeded = {}, False
 
     def _save(self) -> None:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps({"seeded": self._seeded, "seen": sorted(self._seen)[-200:]}), encoding="utf-8")
+            self._path.write_text(json.dumps({"seeded": self._seeded, "seen": list(self._seen)[-300:]}), encoding="utf-8")
         except OSError:
             pass
 
@@ -243,12 +243,12 @@ class PatchWatcher:
         """Posts not announced yet, oldest first (call confirm() for each after it is posted)."""
         posts = self._news.posts("patchnote", 1)
         if not self._seeded:
-            self._seen |= {p.id for p in posts}
+            self._seen.update(dict.fromkeys(p.id for p in posts))
             self._seeded = True
             self._save()
             return []
         return sorted((p for p in posts if p.id not in self._seen), key=lambda p: p.created)
 
     def confirm(self, post: Post) -> None:
-        self._seen.add(post.id)
+        self._seen[post.id] = None
         self._save()

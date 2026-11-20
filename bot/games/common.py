@@ -181,6 +181,9 @@ def mentions(lines: list[str], name: str, all_names: set[str]) -> list[str]:
     return patch_lines("\n".join(lines), name, all_names)[:MAX_PATCH_LINES]
 
 
+MAX_NEW_AGE_DAYS = 30
+
+
 class FeedWatcher:
     """Spots a new patch note the moment a game's list shows it. The first round only remembers what is there."""
 
@@ -189,28 +192,32 @@ class FeedWatcher:
         self._path = Path(state_path)
         try:
             s = json.loads(self._path.read_text(encoding="utf-8"))
-            self._seen, self._seeded = set(s.get("seen", [])), bool(s.get("seeded"))
+            self._seen, self._seeded = dict.fromkeys(s.get("seen", [])), bool(s.get("seeded"))
         except (OSError, ValueError):
-            self._seen, self._seeded = set(), False
+            self._seen, self._seeded = {}, False
 
     def _save(self) -> None:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps({"seeded": self._seeded, "seen": sorted(self._seen)[-100:]}), encoding="utf-8")
+            # newest remembered last: trimming by name order used to drop old posts (2019 notes) and announce them again
+            self._path.write_text(json.dumps({"seeded": self._seeded, "seen": list(self._seen)[-300:]}), encoding="utf-8")
         except OSError:
             pass
 
     def check(self) -> list[PatchEntry]:
         entries = self._entries()
         if not self._seeded:
-            self._seen |= {e.key for e in entries}
+            self._seen.update(dict.fromkeys(e.key for e in entries))
             self._seeded = True
             self._save()
             return []
-        return sorted((e for e in entries if e.key not in self._seen), key=lambda e: e.day or date.min)
+        today = datetime.now(KST).date()
+        # a post dated long ago is never "new" (an old note whose key fell out of the memory must not be announced again)
+        fresh = (e for e in entries if e.key not in self._seen and (e.day is None or (today - e.day).days <= MAX_NEW_AGE_DAYS))
+        return sorted(fresh, key=lambda e: e.day or date.min)
 
     def confirm(self, entry: PatchEntry) -> None:
-        self._seen.add(entry.key)
+        self._seen[entry.key] = None
         self._save()
 
 

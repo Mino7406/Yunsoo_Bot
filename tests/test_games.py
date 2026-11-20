@@ -194,3 +194,25 @@ def test_time_helpers():
     assert until_text("2026-11-13T14:00:00.000Z", now) == "4일 7시간 후"
     assert until_text("2026-11-09T06:00:00.000Z", now) == "지남"
     assert html_lines("<p>가</p><script>x</script><div>나 <b>다</b></div>") == ["가", "나 다"]
+
+
+def test_watcher_never_announces_old_posts_even_if_forgotten(tmp_path):
+    old = PatchEntry("https://x/9-23-notes", "[#6] 9.23 패치 노트(수정)", "https://x/old", date(2019, 11, 20))
+    many = [PatchEntry(f"https://x/league-{i:03d}", f"{i} 패치", f"https://x/{i}", date(2026, 11, 1)) for i in range(150)]
+    w = FeedWatcher(lambda: [old] + many, tmp_path / "w.json")
+    w.check()                                                       # seeding
+    assert FeedWatcher(lambda: [old] + many, tmp_path / "w.json").check() == []
+    import json
+    (tmp_path / "w.json").write_text(json.dumps({"seeded": True, "seen": []}), encoding="utf-8")   # memory lost the old key
+    got = FeedWatcher(lambda: [old], tmp_path / "w.json").check()
+    assert got == []                                                # a 2019 note is not new
+
+
+def test_watcher_memory_keeps_newest_not_alphabetical_last(tmp_path):
+    items = [PatchEntry(f"k{i}", "t", "u", date(2026, 11, 1)) for i in (900, 5)]   # "k5" sorts after "k900"? no: key order must not matter
+    w = FeedWatcher(lambda: items, tmp_path / "w.json")
+    w.check()
+    for i in range(400):
+        w.confirm(PatchEntry(f"z{i:03d}", "t", "u", None))
+    saved = __import__("json").loads((tmp_path / "w.json").read_text(encoding="utf-8"))["seen"]
+    assert saved[-1] == "z399" and "z100" in saved and "k900" not in saved
