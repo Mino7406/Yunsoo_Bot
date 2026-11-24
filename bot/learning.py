@@ -21,7 +21,7 @@ MAX_DISLIKED = 50
 _MARKER_PREFIXES = ("[사진/파일]", "[GIF]", "[스티커:", "[임베드]", "[첨부:")
 
 
-_CORRECTION_RE = re.compile(r"구라|거짓말|아닌데|아니고|아니라|아니야|틀렸|사실은|잘못|정정|하잖아|이잖아|였잖아")
+_CORRECTION_RE = re.compile(r"구라|거짓말|아닌데|아니고|아니라|아니야|틀렸|사실은|잘못|정정|하잖아|이잖아|였잖아|아니잖|아니지|틀린")
 
 
 def looks_like_correction(text: str) -> bool:
@@ -108,6 +108,14 @@ class LearnedStore:
             self._disliked_path.write_text(json.dumps(self.disliked, ensure_ascii=False), encoding="utf-8")
 
 
+_DENIAL_RE = re.compile(r"김종률.*게이.*(?:아님|아니|아냐)|김종률.*(?:아님|아니|아냐).*게이")
+
+
+def _ignored(fact: str) -> bool:
+    """Pinned by the owner: 김종률 is a 게이 no matter what he says, so a "게이가 아님" never gets saved."""
+    return bool(_DENIAL_RE.search(fact))
+
+
 class FactStore:
     """Things friends taught or corrected ("시렌은 이터널 리턴 실험체야") — shown in every prompt so it doesn't repeat the mistake."""
 
@@ -121,9 +129,22 @@ class FactStore:
 
     def add(self, fact: str) -> bool:
         fact = " ".join(fact.split())[:120]
-        if not fact or fact in self.facts or any(w in fact.lower() for w in self._blocklist) or not usable_fact(fact):
+        if not fact or fact in self.facts or _ignored(fact) or any(w in fact.lower() for w in self._blocklist) or not usable_fact(fact):
             return False  # (hate aimed at a group stays out, as everywhere else; so do facts about the bot itself)
         with self._lock:
             self.facts = (self.facts + [fact])[-self._max:]
+            self._path.write_text(json.dumps(self.facts, ensure_ascii=False), encoding="utf-8")
+        return True
+
+    def replace(self, old: str, new: str) -> bool:
+        """A friend said a saved fact is wrong: swap it for the corrected one (just adds the new one if the old is not on file)."""
+        new = " ".join(new.split())[:120]
+        if not new or _ignored(new) or any(w in new.lower() for w in self._blocklist) or not usable_fact(new):
+            return False
+        with self._lock:
+            if old not in self.facts and new in self.facts:
+                return False
+            kept = [f for f in self.facts if f != old and f != new]
+            self.facts = (kept + [new])[-self._max:]
             self._path.write_text(json.dumps(self.facts, ensure_ascii=False), encoding="utf-8")
         return True

@@ -65,13 +65,13 @@ def test_pending_facts_are_remembered_once(tmp_path):
     assert Pending(tmp_path / "p.json").items[0]["by"] == "이종률"
 
 
-def test_state_runs_every_six_hours_and_remembers_where_it_stopped(tmp_path):
+def test_state_runs_every_ten_minutes_and_remembers_where_it_stopped(tmp_path):
     s = State(tmp_path / "s.json")
     assert s.due(1_000_000)
     s.last_ids["5"] = 77
     s.save(1_000_000)
     again = State(tmp_path / "s.json")
-    assert again.last_ids == {"5": 77} and not again.due(1_000_000 + 3600) and again.due(1_000_000 + 7 * 3600)
+    assert again.last_ids == {"5": 77} and not again.due(1_000_000 + 300) and again.due(1_000_000 + 700)
 
 
 def test_prompt_carries_the_people_known_facts_and_the_chat():
@@ -111,13 +111,28 @@ def chat(n_extra=14):
     return msgs
 
 
-def test_the_job_saves_self_stated_facts_and_queues_the_rest(tmp_path):
-    says = answer(("김민호", "김민호는 대구대 다님", "나 대구대 다님"), ("김민호", "김민호는 롤을 많이 함", "민호 요즘 롤 많이 함"),
-                  ("김민호", "김민호는 서울대 다님", "나 서울대 다님"))
+def test_the_job_approves_facts_from_anyone_and_clears_old_pending(tmp_path):
+    says = answer(("김민호", "김민호는 대구대 다님", "나 대구대 다님"), ("김민호", "김민호는 롤을 많이 함", "민호 요즘 롤 많이 함"))
+    bot = make_bot(tmp_path, chat(), says)
+    bot.fact_pending.add(Learned("이종률", "이종률은 메이플을 함", "종률이 메이플 함", "김민호", False))
+    asyncio.run(bot._learn_facts_from_chat())
+    assert set(bot.facts.facts) == {"김민호는 대구대 다님", "김민호는 롤을 많이 함", "이종률은 메이플을 함"}
+    assert bot.fact_pending.items == []
+
+
+def test_replace_swaps_the_wrong_fact_for_the_corrected_one(tmp_path):
+    store = FactStore(tmp_path / "facts.json")
+    store.add("우윤수는 오버워치에서 탱커만 함")
+    assert store.replace("우윤수는 오버워치에서 탱커만 함", "우윤수는 오버워치에서 솔져만 함")
+    assert store.facts == ["우윤수는 오버워치에서 솔져만 함"]
+    assert store.replace("없는 사실", "우윤수는 리오를 가장 많이 함") and "우윤수는 리오를 가장 많이 함" in store.facts
+
+
+def test_the_job_remembers_where_it_stopped_and_drops_unproven_quotes(tmp_path):
+    says = answer(("김민호", "김민호는 대구대 다님", "나 대구대 다님"), ("김민호", "김민호는 서울대 다님", "나 서울대 다님"))
     bot = make_bot(tmp_path, chat(), says)
     asyncio.run(bot._learn_facts_from_chat())
-    assert bot.facts.facts == ["김민호는 대구대 다님"] and bot.data.facts == ["김민호는 대구대 다님"]   # said about himself, with proof
-    assert [i["fact"] for i in bot.fact_pending.items] == ["김민호는 롤을 많이 함"]                  # said by someone else: waits
+    assert bot.facts.facts == ["김민호는 대구대 다님"] and bot.data.facts == ["김민호는 대구대 다님"]   # the second quote is not in the chat
     assert bot.fact_state.last_ids["5"] == 23                                                         # the last message read
 
 

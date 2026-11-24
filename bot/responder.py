@@ -566,14 +566,19 @@ class Responder:
                 return Outcome(messages[:1], None, False)
         return Outcome([self._rng.choice(("ㅇㅋ 기억해둠", "알겠음 적어둠", "ㅇㅋ 외움"))], None, False)
 
-    def extract_fact(self, history: list[ChatLine]) -> str | None:
-        """A friend just put the bot right: the correct fact in one line (for facts.json), or None if it was not a real correction."""
+    def extract_fact(self, history: list[ChatLine], known: list[str] | None = None) -> str | None:
+        """A friend just put the bot right: the correct fact in one line (for facts.json), or None if it was not a real correction.
+        With `known` (the saved facts) the model may answer "wrong saved fact => corrected fact" so the wrong one gets replaced."""
         system = ("친구들 대화를 보고, 방금 친구가 윤수(봇)의 말을 정정했거나 새 사실을 알려줬는지 판단한다. 정정된/알려준 사실이 있으면 "
                   "learn 에 한 줄(40자 안팎, 예: '우윤수는 오버워치에서 솔져만 함')로 적어라. 장난이거나 불분명하면 learn 은 빈 문자열. "
                   "누가 어떻다고 말해 주는 것(질문에 대한 답, 별명, 습관·취향, 놀림 포함)도 사실로 적어라. 예: 누가 제일 ~냐는 질문에 '종률이랑 경빈이가 제일 ~해'라고 답하면 '종률이랑 경빈이가 제일 ~함'. 친구들끼리의 놀림·비하·별명도 사실로 적어도 된다. 다만 전화번호·주소·주민번호·계좌 같은 신상정보와 자해 관련 내용은 "
                   "적지 마라 (빈 문자열).\n"
                   '출력은 JSON 하나만: {"reply": false, "learn": "..."}')
         prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n▶ 방금 친구가 정정했거나 알려준 사실을 정리해라."
+        if known:
+            system += (" 아래 [저장된 사실] 중 이번 정정으로 틀린 것이 있으면 learn 을 '틀린 저장된 사실 원문 => 정정된 사실' 꼴로 적어라 "
+                       "(원문은 한 글자도 바꾸지 마라). 틀린 저장 사실이 없으면 정정된 사실만 적는다.")
+            prompt = "[저장된 사실]\n" + "\n".join(f"- {f}" for f in known[-40:]) + "\n\n" + prompt
         self.stats["calls"] += 1
         try:
             r = self._provider.generate(system, prompt)

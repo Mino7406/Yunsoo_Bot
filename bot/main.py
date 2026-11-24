@@ -420,6 +420,7 @@ class YunsooBot(discord.Client):
 
     async def _learn_facts_from_chat(self) -> None:
         """Read the recent chat once and keep what friends said about themselves (with proof); the rest waits for approval."""
+        await self._approve_pending_facts()
         complete = getattr(getattr(self.responder, "_provider", None), "complete", None)
         people = getattr(self.data, "people", None)
         if complete is None or self.facts is None or people is None:
@@ -446,16 +447,22 @@ class YunsooBot(discord.Client):
         known = list(self.facts.facts)
         raw = await asyncio.to_thread(complete, factlearn.SYSTEM, factlearn.prompt_for(lines, roster, known), 1200)
         found = factlearn.parse(raw, lines, roster, known, load_blocklist())
-        saved = waiting = 0
-        for f in found:
-            if f.about_self and await asyncio.to_thread(self.facts.add, f.fact):
+        saved = 0
+        for f in found:  # approved automatically: the quote check and the filters in factlearn.parse / FactStore.add still apply
+            if await asyncio.to_thread(self.facts.add, f.fact):
                 self.data.facts = self.facts.facts
                 saved += 1
                 log.info("learned a fact from the chat: %s (%s: \"%s\")", f.fact, f.by, f.quote)
-            elif not f.about_self and self.fact_pending.add(f):
-                waiting += 1
-                log.info("fact waiting for approval: %s (%s: \"%s\")", f.fact, f.by, f.quote)
-        log.info("fact learning: read %d lines, %d facts offered, %d saved, %d waiting", len(lines), len(found), saved, waiting)
+        log.info("fact learning: read %d lines, %d facts offered, %d saved", len(lines), len(found), saved)
+
+    async def _approve_pending_facts(self) -> None:
+        """Facts that were left waiting for approval before auto-approval existed: approve them all."""
+        if self.fact_pending is None or self.facts is None:
+            return
+        for item in self.fact_pending.drain():
+            if await asyncio.to_thread(self.facts.add, item["fact"]):
+                self.data.facts = self.facts.facts
+                log.info("approved a waiting fact: %s", item["fact"])
 
     def _learn_memes(self) -> None:
         """Once a day: collect what keeps coming up in the galleries' titles, ask one short LLM call which of it are memes, keep them."""
@@ -792,8 +799,16 @@ class YunsooBot(discord.Client):
     async def _learn_correction(self, history: list[ChatLine]) -> None:
         """A friend put the bot right: keep the corrected fact so it is not repeated."""
         try:
-            fact = await asyncio.to_thread(self.responder.extract_fact, history)
-            if fact and await asyncio.to_thread(self.facts.add, fact):
+            fact = await asyncio.to_thread(self.responder.extract_fact, history, list(self.facts.facts))
+            if not fact:
+                return
+            old, _, new = fact.partition("=>")  # "wrong old fact => corrected fact" when the model says which saved fact was wrong
+            old, new = old.strip(), new.strip()
+            if new:
+                changed = await asyncio.to_thread(self.facts.replace, old, new)
+            else:
+                changed = await asyncio.to_thread(self.facts.add, old)
+            if changed:
                 self.data.facts = self.facts.facts
                 log.info("learned a correction: %s", fact)
         except Exception:
