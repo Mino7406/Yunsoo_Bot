@@ -34,9 +34,14 @@ _QUESTIONISH_RE = re.compile(r"(?:\?|냐|니|까|뭐|왜)\s*$")
 _BIG_CLAIM_RE = re.compile(r"(?:제일|가장|진짜|완전|원래|맨날|항상|보통).{0,10}(?:해|함|임|이야|야|지|다|음)$|(?:이|가|은|는)\s.{0,16}(?:해|함|임|이야|야|다|음)$")
 
 
+_NOT_AN_ORDER_RE = re.compile(r"(?:\?|냐|니|까|뭐|왜)\s*$|하면\s.*(?:않|안)|(?:안|못)\s?(?:할|하)(?:껄|걸|거|듯)|말만|그냥\s?해본|ㅋㅋ.*외워")
+
+
 def looks_like_teaching(text: str) -> bool:
-    """A friend saying "기억해둬", "참고로", "사실은": telling the bot something on purpose."""
-    return bool(_TEACH_MARK_RE.search(text or ""))
+    """A friend saying "기억해둬", "참고로", "사실은": telling the bot something on purpose. A question, a "what if" or a joke that merely
+    contains "외워" ("매일매일 외우라 하면 조교당하지 않을까?", "말만 이렇게하고 안할껄") is not teaching."""
+    text = text or ""
+    return bool(_TEACH_MARK_RE.search(text)) and not _NOT_AN_ORDER_RE.search(text)
 
 
 def teaching_candidate(history, person_tokens) -> bool:

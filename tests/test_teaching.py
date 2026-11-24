@@ -21,6 +21,9 @@ def test_what_sounds_like_a_friend_telling_the_bot_something():
         assert looks_like_teaching(t), t
     for t in ("점심 뭐먹냐", "ㅋㅋ 인정", "헉", "이리 전적 어때"):
         assert not looks_like_teaching(t), t
+    # a question / "what if" / joke that only contains "외워" is not a lesson (these got "기억은 했음", "한 번만 외우셈")
+    for t in ("매일매일 외우라 하면 조교당하지 않을까?", "말만 이렇게하고 안할껄", "ㅋㅋ 그거 외워 봐야 안할걸", "이거 외워도 되나?"):
+        assert not looks_like_teaching(t), t
 
 
 def test_a_name_plus_a_statement_after_the_bot_spoke_is_worth_checking():
