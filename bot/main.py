@@ -34,7 +34,9 @@ from bot.engage import should_answer
 from bot.flow import FlowTracker
 from bot.memory import ConversationMemory, summarize as summarize_conversation
 from bot.ime import ImeFixer
-from bot.learning import looks_like_correction, teaching_candidate
+from bot.learning import PINNED_REFUSALS, is_pinned_denial, looks_like_correction, teaching_candidate
+
+PINNED_REFUSED = "__pinned_refused__"
 from bot.friendchat import FriendChatStore, FriendChatTracker
 from bot.er.charinfo import CharInfo, detect_character_request
 from bot.er.client import DakClient, ErError
@@ -790,6 +792,9 @@ class YunsooBot(discord.Client):
         if self.facts is None or not teaching_candidate(history, self._person_tokens):
             return None
         fact = await asyncio.to_thread(self.responder.extract_fact, history)
+        if fact and is_pinned_denial(fact):
+            log.info("refused to learn: %s", fact)
+            return PINNED_REFUSED  # said instead of "기억해둠", which would be a lie: nothing was saved
         if fact and await asyncio.to_thread(self.facts.add, fact):
             self.data.facts = self.facts.facts
             log.info("learned from what a friend told it: %s", fact)
@@ -1804,7 +1809,9 @@ class YunsooBot(discord.Client):
             plain_chat = True
             started = time.monotonic()
             taught = await self._maybe_learn_taught(history)
-            if taught:
+            if taught == PINNED_REFUSED:
+                outcome = Outcome([self._rng.choice(PINNED_REFUSALS)], None, False)
+            elif taught:
                 outcome = await asyncio.to_thread(self.responder.acknowledge, history, taught)
             elif should_answer(history, self._rng):
                 outcome = await asyncio.to_thread(self.responder.respond, history)

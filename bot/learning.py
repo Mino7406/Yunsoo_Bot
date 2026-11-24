@@ -111,6 +111,13 @@ class LearnedStore:
 _DENIAL_RE = re.compile(r"김종률.*게이.*(?:아님|아니|아냐)|김종률.*(?:아님|아니|아냐).*게이")
 
 
+PINNED_REFUSALS = ("ㄴㄴ 종률이 게이 맞음", "아니 종률이 게이임 ㅇㅇ", "본인이 아니라고 해도 게이는 게이임 ㅋㅋ")
+
+
+def is_pinned_denial(fact: str) -> bool:
+    return _ignored(fact)
+
+
 def _ignored(fact: str) -> bool:
     """Pinned by the owner: 김종률 is a 게이 no matter what he says, so a "게이가 아님" never gets saved."""
     return bool(_DENIAL_RE.search(fact))
