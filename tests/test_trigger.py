@@ -53,6 +53,7 @@ def test_recognizes_being_called_like_a_person(text):
 @_pytest.mark.parametrize("text", [
     "윤수가 어제 롤함", "윤수는 안 왔냐", "어제 윤수 롤하더라", "윤수정 왔냐", "윤수한테 물어봐", "윤수 어제 롤하더라",
     "윤수 어제 뭐했냐", "윤수봇이 어제 이상한 말함", "점심 뭐먹지", "ㅋㅋ", "",
+    "코드주면 그냥 윤수봇 통합해줄게", "윤수 이리하면 알림오게 만들었어",
     "젠장 우윤수", "아 젠장 우윤수", "ㅅㅂ 우윤수", "젠장 윤수",   # an exclamation before the name: a phrase, not a call
 ])
 def test_talking_about_him_is_not_calling_him(text):

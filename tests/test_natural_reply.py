@@ -428,7 +428,7 @@ def gif_responder(p, seed=0, gif_enabled=True):
     d = _data(gif_enabled)
     d.emojis = [{"emoji": "💀", "count": 87}, {"emoji": "🦆", "count": 700}]
     d.settings.update(emoji_enabled=True, gif_enabled=gif_enabled, gif_reply_probability=p)
-    return _Resp(d, _EI(d.examples), _Fake(_R(True, ["귀여운 고양이네"], None, reaction="💀")), rng=_rnd.Random(seed)), d
+    return _Resp(d, _EI(d.examples), _Fake(_R(True, ["귀여운 고양이네"], next(iter(d.gifs), None), reaction="💀")), rng=_rnd.Random(seed)), d
 
 
 def gif_chat(*earlier_bot):
@@ -458,9 +458,14 @@ def test_no_gif_right_after_the_bot_sent_one_or_when_gifs_are_off():
     assert all(not gif_responder(1.0, seed=s, gif_enabled=False)[0].respond(gif_chat()).gif for s in range(30))
 
 
-def test_a_sticker_or_emoji_is_never_answered_with_a_gif():
+def test_a_sticker_or_emoji_respects_ordinary_gif_probability():
     h = [_CL("윤수봇", "왜", "bot", msg_id=1), _CL("철수", "<:cat:1> [이미지: 고양이]", "human", new=True, msg_id=2)]
-    assert all(not gif_responder(1.0, seed=s)[0].respond(h).gif for s in range(30))
+    r, d = gif_responder(1.0)
+    d.settings["gif_probability"] = 0
+    assert not r.respond(h).gif
+    r, d = gif_responder(1.0)
+    d.settings["gif_probability"] = 1
+    assert r.respond(h).gif in d.gifs
 
 
 def test_the_default_for_the_real_bot_is_sometimes():

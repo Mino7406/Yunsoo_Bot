@@ -302,6 +302,13 @@ def test_prompt_nudges_to_keep_going_when_conversation_is_flowing():
     assert "이어지는 대화" not in prompt
 
 
+def test_reply_context_identifies_the_webhook_message():
+    d = data()
+    history = [ChatLine("민호", "저건 뭐야?", "human", new=True, quoted_context="고양이 알림: 웨에에옹")]
+    _, prompt = build_prompt(d, ExampleIndex(d.examples), history)
+    assert "답글 원본: 고양이 알림: 웨에에옹" in prompt
+
+
 def test_flowed_replies_get_a_smaller_boost_and_show_up_in_the_prompt():
     d = data()
     d.examples += [dict(ex("이거 어케함", "잘 이어진 답"), source="flowed")]

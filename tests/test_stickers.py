@@ -75,8 +75,8 @@ def test_a_friends_sticker_is_answered_with_a_sticker_much_more_readily():
         r = make(LLMReply(True, ["ㅋㅋ"], None, sticker="냐아아악"), probability=0.15, reply_probability=0.5, seed=seed)
         sent += bool(r.respond(say("[스티커:꺼져라]")).sticker)
     assert 70 <= sent <= 130                                                      # about half
-    r = make(LLMReply(True, ["ㅋㅋ"], None), reply_probability=1.0)             # the model named none: any sticker answers one
-    assert r.respond(say("[스티커:꺼져라]")).sticker in NAMES
+    r = make(LLMReply(True, ["ㅋㅋ"], None), reply_probability=1.0)             # the model named none: keep the words
+    assert r.respond(say("[스티커:꺼져라]")).messages == ["ㅋㅋ"]
 
 
 def test_asking_for_a_sticker_always_gets_it_even_at_zero_probability():

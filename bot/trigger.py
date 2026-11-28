@@ -47,14 +47,7 @@ def is_dismissal(text: str, addressed: bool = False) -> bool:
     return bool(_DISMISS_BROAD_RE.search(text)) and (addressed or is_called(text))
 
 
-_NAME_RE = re.compile("|".join(NICKNAMES))
-
-
 _REAL_REF_RE = re.compile(r"(?:진짜|찐|본체|원본)\s?(?:우\s?|엄\s?)?윤수|윤수\s?본체")
-_REAL_BEFORE_RE = re.compile(r"(?:진짜|찐|본체|원본)\s?(?:우\s?|엄\s?)?$")
-_ABOUT_AFTER_RE = re.compile(r"(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나|처럼|보다|만|까지|부터|라고|라는)")
-
-
 def refers_to_real(text: str) -> bool:
     """"진짜 윤수씨", "본체 윤수": the real person, not the bot."""
     return bool(_REAL_REF_RE.search(text or ""))
@@ -63,18 +56,8 @@ def refers_to_real(text: str) -> bool:
 def mentions_bot(text: str) -> bool:
     """The bot's name used to speak to it ("윤수 안뇽", "윤수씨 경빈이잖아"). A name that is only talked about ("윤수가 어제",
     "윤수한테 물어봐", "진짜 윤수씨 말로") is not a call."""
-    text = text or ""
-    if is_called(text):
-        return True
-    for m in _NAME_RE.finditer(text):
-        if _REAL_BEFORE_RE.search(text[max(0, m.start() - 6):m.start()]):
-            continue
-        if _ABOUT_AFTER_RE.match(text[m.end():]):
-            continue
-        if _CALL_END_RE.search(text) and not text[m.end():].strip(" ~!?.,"):
-            continue  # a name that only ends an exclamation ("젠장 우윤수"): is_called already said it is no call
-        return True
-    return False
+    return is_called(text)
+
 
 
 # --- being called without "하이": the way a person notices "아, 날 부르는구나" -------------------------------------
@@ -88,7 +71,7 @@ _ABOUT_RE = re.compile(rf"(?:{_ALL})(?:가|이|는|은|도|를|을|랑|이랑|�
 _ASKING_RE = re.compile(r"뭐|왜|어디|언제|누구|어케|어떻게|있냐|없냐|자냐|하냐|했냐|이냐|냐\??$|니\??$|\?|봐봐|봐라|와봐|알려|말해|해봐|ㄱ$|ㄱㄱ|하셈|보셈|좀|그만|빠져|비켜|나가|조용히|닥쳐|사라져|생각|어때|어떠|얼마|몇")
 _PAST_RE = re.compile(r"어제|아까|저번|그때|예전|옛날|전에|했었|하더라|더라|했는데|하던")
 _DIRECT_MAX_REST = 14  # "윤수 뭐함" is to the bot; a long sentence after the name is usually about him
-_BOT_NAME_RE = re.compile(r"윤수봇(?![가-힣])(?!(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|님|씨|형|누나))")
+
 
 
 # "윤수씨는 진짜윤수 어떻게 생각해": a name with a title and a topic particle, then a question = "and you, 윤수씨?" (said to the bot)
@@ -103,9 +86,9 @@ def is_called(text: str, real_active: bool = False) -> bool:
     ("윤수가 어제...", "윤수한테 물어봐"). real_active: the real 윤수 just spoke here, so a bare "윤수야" is
     probably meant for him — then only 하이-calls and 윤수봇 count."""
     text = text or ""
-    if is_invocation(text) or _BOT_NAME_RE.search(text) and not _ABOUT_RE.search(text.replace("윤수봇", "")):
+    if is_invocation(text):
         return True
-    if real_active:
+    if real_active and not re.search(r"윤수봇", text):
         return False
     topic = _TOPIC_CALL_RE.match(text)
     if (topic and _ASKING_RE.search(topic.group("rest")) and not _PAST_RE.search(topic.group("rest"))
@@ -115,6 +98,10 @@ def is_called(text: str, real_active: bool = False) -> bool:
     if m:
         rest = text[m.end():].strip()
         if m.group("filler") or m.group("voc") or m.group("punct") or not rest:
+            return True
+        if re.fullmatch(r"(?:안녕|안뇽|ㅎㅇ)[!.~]*", rest):
+            return True
+        if m.group("name") == "윤수봇" and re.search(r"(?:줘|주라|줄래|주세요|해라|대답|꺼져|안녕|ㅎㅇ|뭐해|[?])(?:[.!?~ ]*)$", rest):
             return True
         return bool(_ASKING_RE.search(rest)) and len(rest) <= _DIRECT_MAX_REST and not _PAST_RE.search(rest)
     m = _CALL_END_RE.search(text)

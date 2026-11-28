@@ -302,24 +302,6 @@ class Responder:
         gifs = list(self._data.gifs.values())
         return self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]["url"]
 
-    def _gif_for_gif(self, history: list[ChatLine]) -> str | None:
-        """A GIF came in: now and then answer in kind (settings gif_reply_probability), with a favourite that fits, else any favourite.
-        Not right after the bot sent one, and never when GIFs are off."""
-        s = self._data.settings
-        new = [l for l in history if l.new and l.kind != "bot"]
-        if not new or not all(is_gif_only(l.text) for l in new) or not s.get("gif_enabled") or not self._data.gifs:
-            return None
-        recent_bot = [l.text for l in history[-GIF_COOLDOWN_LINES:] if l.kind == "bot"]
-        if any(t.startswith("[네가 보낸 짤") or t.strip() in self._data.gifs for t in recent_bot):
-            return None
-        if self._rng.random() >= float(s.get("gif_reply_probability", 0.0)):
-            return None
-        fit = pick_gif(self._data.gifs, retrieval_query(history), self._rng)
-        if fit:
-            return fit
-        gifs = list(self._data.gifs.values())
-        return self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]["url"]
-
     def _reaction(self, emoji: str | None) -> str | None:
         """Probability-gated reaction; mostly 🦆 (his top emoji), otherwise the model's pick if it is one of his."""
         s = self._data.settings
@@ -426,6 +408,8 @@ class Responder:
             log.info("staying out: friends talking among themselves (%s)", (r.situation or "")[:70])
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
+        if emoji_only_turn(history) and (r.reply or r.sticker or r.gif or r.reaction):
+            return self._emoji_answer(r, history)
         if not r.reply:
             if sticker_request(history) is not None:  # "잘자콘 달아줘" with no words to add: the sticker IS the answer, never a 🦆
                 sticker = self._sticker(r.sticker, history)
@@ -440,12 +424,6 @@ class Responder:
                 return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
-        if sticker_only_turn(history):  # a friend sent only a sticker (which also looks like "only an emoji" to the check below): sticker first
-            sticker = self._sticker(r.sticker, history)
-            if sticker:
-                return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
-        if self._data.settings.get("emoji_enabled", True) and emoji_only_turn(history):
-            return self._emoji_answer(r, history)
         messages, url_in_text = self._clean_messages(r.messages)
         if r.situation:
             log.info("situation: %s", r.situation[:80])
@@ -588,19 +566,28 @@ class Responder:
         return fact if fact and not _SENSITIVE_RE.search(fact) else None
 
     def _emoji_answer(self, r: LLMReply, history: list[ChatLine]) -> Outcome:
-        """A friend sent just an emoji, sticker or GIF: answer with one of 윤수's emojis (or, for a GIF, sometimes a GIF of his),
-        never with a comment about the picture."""
-        gif = self._gif_for_gif(history)
-        if gif is not None:
-            return Outcome([], gif, False, None, None, r.learn)
-        his = [e["emoji"] for e in self._data.emojis]
-        tokens = [t for m in r.messages for t in _CUSTOM_EMOJI_RE.findall(m) + _EMOJI_RE.findall(m)]
-        pick = next((t for t in tokens + [r.reaction or ""] if t in his), None)
-        if pick is None and his:
-            pick = self._rng.choices(his, weights=[e["count"] for e in self._data.emojis])[0]
-        if pick is None:
-            return Outcome([], None, False, None, None, r.learn)
-        return Outcome([pick], None, False, self._reply_target(r, history), None, r.learn)
+        """Use media selected for this turn; a short line is also a complete answer."""
+        target = self._reply_target(r, history)
+        settings = self._data.settings
+        new = [line for line in history if line.new and line.kind != "bot"]
+        if r.sticker in (self._data.sticker_names or []) and settings.get("sticker_enabled", True):
+            key = "sticker_reply_probability" if all("[스티커:" in l.text for l in new) else "sticker_probability"
+            if self._rng.random() < float(settings.get(key, 0.5 if key == "sticker_reply_probability" else 0)):
+                return Outcome([], None, False, target, learn=r.learn, sticker=r.sticker)
+        if r.gif in self._data.gifs and settings.get("gif_enabled"):
+            key = "gif_reply_probability" if all(is_gif_only(l.text) for l in new) else "gif_probability"
+            recent = [l.text for l in history[-GIF_COOLDOWN_LINES:] if l.kind == "bot"]
+            if (not any(t.startswith("[네가 보낸 짤") or t.strip() in self._data.gifs for t in recent)
+                    and self._rng.random() < float(settings.get(key, 0))):
+                return Outcome([], r.gif, False, target, learn=r.learn)
+        if settings.get("emoji_enabled", True):
+            tokens = [t for m in r.messages for t in _CUSTOM_EMOJI_RE.findall(m) + _EMOJI_RE.findall(m)]
+            allowed = {e["emoji"] for e in self._data.emojis}
+            pick = next((t for t in tokens + [r.reaction] if t in allowed), None)
+            if pick:
+                return Outcome([pick], None, False, target, learn=r.learn)
+        words, _ = self._clean_messages(r.messages)
+        return Outcome(words[:1] if r.reply else [], None, False, target, learn=r.learn)
 
     def search_instead(self, history: list[ChatLine]) -> Outcome | None:
         """The chat model did not know (or asked what the friend meant): look it up on the web and answer from that. Returns

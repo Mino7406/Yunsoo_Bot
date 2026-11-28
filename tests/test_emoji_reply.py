@@ -51,15 +51,21 @@ def test_an_emoji_the_model_already_chose_is_kept_and_the_chatter_dropped():
     assert r.respond(hist("😂")).messages == ["💀"]
 
 
-def test_with_no_usable_emoji_from_the_model_one_of_his_is_picked():
+def test_with_no_matching_emoji_keep_the_models_words():
     out = responder(LLMReply(True, ["뭐임 그건"], None, reaction="🥴")).respond(hist("<:cat:1> [이미지: 고양이]"))
-    assert out.messages[0] in ("💀", "🦆")
+    assert out.messages == ["뭐임 그건"]
 
 
 def test_ordinary_messages_and_emoji_off_are_untouched():
     assert responder(LLMReply(True, ["ㅋㅋ 한솥 ㄱ"], None)).respond(hist("ㅋㅋ 점심 뭐먹냐")).messages == ["ㅋㅋ 한솥 ㄱ"]
     off = responder(LLMReply(True, ["뭔 고양이임"], None), emoji_enabled=False).respond(hist("<:cat:1> [이미지: 고양이]"))
     assert off.messages == ["뭔 고양이임"]
+
+
+def test_wistful_sticker_can_get_words_and_playful_one_can_get_a_duck():
+    sad = hist("[스티커:별] [이미지: 눈물을 글썽이며 별을 안고 있음]")
+    assert responder(LLMReply(True, ["별은 꼭 쥐고 있네"], None)).respond(sad).messages == ["별은 꼭 쥐고 있네"]
+    assert responder(LLMReply(True, ["🦆"], None)).respond(hist("😂")).messages == ["🦆"]
 
 
 def test_the_prompt_forbids_inventing_what_people_said():

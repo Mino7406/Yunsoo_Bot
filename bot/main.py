@@ -877,7 +877,7 @@ class YunsooBot(discord.Client):
                        start_id: int | None = None) -> list[ChatLine]:
         msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
         msgs.reverse()
-        bot_msg_ids = {m.id for m in msgs if m.author.id == self.user.id}
+        originals = {m.id: m for m in msgs}
         lines = []
         for m in msgs:
             text = _message_text(m)
@@ -896,8 +896,15 @@ class YunsooBot(discord.Client):
             line.msg_id = m.id
             line.author_id = m.author.id
             ref = m.reference.message_id if m.reference else None
+            original = originals.get(ref) or getattr(m.reference, "resolved", None)
+            author = getattr(original, "author", None)
+            replying_to_bot = author is not None and author.id == self.user.id
+            if ref:
+                line.quoted_context = (f"{self._name(author)}: {_message_text(original)[:180]}" if author else "확인할 수 없음")
             line.to_bot = m.author.id != self.user.id and (
-                ref in bot_msg_ids or self.user in m.mentions or mentions_bot(m.content or ""))
+                replying_to_bot or self.user in m.mentions or mentions_bot(m.content or ""))
+            if ref and not line.to_bot:
+                line.new = False  # A reply elsewhere is context, not a request for this bot.
             lines.append(line)
         by_message_id = {line.msg_id: line for line in lines}
         for i, (message, line) in enumerate(zip(msgs, lines)):
@@ -1744,6 +1751,8 @@ class YunsooBot(discord.Client):
             return
         history = await self._history(channel, frozenset(batch), session.start_id)
         new_texts = [l.text for l in history if l.new]
+        if not new_texts:
+            return
         self._know_accounts(history)
         before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
         question = self._info_question(" ".join(strip_invocation(t) for t in new_texts), before)

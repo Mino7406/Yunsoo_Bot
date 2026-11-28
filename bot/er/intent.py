@@ -138,7 +138,7 @@ MAX_TARGETS = 2
 
 def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_game: bool = False,
                       context_targets: list[ErPlayer] | None = None) -> ErRequest | None:
-    called = is_called(text or "") or mentions_bot(text or "")  # "윤수씨 플탐도 알아봐줘" / "윤수 이리 전적 보여줘": about the one spoken to
+    called = is_called(text or "") or bool(re.match(r"^[? ]*(?:엄윤수|우윤수|윤수봇|윤수)\s*(?:전적|이터널리턴|플탐)", text or ""))  # "윤수씨 플탐도 알아봐줘" / "윤수 이리 전적 보여줘": about the one spoken to
     text = strip_invocation(text or "")
     named_game = bool(_GAME_RE.search(text)) or players.nickname_mentioned(text)
     if not named_game and not (context_game and _STRONG_STATS_RE.search(text)):
