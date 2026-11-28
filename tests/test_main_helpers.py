@@ -63,8 +63,8 @@ def test_bare_invocation_is_greeted_right_away_with_typing():
         async def __aexit__(self, *a):
             return False
 
-    async def send(text):
-        events.append(("send", text))
+    async def send(text, **kwargs):
+        events.append(("send", text, kwargs))
 
     channel = SimpleNamespace(id=5, typing=lambda: Typing(), send=send)
     responder = Responder.__new__(Responder)
@@ -80,6 +80,7 @@ def test_bare_invocation_is_greeted_right_away_with_typing():
     asyncio.run(run())
     assert events[0] == "typing"
     assert events[1][0] == "send" and events[1][1] in GREETINGS
+    assert events[1][2] == {"reference": msg, "mention_author": False}
     assert bot.sessions[5].active and bot.sessions[5].take_batch() is None  # tick won't answer it twice
 
 

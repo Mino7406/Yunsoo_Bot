@@ -37,9 +37,13 @@ def test_anything_said_to_the_bot_is_answered():
     assert addressed(h) and should_answer(h, random.Random(1), chime_in_p=0.0)
 
 
-def test_right_after_the_bots_own_line_the_next_message_is_probably_for_it():
-    h = chat(("윤수봇", "원딜이 제일 재밌음", "bot", False, False), ("영희", "ㅇㅇ 나도", "human", True, False))
-    assert bot_just_spoke(h) and should_answer(h, random.Random(1), chime_in_p=0.0)
+def test_after_a_bot_reply_only_its_conversation_partner_gets_an_undirected_followup():
+    h = [ChatLine("윤수봇", "원딜이 제일 재밌음", "bot", reply_to_author_id=7),
+         ChatLine("영희", "ㅇㅇ 나도", "human", new=True, author_id=8)]
+    assert bot_just_spoke(h) and not should_answer(h, random.Random(1), chime_in_p=0.0)
+    same_partner = [ChatLine("윤수봇", "원딜이 제일 재밌음", "bot", reply_to_author_id=7),
+                    ChatLine("철수", "ㅇㅇ 나도", "human", new=True, author_id=7)]
+    assert should_answer(same_partner, random.Random(1), chime_in_p=0.0)
     assert not bot_just_spoke(FRIENDS_ONLY[1:])
 
 

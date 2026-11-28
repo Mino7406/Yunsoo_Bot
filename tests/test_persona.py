@@ -292,8 +292,9 @@ def test_emoji_list_has_meaning_hints():
 
 def test_prompt_nudges_to_keep_going_when_conversation_is_flowing():
     d = data()
-    hist = [ChatLine("철수", "하이 윤수", "human"), ChatLine("윤수봇", "왜", "bot"),
-            ChatLine("철수", "심심해서", "human", new=True)]
+    hist = [ChatLine("철수", "하이 윤수", "human", author_id=1),
+            ChatLine("윤수봇", "왜", "bot", reply_to_author_id=1),
+            ChatLine("철수", "심심해서", "human", new=True, author_id=1)]
     _, prompt = build_prompt(d, ExampleIndex(d.examples), hist)
     assert "이어지는 대화" in prompt
     cold = [ChatLine("철수", "점심 뭐 먹냐", "human", new=True)]

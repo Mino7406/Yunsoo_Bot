@@ -7,8 +7,8 @@ def test_defaults():
     cfg = load_config({"DISCORD_TOKEN": "t", "GEMINI_API_KEY": "g"})
     assert cfg.discord_token == "t"
     assert cfg.gemini_api_key == "g"
-    assert cfg.llm_provider == "gemini"
-    assert cfg.llm_model == "gemini-3.5-flash"
+    assert cfg.llm_provider == "claude"
+    assert cfg.llm_model == "claude-haiku-5-5"
     assert cfg.bot_channel_ids == frozenset({512513778663817253})
     assert cfg.target_user_id == 339993938679169024
     assert cfg.persona_dir == Path("persona_data")

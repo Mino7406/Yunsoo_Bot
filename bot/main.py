@@ -861,14 +861,15 @@ class YunsooBot(discord.Client):
         session.on_human_message(message.id, invoked, direct=is_direct_to_bot(message, self.user))
         if not was_active and invoked and is_bare_invocation([message.content]):
             session.take_batch()  # answered right here, not by the tick loop
-            asyncio.create_task(self._greet(message.channel))
+            asyncio.create_task(self._greet(message))
 
-    async def _greet(self, channel) -> None:
+    async def _greet(self, message) -> None:
         """Bare '하이 윤수': show '입력 중...' for a moment, then a canned 윤수 reaction. No history fetch, no LLM."""
         try:
+            channel = message.channel
             async with channel.typing():
                 await asyncio.sleep(GREET_TYPING_S)
-            await channel.send(self.responder.greet().messages[0])
+            await channel.send(self.responder.greet().messages[0], reference=message, mention_author=False)
         except Exception:
             log.exception("greeting failed")
 
@@ -898,6 +899,19 @@ class YunsooBot(discord.Client):
             line.to_bot = m.author.id != self.user.id and (
                 ref in bot_msg_ids or self.user in m.mentions or mentions_bot(m.content or ""))
             lines.append(line)
+        by_message_id = {line.msg_id: line for line in lines}
+        for i, (message, line) in enumerate(zip(msgs, lines)):
+            if line.kind != "bot":
+                continue
+            target = by_message_id.get(message.reference.message_id) if message.reference else None
+            if target is not None and target.kind != "bot":
+                line.reply_to_author_id = target.author_id
+                continue
+            previous_bot = next((prior for prior in reversed(lines[:i]) if prior.kind == "bot"), None)
+            previous_human = next((prior for prior in reversed(lines[:i]) if prior.kind != "bot"), None)
+            if (previous_bot is not None and previous_bot.reply_to_author_id is not None and previous_human is not None
+                    and previous_human.author_id == previous_bot.reply_to_author_id):
+                line.reply_to_author_id = previous_bot.reply_to_author_id
         return lines
 
     async def _send(self, channel, outcome: Outcome, quote: bool = True) -> list:

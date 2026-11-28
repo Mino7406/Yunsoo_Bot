@@ -50,6 +50,7 @@ class ChatLine:
     msg_id: int = 0
     author_id: int = 0  # Discord user id (0 = unknown)
     to_bot: bool = False  # a Discord reply to the bot or a message naming it
+    reply_to_author_id: int | None = None  # human author a bot message replied to
     images: list[str] = field(default_factory=list)  # image/sticker/emoji/GIF-preview URLs the model can look at
 
 
@@ -450,12 +451,24 @@ def overused_words(history: list[ChatLine]) -> list[str]:
 FLOW_LOOKBACK = 6
 
 
-def is_flowing(history: list[ChatLine]) -> bool:
-    """The bot spoke a moment ago and someone has said something since: a back-and-forth is under way."""
+def recent_reply_partner_id(history: list[ChatLine]) -> int | None:
+    """The human targeted by the latest bot reply, if its Discord reply reference is in the recent history."""
     last_bot = next((i for i in range(len(history) - 1, -1, -1) if history[i].kind == "bot"), None)
     if last_bot is None or len(history) - last_bot > FLOW_LOOKBACK:
-        return False
-    return any(l.new and l.kind != "bot" for l in history[last_bot + 1:])
+        return None
+    for line in reversed(history[:last_bot + 1]):
+        if line.kind != "bot":
+            break
+        if line.reply_to_author_id is not None:
+            return line.reply_to_author_id
+    return None
+
+
+def is_flowing(history: list[ChatLine]) -> bool:
+    """The person the bot replied to has said something since: their back-and-forth can continue."""
+    partner_id = recent_reply_partner_id(history)
+    latest_human = next((l for l in reversed(history) if l.new and l.kind != "bot"), None)
+    return partner_id is not None and latest_human is not None and latest_human.author_id == partner_id
 
 
 def retrieval_query(history: list[ChatLine]) -> str:

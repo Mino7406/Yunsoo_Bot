@@ -30,7 +30,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     if env is None:
         load_dotenv(".env")
         env = os.environ
-    provider = env.get("LLM_PROVIDER", "").strip() or "gemini"
+    provider = env.get("LLM_PROVIDER", "").strip() or "claude"
     return Config(
         discord_token=env.get("DISCORD_TOKEN", "").strip(),
         gemini_api_key=env.get("GEMINI_API_KEY", "").strip(),
