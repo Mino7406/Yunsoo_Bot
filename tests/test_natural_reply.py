@@ -104,6 +104,13 @@ def test_a_fixated_reply_is_redone_and_told_what_it_got_stuck_on():
     assert len(r._provider.prompts) == 2 and "돈" in r._provider.prompts[1] and "꽂혀" in r._provider.prompts[1]
 
 
+def test_rewrite_drops_unprompted_greeting_correction():
+    h = [_CL("윤수봇", "왜 이년아.", "bot"), _CL("민호", "이제 대화가 더 자연스러워졌어", "human", new=True)]
+    r, _ = responder(LLMReply(True, ["업데이트 했네", "이년아는 취소 안 함"], None),
+                     LLMReply(True, ["한번 얘기해보셈", "그 '이년아'는 내가 잘못 찍은 거 같음"], None))
+    assert r.respond(h).messages == ["한번 얘기해보셈"]
+
+
 def test_no_retry_when_the_friends_brought_the_word_up_themselves():
     r, _ = responder(LLMReply(True, ["돈 많으면 좋지"], None))
     assert r.respond(money_chat(human_mentions_money=True)).messages == ["돈 많으면 좋지"]

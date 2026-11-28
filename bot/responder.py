@@ -450,6 +450,11 @@ class Responder:
                 messages, url_in_text = self._clean_messages(r.messages)
                 if echo and is_echo_question(messages, history) and self._short_turn(history):
                     return self._reaction_outcome(self._short_reaction(history), r, history)   # he almost never echoes a word back
+        if stuck:
+            # A rewrite can keep the very aside it was asked to drop.
+            on_topic = [m for m in messages if not set(stuck).intersection(
+                fixated_words([m], history, self._friend_words()))]
+            messages = on_topic or [self._short_reaction(history)]
         if denies_warframe(messages):  # it insisted: the wrong line never goes out
             messages = [m for m in messages if not denies_warframe([m])] or [self._short_reaction(history)]
         messages = thin_out_names(messages, history)

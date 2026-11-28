@@ -72,6 +72,7 @@ class FlowTracker:
             return None
         if any(f.direct and _CONFUSED_RE.search(f.text) and not _LAUGH_RE.search(f.text) for f in talk):
             return "confused"
-        if len(talk) >= self._min and any(f.direct for f in talk):
-            return "flowed"
+        for author in {f.author_id for f in talk if f.direct}:
+            if sum(f.author_id == author for f in talk) >= self._min:
+                return "flowed"
         return None

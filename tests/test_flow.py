@@ -33,6 +33,14 @@ def test_silence_or_one_answer_or_nobody_talking_to_the_bot_is_not_flow():
     assert t.harvest(now=151.0) == []                  # friends chatting among themselves, not with the bot
 
 
+def test_unrelated_speaker_does_not_reward_a_reply():
+    t = tracker()
+    reply(t)
+    t.human_message(1, 101, 7, True, "그건 어디서 봄?", now=10)
+    t.human_message(1, 102, 8, False, "밥먹으러감", now=12)
+    assert t.harvest(now=151) == []
+
+
 def test_late_messages_do_not_count():
     t = tracker()
     reply(t)
