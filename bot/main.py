@@ -1304,6 +1304,8 @@ class YunsooBot(discord.Client):
         MapleStory. The game may be left out when the chat was just about it."""
         if not self.game_adapters:
             return None
+        start = next((i for i in range(len(history) - 1, -1, -1) if history[i].session_start), 0)
+        history = history[start:]
         context = context_adapter([l.text for l in history if not l.new and l.kind != "bot"][-8:], self.game_adapters)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
             req = detect_game_request(self._also_patch(history, line.text), self.game_adapters, context=context)
@@ -1780,7 +1782,10 @@ class YunsooBot(discord.Client):
             weather_request = self._weather_request(history)
         link_request = None if account_reply is not None else self._link_request(history)
         if patch_request is None and coupon_request is None and character_request is None and account_reply is None:
-            game_request = self._game_request(history, channel_id)
+            try:
+                game_request = await asyncio.to_thread(self._game_request, history, channel_id)
+            except Exception:
+                log.exception("game request detection failed; continuing with chat")
         plain_chat = False  # only ordinary conversation answers are worth learning from
         taught = None
         if teach_reply is not None:
