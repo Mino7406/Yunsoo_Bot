@@ -133,3 +133,19 @@ def test_a_sticker_is_not_lost_to_the_filler_check():
     d.settings.update(sticker_enabled=True, sticker_probability=1.0, reaction_enabled=False, gif_enabled=False)
     rep = Responder(d, ExampleIndex(d.examples), Fake(LLMReply(True, ["ㅋㅋ 인정"], None, sticker="냐아아악")), random.Random(0))
     assert rep.respond(chat("오늘 개웃겼음")).sticker == "냐아아악"
+
+
+def test_empty_rewrite_preserves_the_answer_to_what_are_you_doing():
+    h = [ChatLine("윤수봇", "밥 먹었냐", "bot"),
+         ChatLine("민호", "뭐해", "human", new=True, msg_id=9, to_bot=True)]
+    rep, _ = make(LLMReply(True, ["그냥 앉아있음", "밥 먹었냐"], None),
+                  LLMReply(True, [], None))
+    assert rep.respond(h).messages == ["그냥 앉아있음"]
+
+
+def test_refused_rewrite_preserves_a_real_answer():
+    h = [ChatLine("윤수봇", "밥 먹었냐", "bot"),
+         ChatLine("민호", "뭐해", "human", new=True, msg_id=9, to_bot=True)]
+    rep, _ = make(LLMReply(True, ["그냥 앉아있음", "밥 먹었냐"], None),
+                  LLMReply(False, [], None))
+    assert rep.respond(h).messages == ["그냥 앉아있음"]
