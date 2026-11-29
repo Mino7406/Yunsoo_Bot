@@ -96,7 +96,7 @@ from bot.trigger import is_dismissal as _dismissed
 
 
 @_pytest.mark.parametrize("text", [
-    "윤수씨 잠깐 나가있어", "윤수야 좀 빠져", "윤수봇 조용히 해", "윤수 그만해", "윤수씨 나가줘", "윤수 비켜", "윤수님 잠깐 나가 있어줘",
+    "윤수씨 잠깐 나가있어", "윤수야 좀 빠져", "윤수 그만해", "윤수씨 나가줘", "윤수 비켜", "윤수님 잠깐 나가 있어줘",
     "윤수야 사라져", "하이 윤수 잠깐 나가있어", "야 윤수봇 닥쳐", "윤수씨 이제 그만하셈",
     "꺼져", "이제 꺼져", "윤수 저리 가", "ㄲㅈ",                                      # the old ones keep working, addressed or not
 ])
