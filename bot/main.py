@@ -835,6 +835,17 @@ class YunsooBot(discord.Client):
         """The real 윤수 spoke here a few minutes ago, so a bare "윤수야" is most likely meant for him."""
         return time.time() - self._target_seen.get(channel_id, float("-inf")) < REAL_ACTIVE_S
 
+    async def _resolve_reference(self, message) -> None:
+        """Discord leaves out the original of a reply to an old message, so fetch it: a reply to one of the bot's
+        old messages must still count as said to the bot."""
+        ref = getattr(message, "reference", None)
+        if ref is None or ref.resolved is not None or not ref.message_id:
+            return
+        try:
+            ref.resolved = await message.channel.fetch_message(ref.message_id)
+        except Exception:
+            log.debug("could not fetch replied-to message %s", ref.message_id)
+
     async def on_message(self, message: discord.Message) -> None:
         if self.paused:
             return  # stopped: not even learning from what is said
@@ -847,6 +858,7 @@ class YunsooBot(discord.Client):
         guild_id = message.guild.id if message.guild else None
         if message.author.bot or not is_allowed(message.channel.id, guild_id, self.cfg.bot_channel_ids):
             return
+        await self._resolve_reference(message)
         self._flow.human_message(message.channel.id, message.id, message.author.id, is_direct_to_bot(message, self.user),
                                  message.content or "", time.time())
         await self._watch_friends(message)
