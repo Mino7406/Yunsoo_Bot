@@ -791,7 +791,7 @@ class Responder:
         lead = given + ("이" if "가" <= given[-1] <= "힣" and (ord(given[-1]) - 0xAC00) % 28 else "")   # 성준 -> 성준이, 지수 -> 지수
         if name == "우윤수":                                        # the real 윤수 is what the friends call 본체
             given = lead = self._rng.choice(["본체", "본체", "본체 놈", "본체년"])
-            spaced = "본 체"
+            spaced = "윤 수"
         tag_hint = self._rng.choice(["이터널 종자", "이터 지박령", "이터 중독자", "이터 노예", "이터 폐인", "수식 없이", "이터 장인", "이터 순례자", "이터널 시한폭탄"])
         mood = {"loss_streak": "연패 중이다: 놀려라", "mmr_down": "점수를 크게 날렸다: 놀려라", "tier_down": "높은 티어에서 떨어졌다: 놀려라",
                 "win_streak": "연승 중이다: 인정하되 한마디 찔러라", "mmr_up": "점수를 크게 올렸다: 인정하되 한마디 찔러라",
