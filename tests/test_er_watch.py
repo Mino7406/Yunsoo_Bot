@@ -58,7 +58,7 @@ def test_a_loss_streak_milestone_is_announced_once_with_facts(tmp_path):
     client.games["희건이"] = [raw(8, 7), raw(7, 6), raw(6, 8), raw(5, 1), raw(4, 1)]  # three losses since
     events = w.check()
     assert [e.kind for e in events] == ["loss_streak"] and events[0].name == "이희건" and events[0].streak == ("loss", 3)
-    assert "3연패" in events[0].facts and "카티야" in events[0].facts and "핵심 포인트" in events[0].facts
+    assert "3연패" in events[0].facts and "카티야" in events[0].facts and "말할 거리" in events[0].facts
     assert [e.kind for e in w.check()] == ["loss_streak"]                             # not confirmed (say the post failed): try again
     w.confirm(events[0])
     assert w.check() == []                                                            # confirmed: never the same milestone twice

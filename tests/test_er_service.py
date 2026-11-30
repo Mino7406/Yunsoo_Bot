@@ -112,4 +112,19 @@ def test_unranked_modes_count_for_the_season_when_they_started_after_it_began():
 def test_the_facts_carry_the_computed_key_points_for_the_comment():
     losing = [game(9, 10, rank=7), game(9, 9, rank=8), game(9, 8, rank=6), game(8, 20, rank=1)]
     r = svc(losing).lookup("recent", "좝살떡")
-    assert "핵심 포인트" in r.facts and "[놀림] 지금 3연패 중" in r.facts
+    assert "말할 거리" in r.facts and "[놀림] 지금 3연패 중" in r.facts
+
+
+def test_the_facts_are_handed_out_before_the_card_is_drawn_so_the_take_can_start_early(monkeypatch):
+    from bot.er import render
+    order = []
+    monkeypatch.setattr(render, "render_recent", lambda *a, **k: order.append("draw") or b"PNG")
+    seen = {}
+
+    def ready(partial):
+        order.append("facts")
+        seen["partial"] = partial
+    r = svc().lookup("recent", "좝살떡", None, ready)
+    assert order == ["facts", "draw"]                                              # facts first, then the slow drawing
+    assert seen["partial"].files == [] and "좝살떡" in seen["partial"].facts and seen["partial"].facts == r.facts
+    assert r.files == [("er_recent.png", b"PNG")]

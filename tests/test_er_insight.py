@@ -75,4 +75,5 @@ def test_too_few_games_say_nothing_and_the_block_is_capped_and_ordered():
     pts = insight.points(ms)
     assert len(pts) == insight.TOP_POINTS and pts == sorted(pts, key=lambda p: -p.weight)
     block = insight.facts_block(pts)
-    assert block.startswith("핵심 포인트") and block.count("\n- [") == insight.TOP_POINTS
+    assert block.startswith("말할 거리") and "곁다리" in block                      # one thing to talk about, the rest are side facts
+    assert block.index(pts[0].text) < block.index("곁다리") and pts[-1].text not in block.split("곁다리")[0]

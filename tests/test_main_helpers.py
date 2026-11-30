@@ -271,7 +271,7 @@ def _er_bot(speaker_id=2, sent=None, lookup=None):
 
     class Svc:
         calls = []
-        def lookup(self, view, nick, day=None):
+        def lookup(self, view, nick, day=None, ready=None):
             Svc.calls.append((view, nick))
             if lookup is not None:
                 raise lookup
@@ -455,7 +455,7 @@ def _reg_bot(tmp_path, found=("미노닉",), unavailable=False):
             if unavailable:
                 raise ErError("unavailable", "down")
             return nick if nick in found else None
-        def lookup(self, view, nick, day=None):
+        def lookup(self, view, nick, day=None, ready=None):
             Svc.looked_up.append((view, nick))
             return ErResult(view, nick, [("er_recent.png", b"PNG")], f"{nick} 최근 20판")
     bot.er_service = Svc()

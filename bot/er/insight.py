@@ -191,8 +191,13 @@ def points(matches: list[Match], names: dict[int, str] | None = None, killer_nam
 
 
 def facts_block(pts: list[Point]) -> str:
-    """The text handed to the commentary. Empty when nothing stands out (then it should just react to the numbers)."""
+    """The text handed to the commentary: ONE thing to talk about, and a couple of side facts it may ignore.
+    Empty when nothing stands out (then it should just react to the numbers). Several facts strung together read as nonsense."""
     if not pts:
         return ""
-    lines = [f"- [{p.tone}] {p.text}" for p in pts]
-    return "핵심 포인트 (가장 눈에 띄는 순서, 숫자는 계산된 값 그대로):\n" + "\n".join(lines)
+    main, side = pts[0], pts[1:3]
+    lines = [f"말할 거리 (이 하나를 중심으로 말해라, 숫자는 계산된 값 그대로): [{main.tone}] {main.text}"]
+    if side:
+        lines.append("곁다리 (안 말해도 된다. 말한다면 말할 거리와 자연스럽게 이어질 때만): "
+                     + " / ".join(f"[{p.tone}] {p.text}" for p in side))
+    return "\n".join(lines)

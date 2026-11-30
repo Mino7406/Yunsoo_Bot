@@ -1738,19 +1738,47 @@ class YunsooBot(discord.Client):
         if req.unresolved or not req.targets:
             log.info("ER request without a known player: %s", line.text[:40])
             return self.responder.er_refusal()
-        subjects = []
+        started = time.monotonic()
+        loop = asyncio.get_running_loop()
+        jobs = []                                   # (label, nickname, lookup task, future that fires when its facts are known)
         for target in req.targets:
-            try:
-                result = await asyncio.to_thread(self.er_service.lookup, req.view, target.nicknames[0], req.day)
-                subjects.append((self._er_label(target, line), result))
-            except (ErError, RenderError) as e:
-                log.warning("ER %s lookup for %s failed: %s", req.view, target.nicknames[0], e)
-            except Exception:
-                log.exception("ER %s lookup for %s crashed", req.view, target.nicknames[0])
-        if not subjects:
+            nick = target.nicknames[0]
+            early = loop.create_future()
+
+            def ready(partial, early=early):        # called from the lookup thread the moment the facts exist
+                loop.call_soon_threadsafe(lambda: early.done() or early.set_result(partial))
+            task = asyncio.ensure_future(asyncio.to_thread(self.er_service.lookup, req.view, nick, req.day, ready))
+            jobs.append((self._er_label(target, line), nick, task, early))
+        partials = []                               # facts only, in the asker's order: enough to start writing the take
+        for label, nick, task, early in jobs:
+            await asyncio.wait({task, early}, return_when=asyncio.FIRST_COMPLETED)
+            if early.done():
+                partials.append((label, early.result()))
+            elif task.exception() is None:          # a lookup with nothing to draw ("한 판도 안 했음") finishes without `ready`
+                partials.append((label, task.result()))
+        if not partials:
+            for _, nick, task, _ in jobs:           # nothing usable: report why, then give the usual shrug
+                try:
+                    await task
+                except (ErError, RenderError) as e:
+                    log.warning("ER %s lookup for %s failed: %s", req.view, nick, e)
+                except Exception:
+                    log.exception("ER %s lookup for %s crashed", req.view, nick)
             return self.responder.er_refusal()
-        log.info("ER %s for %s", req.view, [r.nickname for _, r in subjects])
-        return await asyncio.to_thread(self.responder.answer_er, history, subjects)
+        log.info("ER %s for %s (facts in %.1fs)", req.view, [r.nickname for _, r in partials], time.monotonic() - started)
+        take = asyncio.ensure_future(asyncio.to_thread(self.responder.answer_er, history, partials))   # while the cards are still drawing
+        files: list[tuple[str, bytes]] = []
+        for label, nick, task, _ in jobs:
+            try:
+                files += (await task).files
+            except (ErError, RenderError) as e:
+                log.warning("ER %s card for %s failed: %s", req.view, nick, e)
+            except Exception:
+                log.exception("ER %s card for %s crashed", req.view, nick)
+        outcome = await take
+        outcome.files = files
+        log.info("ER %s answered in %.1fs", req.view, time.monotonic() - started)
+        return outcome
 
     def _know_accounts(self, history: list[ChatLine]) -> None:
         """Tell the responder which game nicknames the people in this conversation already gave (so it never asks again)."""
