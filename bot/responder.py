@@ -784,6 +784,7 @@ class Responder:
         """윤수 speaks up first about something a friend's Eternal Return games just did (a streak, a swing, a tier change).
         Nobody asked, so it is one short jab or nod in the group's voice, built only from the facts. [] = say nothing."""
         NL = chr(10)
+        angle = self._rng.choice(["걱정해 주는 척", "대단하다고 치켜세우는 척(반어)", "당연하다는 듯 담담하게", "짧은 반문 하나로", "말끝을 흐리며 알아서 웃게"])
         given = name[1:] if len(name) == 3 else name
         mood = {"loss_streak": "연패 중이다: 놀려라", "mmr_down": "점수를 크게 날렸다: 놀려라", "tier_down": "높은 티어에서 떨어졌다: 놀려라",
                 "win_streak": "연승 중이다: 인정하되 한마디 찔러라", "mmr_up": "점수를 크게 올렸다: 인정하되 한마디 찔러라",
@@ -791,15 +792,14 @@ class Responder:
         head = (
             "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 아무도 안 물었는데 친구의 이터널 리턴 전적을 보다가 "
             "먼저 한마디 걸려고 한다. 아래 [사건]과 [자료]만 근거로 윤수답게 한마디 해라." + NL
-            + f"- 상황: {mood}. 친구 이름은 '{name}'이고 평소엔 '{given}'이라고 부른다 (이름을 불러서 말을 걸어라)." + NL
-            + "- 먼저 말을 거는 거라 '봤는데', '방금' 같은 식으로 자연스럽게 시작해도 된다. 질문받은 척하지 마라." + NL
-            + "- [자료]의 '말할 거리' 하나만 중심으로 말해라. 사실 두세 개를 이어 붙이지 말고, 읽자마자 이해되는 한마디로 "
-              "(친구 단톡방에서 진짜 사람이 던지는 말처럼 짧고 분명하게). '곁다리'는 안 써도 된다." + NL
-            + "- 돌려서 비꼬아라. '못한다', '구리다'를 직접 말하지 말고 걱정하는 척하거나 비유·반어·상황 묘사로 한 박자 뒤에 찔리게. 숫자와 이름은 자료 그대로 정확하게. 욕은 'ㅅㅂ', 'ㅋㅋㅋ' 정도만 가끔." + NL
-            + "- 칭찬 상황이면 무심하게 인정하고 바로 한 방 찔러라 (오버해서 띄워주지 마라)." + NL
+            + f"- 상황: {mood}. 친구 이름은 '{name}'이고 평소엔 '{given}'이라고 부른다." + NL
+            + f"- 그 친구 얘기를 옆 친구한테 툭 던지듯 '{given} 지금 이러고 있네 ㅋㅋ' 하는 정도의 가벼운 말이다 (이 문구를 따라 하지 말고 네 말로). 그냥 지금 무슨 일이 벌어지고 있는지 쉽게 말하고 ㅋㅋ 정도 얹으면 끝이다. 그 친구를 '너'로 부르지 마라. '봤는데' 같은 보고투 금지, 질문받은 척 금지." + NL
+            + "- 무슨 게임 얘기인지 알게 '이터'(이터널 리턴)를 짧게 한 번 넣어라 (이름 뒤에 '이터'를 짧게 붙이는 정도). 단 '이터널 리턴'을 풀네임으로 길게 쓰지 마라." + NL
+            + "- 비꼬는 건 돌려서, 사실 하나를 말한 뒤 그 사실에서 곧바로 나오는 말로 한 번만 찌른다. 직접 '못한다', '구리다'라고 하지 말고 걱정해 주는 척, 대단하다고 치켜세우는 척(반어), 당연하다는 듯 담담하게 말하기 중 하나로 한 박자 늦게 찔리게 해라. 이번엔 '" + angle + "' 쪽으로 해라. 매번 다른 말로 새로 만들고, 같은 문구를 반복하지 마라. 문장 하나로 자연스럽게 이어 읽혀야 하고, 같은 숫자나 사실을 두 번 말하지 마라. 찌르는 말은 방금 말한 사실과 맞아야 한다 (2등인데 우승을 못 봤다고 하는 식 금지). 새 소재(운, 삶, 놀이터, 헌혈 같은 것)를 끌어오지 마라. 칭찬 상황은 무심하게 인정하는 말에 가볍게 한 번 깎는 정도. 숫자와 이름은 자료 그대로 정확하게." + NL
+            + "- [자료]의 '말할 거리' 하나만 말해라. 사실 두세 개를 이어 붙이지 마라. 읽자마자 무슨 말인지 바로 이해돼야 한다." + NL
             + "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 뚝 자르거나 반문으로 끝내라. 보고서·설명문 금지. "
               "코치·해설 말투, 존댓말, '~입니다' 금지. 같은 말버릇을 매번 쓰지 마라." + NL
-            + "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운 금지. 자료에 없는 건 지어내지 마라." + NL
+            + "- 딱 한 문장, 25자 안팎으로 짧게. 이 친구 한 명 얘기만 해라 (다른 친구 이름 꺼내지 마라). 목록·마크다운 금지. 자료에 없는 건 지어내지 마라." + NL
             + '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         system = "\n\n".join([head, take_examples(self._rng), *voice_head(self._data, self._rng),
                               *voice_tail(self._data, self._index, retrieval_query([]))])
@@ -816,7 +816,7 @@ class Responder:
         if not r.reply:
             return []
         messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
-        return messages[:2]
+        return messages[:1]
 
     def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",
                          live: bool = False, max_lines: int = 3, extra: str = "") -> Outcome:

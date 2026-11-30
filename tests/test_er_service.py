@@ -128,3 +128,14 @@ def test_the_facts_are_handed_out_before_the_card_is_drawn_so_the_take_can_start
     assert order == ["facts", "draw"]                                              # facts first, then the slow drawing
     assert seen["partial"].files == [] and "좝살떡" in seen["partial"].facts and seen["partial"].facts == r.facts
     assert r.files == [("er_recent.png", b"PNG")]
+
+
+def test_the_watch_card_is_the_recent_card_shrunk_to_sit_under_a_remark():
+    import io
+    from PIL import Image
+
+    class Fresh(FakeClient):
+        def matches(self, nick, page=1, fresh=False):
+            return super().matches(nick, page)
+    png = ErService(Fresh(GAMES), now=lambda: NOW).watch_card("좝살떡")
+    assert Image.open(io.BytesIO(png)).width < 700

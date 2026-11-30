@@ -1,7 +1,10 @@
 """One lookup = fetch from the official API, draw the card(s), and write down the plain facts the commentary talks about."""
+import io
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+
+from PIL import Image
 
 from bot.er import insight, render
 from bot.er.client import ErError
@@ -70,6 +73,28 @@ class ErService:
                 loader()
             except ErError:
                 pass
+
+    def watch_card(self, nick: str, kind: str = "", scale: float = 0.8) -> bytes:
+        """The one game a remark is about, as a small card in the same design as the stats card: the newest game, or for a
+        points swing the game that moved the points most. Raises ErError / RenderError."""
+        matches = [parse_match(m) for m in self._c.matches(nick, 1, fresh=True).get("matches", [])]
+        if not matches:
+            raise render.RenderError("no games")
+        matches.sort(key=lambda m: m.game_id, reverse=True)
+        pick = matches[0]
+        if kind in ("mmr_up", "mmr_down"):
+            ranked = [m for m in matches[:10] if m.mode == 3 and m.mmr_gain]
+            if ranked:
+                pick = max(ranked, key=lambda m: m.mmr_gain) if kind == "mmr_up" else min(ranked, key=lambda m: m.mmr_gain)
+        ladder = self._ladder(nick)
+        self._assets.prefetch([pick], [])
+        png = render.render_recent(nick, [pick], match_summary([pick]), self._assets, self._now(), limit=1, compact=True,
+                                   level=pick.account_level, mmr=ladder["mmr"], ladder_rank=ladder["rank"],
+                                   tier_label=tier_label(ladder["mmr"], ladder["rank"]))
+        img = Image.open(io.BytesIO(png))
+        out = io.BytesIO()
+        img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS).save(out, "PNG", optimize=True)
+        return out.getvalue()
 
     def lookup_name(self, nickname: str) -> str | None:
         """The nickname as the game spells it, or None if there is no such player. ErError("unavailable") if the API is down."""

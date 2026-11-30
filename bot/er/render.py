@@ -232,6 +232,7 @@ def recent_header(period: str, summary: MatchSummary) -> str:
 
 CARD_H, CARD_GAP, SIDE_W = 130, 14, 250
 RECENT_W = 980
+COMPACT_W = 720
 
 
 def _avg(values: list[float]) -> float:
@@ -278,28 +279,33 @@ def _side_summary(c: Canvas, x: int, y: int, w: int, h: int, period: str, summar
 
 def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime,
                   period: str = "최근", limit: int = 4, level: int = 0, mmr: int = 0, ladder_rank: int = 0,
-                  tier_label: str = "") -> bytes:
+                  tier_label: str = "", compact: bool = False) -> bytes:
+    """compact: just the game cards (no side summary, no empty slots) - for a remark about one game."""
     rows = matches[:limit]
-    width = RECENT_W
-    list_x, list_w = PAD + SIDE_W + 14, width - 2 * PAD - SIDE_W - 14
-    body = max(4 * (CARD_H + CARD_GAP) if summary.n else 0, max(1, len(rows)) * (CARD_H + CARD_GAP))
-    c = Canvas(width, HEAD_H + body - CARD_GAP + PAD)      # bottom margin = side margin
+    width = COMPACT_W if compact else RECENT_W
+    list_x, list_w = (PAD, width - 2 * PAD) if compact else (PAD + SIDE_W + 14, width - 2 * PAD - SIDE_W - 14)
+    body = max(0 if compact else (4 * (CARD_H + CARD_GAP) if summary.n else 0), max(1, len(rows)) * (CARD_H + CARD_GAP))
+    top = PAD if compact else HEAD_H                        # compact: no name plate, the game cards start at the margin
+    c = Canvas(width, top + body - CARD_GAP + PAD)          # bottom margin = side margin
     chips = []
     if tier_label:
         chips.append((tier_label, "#111319", TIER_THEME.get(tier_label, PANEL2)))
     stats = []
-    if summary.n:
+    if summary.n and compact:
+        stats = [("랭크 MMR", f"{mmr:,}", TIER_THEME.get(tier_label, INK))] if ladder_rank else []
+    elif summary.n:
         stats = [("최근 승률", f"{summary.win_rate * 100:.0f}%", WIN if summary.win_rate >= 0.5 else INK),
                  ("평균 순위", f"{summary.avg_rank:.1f}등", INK)]
         if ladder_rank:
             stats.insert(0, ("랭크 MMR", f"{mmr:,}", TIER_THEME.get(tier_label, INK)))
     avatar = assets.portrait(matches[0].character_id, matches[0].skin_code) if matches else None
-    _banner(c, name, chips, theme=TIER_THEME.get(tier_label, FRAME), avatar=avatar, stats=stats,
-            level=level or (matches[0].account_level if matches else 0))
-    if summary.n:
+    if not compact:
+        _banner(c, name, chips, theme=TIER_THEME.get(tier_label, FRAME), avatar=avatar, stats=stats,
+                level=level or (matches[0].account_level if matches else 0))
+    if summary.n and not compact:
         _side_summary(c, PAD, HEAD_H, SIDE_W, body - CARD_GAP, period, summary, matches, assets)
     for i, m in enumerate(rows):
-        x, y = list_x, HEAD_H + i * (CARD_H + CARD_GAP)
+        x, y = list_x, top + i * (CARD_H + CARD_GAP)
         cy = y + 78
         color = WIN if m.win else DEFEAT
         c.rect((x, y, x + list_w, y + CARD_H), mix(PANEL, color, 0.10), r=16)
@@ -331,7 +337,7 @@ def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets
             c.rect((ix, iy, ix + tile, iy + tile), GRADE_FILL.get(grade, "#9aa0aa"), r=9)
             c.icon(assets.item(iid), (ix + 2, iy + 2), tile - 4, fallback="#6b7280")
     if not summary.n:
-        c.text((list_x, HEAD_H + 8), "표시할 판이 없음", 20, False, MUTED)
+        c.text((list_x, top + 8), "표시할 판이 없음", 20, False, MUTED)
     return c.png()
 
 

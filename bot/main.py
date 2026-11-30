@@ -425,6 +425,10 @@ class YunsooBot(discord.Client):
                     log.exception("could not announce coupon %s", coupon.code)
             await asyncio.sleep(COUPON_POLL_S)
 
+    def _speak_up_ids(self) -> set[int]:
+        """Where the bot may talk without being asked: the bot channels minus the quiet ones (the test server only gets answers)."""
+        return set(self.cfg.bot_channel_ids) - set(self.cfg.quiet_ids)
+
     async def _er_watch_loop(self) -> None:
         """Look at the registered friends' newest games every few minutes; a streak, a big swing or a tier change gets a remark."""
         await self.wait_until_ready()
@@ -436,30 +440,41 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("ER watch failed")
                     events = []
-                for event in events:
+                for event in events:          # one friend per scan: the rest are still unsettled and come up on a later scan
                     try:
-                        await self._announce_er_event(event)
+                        if await self._announce_er_event(event):
+                            break
                     except Exception:
                         log.exception("could not announce %s for %s", event.kind, event.nickname)
             await asyncio.sleep(ER_WATCH_POLL_S)
 
-    async def _announce_er_event(self, event) -> None:
+    async def _announce_er_event(self, event) -> bool:
         lines = await asyncio.to_thread(self.responder.watch_comment, event.name, event.nickname, event.kind, event.facts)
         if not lines:
             log.info("ER watch: no remark written for %s (%s)", event.nickname, event.kind)
-            return
-        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)) if c is not None and hasattr(c, "send")]
+            return False
+        channels = [c for c in (self.get_channel(i) for i in sorted(self._speak_up_ids())) if c is not None and hasattr(c, "send")]
+        card = None
+        if self.er_service is not None:
+            try:
+                card = await asyncio.to_thread(self.er_service.watch_card, event.nickname, event.kind)
+            except Exception:
+                log.warning("ER watch: no result card for %s", event.nickname)
         sent = 0
         for channel in channels:
             try:
-                for line in lines:
-                    await channel.send(line)
+                for i, line in enumerate(lines):
+                    if i == 0 and card:
+                        await channel.send(line, file=discord.File(io.BytesIO(card), filename="er_watch.png"))
+                    else:
+                        await channel.send(line)
                 sent += 1
             except Exception:
                 log.exception("ER watch remark failed in %s", channel.id)
         if sent:
             self.er_watch.confirm(event)
             log.info("ER watch: %s (%s) -> %s", event.nickname, event.kind, lines)
+        return bool(sent)
 
     async def _learn_facts_from_chat(self) -> None:
         """Read the recent chat once and keep what friends said about themselves (with proof); the rest waits for approval."""
@@ -1096,7 +1111,7 @@ class YunsooBot(discord.Client):
             log.info("next unprompted post at %s", time.strftime("%H:%M", time.localtime(self._unprompted.next_at)))
         if not self._unprompted.due(now):
             return
-        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids))
+        channels = [c for c in (self.get_channel(i) for i in sorted(self._speak_up_ids()))
                     if c is not None and hasattr(c, "history")]
         ready = []
         for c in channels:
