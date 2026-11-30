@@ -169,10 +169,11 @@ class ClaudeProvider:
         "additionalProperties": False,
     }
 
-    def __init__(self, api_key: str, model: str, client=None):
+    def __init__(self, api_key: str, model: str, client=None, strong_model: str = ""):
         import anthropic
 
         self._model = model
+        self.strong_model = strong_model  # used only for calls that pass strong=True (answers aimed at the bot); "" = always `model`
         # short timeout: one hung call must not stall every channel for minutes
         self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30, max_retries=1)
         self._cache_ttl: str | None = "1h"  # replies come in bursts with gaps: an hour keeps the persona cached between them
@@ -193,21 +194,22 @@ class ClaudeProvider:
                      getattr(u, "cache_read_input_tokens", 0), getattr(u, "cache_creation_input_tokens", 0),
                      getattr(u, "output_tokens", "?"))
 
-    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
+    def generate(self, system: str, prompt: str, images: list[str] | None = None, strong: bool = False) -> LLMReply:
         import anthropic
 
+        model = (self.strong_model if strong else "") or self._model
         content: str | list[dict] = prompt
         if images:  # photos, stickers, server emojis, GIF previews in the new messages
             content = [{"type": "image", "source": {"type": "url", "url": u}} for u in images]
             content.append({"type": "text", "text": prompt})
         try:
             try:
-                resp = self._create(system, content)
+                resp = self._create(system, content, model)
             except anthropic.BadRequestError as e:
                 if self._cache_ttl and ("ttl" in str(e).lower() or "cache_control" in str(e).lower()):
                     log.warning("1h prompt cache refused (%s): falling back to the default 5 minutes", e)
                     self._cache_ttl = None
-                    resp = self._create(system, content)
+                    resp = self._create(system, content, model)
                 else:
                     raise
         except anthropic.RateLimitError as e:
@@ -224,9 +226,9 @@ class ClaudeProvider:
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         return parse_reply(text)
 
-    def _create(self, system: str, content):
+    def _create(self, system: str, content, model: str | None = None):
         return self._client.messages.create(
-            model=self._model,
+            model=model or self._model,
             max_tokens=2048,
             system=self._system(system),
             messages=[{"role": "user", "content": content}],
@@ -315,5 +317,5 @@ def make_provider(cfg: Config) -> Provider:
     if cfg.llm_provider == "gemini":
         return GeminiProvider(cfg.gemini_api_key, cfg.llm_model)
     if cfg.llm_provider == "claude":
-        return ClaudeProvider(cfg.anthropic_api_key, cfg.llm_model)
+        return ClaudeProvider(cfg.anthropic_api_key, cfg.llm_model, strong_model=cfg.llm_strong_model)
     raise ValueError(f"unknown LLM_PROVIDER: {cfg.llm_provider}")

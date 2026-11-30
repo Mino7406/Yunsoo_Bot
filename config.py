@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 
 DEFAULT_MODELS = {"gemini": "gemini-3.5-flash", "claude": "claude-haiku-5-5"}
+DEFAULT_STRONG_MODELS = {"claude": "claude-sonnet-5-5"}
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,13 @@ class Config:
     er_api_key: str = ""  # Eternal Return official Open API key (x-api-key): player record cards
     nexon_api_key: str = ""  # (optional) Nexon Open API key: full MapleStory character cards
     henrik_api_key: str = ""  # (optional) HenrikDev API key: VALORANT stats cards
+    llm_strong_model: str = ""  # Claude only: the bigger model for answers aimed at the bot; everything else stays on llm_model
+
+
+def _strong_model(raw: str, provider: str) -> str:
+    """Blank = the provider's default; "none" = turn the split off and use LLM_MODEL for everything."""
+    raw = raw.strip()
+    return "" if raw.lower() == "none" else raw or DEFAULT_STRONG_MODELS.get(provider, "")
 
 
 def load_config(env: Mapping[str, str] | None = None) -> Config:
@@ -48,4 +56,5 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         er_api_key=env.get("ER_API_KEY", "").strip(),
         nexon_api_key=env.get("NEXON_API_KEY", "").strip(),
         henrik_api_key=env.get("HENRIK_API_KEY", "").strip(),
+        llm_strong_model=_strong_model(env.get("LLM_STRONG_MODEL", ""), provider),
     )
