@@ -85,7 +85,7 @@ class ErWatcher:
         for m in rows[:5]:
             lines.append(f"- {m.mode_name} {'승' if m.win else '패'} {m.rank}등 {names.get(m.character_id, '?')} "
                          f"{m.k}킬 {m.deaths}데스 딜량 {m.damage:,}" + (f" MMR {m.mmr_gain:+d}" if m.mode == 3 and m.mmr_gain else ""))
-        block = insight.facts_block(insight.points(rows[:10], names, self._safe(self._killers, {})))
+        block = insight.facts_block(insight.points(rows[:10], names, self._safe(self._killers, {}), shown=5))
         return "\n".join(lines + ([block] if block else []))
 
     @staticmethod

@@ -230,3 +230,19 @@ def test_without_the_ids_it_is_still_just_a_shrug():
 def test_someone_with_a_nickname_is_not_asked_about():
     r = detect_er_request("성준이 이리전적 보여줘", 5, ids_players())
     assert not r.unresolved and r.ask_about is None and [p.name for p in r.targets] == ["김성준"]
+
+
+@pytest.mark.parametrize("text", [
+    "윤수봇 새벽의 사전적 정의 찾아줘", "사전적 의미가 뭐임", "전적으로 동의함", "나도 전적으로 그렇게 생각함", "윤수봇 사전적 정의 알려줘",
+])
+def test_words_that_merely_contain_jeonjeok_are_not_a_stats_request(text):
+    """"사전적" (dictionary-like) and "전적으로" (entirely) are ordinary words, even in a game chat and even when the bot is called."""
+    assert detect_er_request(text, 2, players(), context_game=True) is None
+    assert detect_er_request(text, 2, players()) is None
+
+
+def test_the_real_stats_word_still_works_next_to_those_words():
+    assert detect_er_request("이리 전적 어때", 2, players()).view == "recent"
+    assert detect_er_request("윤수봇 내 전적 보여줘", 2, players(), context_game=True).view == "recent"
+    assert detect_er_request("이리전적 보여줘", 2, players()).view == "recent"
+    assert detect_er_request("이리 상대 전적 보여줘", 2, players()).view == "recent"

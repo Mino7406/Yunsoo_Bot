@@ -49,7 +49,7 @@ _INFO_RE = re.compile(
     r"뭔지|뭐지|뭔뜻|무슨\s?뜻|뜻이|뜻\s?알|무슨\s?소리|알아\s?[?？]|알아$|알아\s?ㅋ|아냐|아나\?|알고\s?있|아는\s?사람|들어봤")
 _SEARCH_RE = re.compile(r"검색|찾아봐|찾아 봐|찾아줘")
 # a game this table does not list, but asked about like one ("신작 게임 티어표 알려줘"): searched on the open web
-_GAMEY_RE = re.compile(r"전적|티어\s?표|티어\s?리스트|승률|픽률|밴률|공략|패치\s?노트|뉴메타|메타\s?(?:뭐|어때|알려)")
+_GAMEY_RE = re.compile(r"(?<!사)전적(?!으로)|티어\s?표|티어\s?리스트|승률|픽률|밴률|공략|패치\s?노트|뉴메타|메타\s?(?:뭐|어때|알려)")
 # things that change every day (weather, news, prices, scores): a model's memory is no good for them, so they are searched
 _FRESH_RE = re.compile(
     r"(?:오늘|지금|현재|최신|요즘|이번\s?주|내일|어제)\s*(?:[가-힣A-Za-z0-9]{0,8}\s*)?(?:날씨|기온|뉴스|주가|환율|시세|비트코인|미세먼지|경기\s?결과|경기\s?일정|속보)"

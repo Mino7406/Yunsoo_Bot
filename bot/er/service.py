@@ -123,7 +123,7 @@ class ErService:
             shown_wins = sum(m.win for m in matches[:limit])
             lines.append(f"카드에는 최근 {limit}판만 보임: {shown_wins}승 {limit - shown_wins}패 "
                          f"(나머지 {len(matches) - limit}판에 {summary.wins - shown_wins}승)")
-        lines += self._points(matches)
+        lines += self._points(matches, limit)
         if matches:
             worst = max(matches[:20], key=lambda m: m.deaths)
             lines.append(f"{period} 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")
@@ -214,13 +214,13 @@ class ErService:
                  f"그 전 {PLAYTIME_DAYS}일은 {render.fmt_minutes(report.prev_total)}"]
         return self._finish("playtime", nick, "\n".join(lines), "er_playtime.png", lambda: render.render_playtime(nick, report), ready)
 
-    def _points(self, games: list[Match]) -> list[str]:
+    def _points(self, games: list[Match], shown: int | None = None) -> list[str]:
         """The exact observations about these games ("핵심 포인트") as fact lines; empty when nothing stands out."""
         try:
             killers = self._c.killer_names()
         except ErError:
             killers = {}
-        block = insight.facts_block(insight.points(games, self._safe_names(), killers))
+        block = insight.facts_block(insight.points(games, self._safe_names(), killers, shown))
         return block.split("\n") if block else []
 
     def _safe_names(self) -> dict[int, str]:

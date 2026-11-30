@@ -9,17 +9,19 @@ from bot.trigger import is_called, mentions_bot, strip_invocation
 
 BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
 
-_STATS_GLUE = "전적|티어|랭크|랭겜|플탐|승률|모스트|듀오|시즌"  # "이리전적" typed without a space
+# "전적" the stats word, not the one inside "사전적 정의" ("dictionary-like") or "전적으로" ("entirely")
+JEONJEOK = "(?<!사)전적(?!으로)"
+_STATS_GLUE = f"{JEONJEOK}|티어|랭크|랭겜|플탐|승률|모스트|듀오|시즌"  # "이리전적" typed without a space
 _GAME_RE = re.compile(rf"이터널\s?리턴|이터리|터널턴|이터(?![가-힣])|이리(?![가-힣])|이터(?=(?:{_STATS_GLUE}))|이리(?=(?:{_STATS_GLUE}))")
 _VIEWS: tuple[tuple[str, re.Pattern], ...] = (  # first match wins
     ("playtime", re.compile(r"플탐|플레이\s?타임|얼마나\s?(?:했|함|한|하|쳤|해|박)|몇\s?시간|시간\s?(?:얼마|몇)")),
     ("duo", re.compile(r"듀오|같이\s?(?:한|하|많이)|함께|누구\s?(?:랑|하고|와)|파티")),
     ("characters", re.compile(r"모스트|실험체|캐릭(?:터)?\s?(?:뭐|뭘|많이|주로|잘)|뭐\s?(?:많이|주로)\s?(?:함|하|해|씀|쓰)")),
     ("season", re.compile(r"티어|랭크|랭겜|승률|MMR|mmr|RP|평균\s?순위|시즌|등급")),
-    ("recent", re.compile(r"전적|최근|방금|성적|KDA|kda|딜량|판\s?(?:어때|결과|어땠)")),
+    ("recent", re.compile(rf"{JEONJEOK}|최근|방금|성적|KDA|kda|딜량|판\s?(?:어때|결과|어땠)")),
 )
 # without the game name (a follow-up in a game chat) only the unmistakable stats words count
-_STRONG_STATS_RE = re.compile(r"전적|티어|랭크|랭겜|플탐|플레이\s?타임|모스트|듀오|승률")
+_STRONG_STATS_RE = re.compile(rf"{JEONJEOK}|티어|랭크|랭겜|플탐|플레이\s?타임|모스트|듀오|승률")
 _DAYS: tuple[tuple[str, re.Pattern], ...] = (
     ("2days", re.compile(r"그제|그저께")),
     ("yesterday", re.compile(r"어제|어젯")),
@@ -142,7 +144,7 @@ MAX_TARGETS = 2
 
 def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_game: bool = False,
                       context_targets: list[ErPlayer] | None = None) -> ErRequest | None:
-    called = is_called(text or "") or bool(re.match(r"^[? ]*(?:엄윤수|우윤수|윤수봇|윤수)\s*(?:전적|이터널리턴|플탐)", text or ""))  # "윤수씨 플탐도 알아봐줘" / "윤수 이리 전적 보여줘": about the one spoken to
+    called = is_called(text or "") or bool(re.match(rf"^[? ]*(?:엄윤수|우윤수|윤수봇|윤수)\s*(?:{JEONJEOK}|이터널리턴|플탐)", text or ""))  # "윤수씨 플탐도 알아봐줘" / "윤수 이리 전적 보여줘": about the one spoken to
     text = strip_invocation(text or "")
     named_game = bool(_GAME_RE.search(text)) or players.nickname_mentioned(text)
     if not named_game and not (context_game and _STRONG_STATS_RE.search(text)):

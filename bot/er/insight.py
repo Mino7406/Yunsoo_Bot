@@ -126,10 +126,10 @@ def _quits(matches: list[Match]) -> Point | None:
 
 def _night(matches: list[Match]) -> Point | None:
     timed = [m for m in matches if m.started is not None]
-    if len(timed) < 6:
+    if len(timed) < 3:
         return None
     late = sum(m.started.astimezone(KST).hour < 5 for m in timed)
-    if late / len(timed) >= 0.5:
+    if late / len(timed) >= (0.5 if len(timed) >= 6 else 2 / 3):
         return Point("놀림", f"{len(timed)}판 중 {late}판이 새벽(0~5시)", 1.4 + late / len(timed))
     return None
 
@@ -180,12 +180,19 @@ def _norm(name: str) -> str:
     return "".join(ch for ch in name.lower() if ch.isalnum())
 
 
-def points(matches: list[Match], names: dict[int, str] | None = None, killer_names: dict[str, str] | None = None) -> list[Point]:
-    """The strongest few observations, loudest first. `killer_names` maps a normalised English character name to Korean."""
+def points(matches: list[Match], names: dict[int, str] | None = None, killer_names: dict[str, str] | None = None,
+           shown: int | None = None) -> list[Point]:
+    """The strongest few observations, loudest first. `killer_names` maps a normalised English character name to Korean.
+
+    `shown` is how many of the newest games the card actually displays. Anything a viewer can check against those rows
+    (when the games were played, which one went worst) is computed from those games only: "you play at dawn" said about
+    games the card doesn't show, while the visible ones are all evening, just reads as wrong. What the side panel
+    summarises (streaks, win rate, TOP3, KDA) still uses every fetched game."""
     names = names or {}
     ko = killer_names or {}
+    seen = matches[:shown] if shown else matches
     found = [_streak(matches), _mmr(matches), _quits(matches), _placing(matches), _kda(matches), _deaths(matches),
-             _worst_game(matches), _killers(matches, ko), _night(matches), _damage_but_lost(matches), _one_trick(matches, names), _no_ranked(matches),
+             _worst_game(seen), _killers(matches, ko), _night(seen), _damage_but_lost(seen), _one_trick(matches, names), _no_ranked(matches),
              _kda_vs_winrate(matches), _winrate(matches)]
     return sorted((p for p in found if p), key=lambda p: -p.weight)[:TOP_POINTS]
 

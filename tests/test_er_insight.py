@@ -77,3 +77,14 @@ def test_too_few_games_say_nothing_and_the_block_is_capped_and_ordered():
     block = insight.facts_block(pts)
     assert block.startswith("말할 거리") and "곁다리" in block                      # one thing to talk about, the rest are side facts
     assert block.index(pts[0].text) < block.index("곁다리") and pts[-1].text not in block.split("곁다리")[0]
+
+
+def test_time_of_day_and_worst_game_are_judged_on_the_games_the_card_shows_not_older_ones():
+    evening = [game(hour=21, rank=2) for _ in range(4)]                                # what the card shows: the newest four
+    older = [game(hour=2, rank=8, d=6) for _ in range(6)]                              # six dawn games the card does not show
+    games = evening + older
+    texts = " | ".join(p.text for p in insight.points(games, shown=4))
+    assert "새벽" not in texts and "제일 망한 판" not in texts                           # nothing the viewer could see is contradicted
+    assert insight._night(games) is not None                                          # over everything fetched it is true, so a season view may say it
+    dawn_shown = [game(hour=3) for _ in range(3)] + [game(hour=15)]
+    assert any("새벽" in p.text and "3판" in p.text for p in insight.points(dawn_shown, shown=4))     # 3 of the 4 visible games at dawn
