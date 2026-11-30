@@ -66,6 +66,7 @@ from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer,
 from bot.er.render import RenderError
 from bot.er.official import OfficialClient
 from bot.er.service import ErService
+from bot.er.watch import ErWatcher, POLL_S as ER_WATCH_POLL_S
 from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
 from bot import weather
 from config import load_config
@@ -275,6 +276,7 @@ class YunsooBot(discord.Client):
         self._unprompted: UnpromptedSchedule | None = None
         self._recent_unprompted: RecentUnprompted | None = None  # what it dropped in lately, so it never repeats itself
         self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
+        self.er_watch: ErWatcher | None = None     # speaks up first about friends' streaks and swings (None = off)
         self.er_service: ErService | None = None
         self.registrar: NicknameRegistrar | None = None  # asks unknown friends for their nickname and remembers it
         self._flow = FlowTracker()  # watches whether the chat keeps going after the bot's answers
@@ -322,6 +324,8 @@ class YunsooBot(discord.Client):
         self.loop.create_task(self._tick())
         if self.coupons is not None:
             self.loop.create_task(self._coupon_loop())
+        if self.er_watch is not None:
+            self.loop.create_task(self._er_watch_loop())
 
     async def _coupon_loop(self) -> None:
         """Poll the official boards (and now and then the gallery) and post every new coupon at once."""
@@ -420,6 +424,42 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.exception("could not announce coupon %s", coupon.code)
             await asyncio.sleep(COUPON_POLL_S)
+
+    async def _er_watch_loop(self) -> None:
+        """Look at the registered friends' newest games every few minutes; a streak, a big swing or a tier change gets a remark."""
+        await self.wait_until_ready()
+        await asyncio.sleep(90)                      # let the startup settle (and the first look only records where everyone is)
+        while not self.is_closed():
+            if not self.paused and self.data.settings.get("er_watch_enabled", True) and self.data.settings.get("stats_enabled", True):
+                try:
+                    events = await asyncio.to_thread(self.er_watch.check)
+                except Exception:
+                    log.exception("ER watch failed")
+                    events = []
+                for event in events:
+                    try:
+                        await self._announce_er_event(event)
+                    except Exception:
+                        log.exception("could not announce %s for %s", event.kind, event.nickname)
+            await asyncio.sleep(ER_WATCH_POLL_S)
+
+    async def _announce_er_event(self, event) -> None:
+        lines = await asyncio.to_thread(self.responder.watch_comment, event.name, event.nickname, event.kind, event.facts)
+        if not lines:
+            log.info("ER watch: no remark written for %s (%s)", event.nickname, event.kind)
+            return
+        channels = [c for c in (self.get_channel(i) for i in sorted(self.cfg.bot_channel_ids)) if c is not None and hasattr(c, "send")]
+        sent = 0
+        for channel in channels:
+            try:
+                for line in lines:
+                    await channel.send(line)
+                sent += 1
+            except Exception:
+                log.exception("ER watch remark failed in %s", channel.id)
+        if sent:
+            self.er_watch.confirm(event)
+            log.info("ER watch: %s (%s) -> %s", event.nickname, event.kind, lines)
 
     async def _learn_facts_from_chat(self) -> None:
         """Read the recent chat once and keep what friends said about themselves (with proof); the rest waits for approval."""
@@ -1932,7 +1972,10 @@ def main() -> None:
                                     data.people.id_map())
     dak = DakClient()  # shared: one cache for the stat cards and the character takes
     if cfg.er_api_key:  # player records come from the official API; without a key the stat cards stay off
-        bot.er_service = ErService(OfficialClient(cfg.er_api_key))
+        official = OfficialClient(cfg.er_api_key)
+        bot.er_service = ErService(official)
+        bot.er_watch = ErWatcher(official, bot.er_players.players, cfg.persona_dir / "er_watch.json",
+                                 names=official.character_names, killer_names=official.killer_names)
     else:
         log.warning("ER_API_KEY 가 없어 이터널 리턴 전적 카드를 끕니다.")
     news = OfficialNews()  # one client (and one article cache) for the watcher, the coupon questions and the patch notes

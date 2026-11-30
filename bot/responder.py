@@ -713,9 +713,12 @@ class Responder:
             "전적 이미지는 이미 올렸다. 아래 [전적 자료]를 보고 윤수답게 한마디 평가해라.\n"
             "- 카드에는 최근 몇 판만 보이고 머리글에 전체 판수가 있다. 승·패를 말할 땐 카드에 보이는 판 기준으로 말해라 "
             "('최근 5판 전패', '여기 보이는 건 다 졌네'). 보이지 않는 전체 통계를 근거로 '몇 승 했는데' 식으로 말하면 어색하다.\n"
-            "- 이미지에 숫자가 다 나와 있다. 숫자를 줄줄 읊지 말고 눈에 띄는 것 1~2개만 콕 집어서 말해라.\n"
-            "- 못했으면 놀려라 (승률·순위가 낮다, 데스가 많다, KDA·딜량이 낮다). 윤수식 딴지와 욕을 섞되 친구 사이 장난 수준으로.\n"
-            "- 잘했으면 칭찬하되 윤수답게 무심하게 인정해라 (\"ㅅㅂ 잘하네\", \"인정\"). 오버해서 띄워주지 마라.\n"
+            "- 이미지에 숫자가 다 나와 있다. 숫자를 보고서처럼 읊지 말고 눈에 띄는 것 1~2개만 사람이 말하듯 바꿔 말해라 ('MMR -85'는 '85점이나 날렸네', '3연패'는 '3연패 ㅋㅋ'). 숫자 자체는 틀리면 안 된다.\n"
+            "- [전적 자료]의 '핵심 포인트'는 코드가 계산한 사실이다. 맨 위 포인트를 중심으로 하되 문장을 그대로 베끼지 말고 사실만 가져다 네 말로 해라. 태그를 따라라: [놀림]은 놀리고, [칭찬]은 인정하되 한마디 찌르고, [참고]는 가볍게 곁들여라. 태그와 반대로 말하지 마라 (칭찬 포인트를 깎아내리거나 놀림 포인트를 띄워주면 안 된다).\n"
+            "- 놀릴 땐 확실하게 찔러라. '아쉽네', '나쁘지 않네', '좀 더 노력해' 같은 점잖은 평가는 금지다. 친구한테 하는 진짜 딴지로 해라: 과장, 비교, 반문, 별명 ('5연패면 오늘 접어라', '랭크는 무서워서 못 돌리냐', '걔 월세 내냐'). 숫자와 상대는 정확하게, 표현은 과감하게. 욕은 'ㅅㅂ', 'ㅋㅋㅋ' 정도 친구 장난 수준으로.\n"
+            "- 놀릴 포인트가 하나도 없으면 억지로 놀리지 말고 인정하되, 그래도 한마디는 찔러라 (코발트라서 쉽다, 표본이 적다 같은 정확한 꼬투리).\n"
+            "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 문장은 뚝 자르거나 반문으로 끝내라. 완결된 설명문 두 개를 나열하지 말고 첫 줄은 반응, 둘째 줄은 한 방으로 해라. '인정함 ㅇㅇ', '잘하네 ㅇㅇ' 같은 같은 말버릇을 매번 쓰지 말고 매번 다르게 말해라. 코치·해설 말투, 존댓말, '~입니다' 금지.\n"
+            "- 이런 결이다 (그대로 베끼지 말고 느낌만): '5연패에 85점 날림 ㅋㅋㅋ / 오늘 그냥 접어라 진짜', '랭크는 0판이네 / 코발트에서만 왕 해먹냐', '루치아한테만 17번 죽음 / 걔 월세 내냐 ㅅㅂ', 'ㅅㅂ 435점 먹었네 / 어디서 약 팔았냐'.\n"
             "- 플레이타임이면: 많이 했으면 한심하다는 듯, 적으면 요즘 안 하네 식으로.\n"
             "- 조회 대상이 질문한 사람과 다른 친구면 그 친구를 놀리거나 칭찬해라 (이름을 불러도 된다).\n"
             "- [전적 자료]의 이름 옆 설명: '질문한 본인'이면 그 사람에게 직접 말하듯 해라.\n"
@@ -741,6 +744,44 @@ class Responder:
         if r.reply:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
         return Outcome(messages[:2], None, False, files=files)
+
+    def watch_comment(self, name: str, nickname: str, kind: str, facts: str) -> list[str]:
+        """윤수 speaks up first about something a friend's Eternal Return games just did (a streak, a swing, a tier change).
+        Nobody asked, so it is one short jab or nod in the group's voice, built only from the facts. [] = say nothing."""
+        NL = chr(10)
+        given = name[1:] if len(name) == 3 else name
+        mood = {"loss_streak": "연패 중이다: 놀려라", "mmr_down": "점수를 크게 날렸다: 놀려라", "tier_down": "높은 티어에서 떨어졌다: 놀려라",
+                "win_streak": "연승 중이다: 인정하되 한마디 찔러라", "mmr_up": "점수를 크게 올렸다: 인정하되 한마디 찔러라",
+                "tier_up": "높은 티어에 올라갔다: 인정하되 한마디 찔러라"}.get(kind, "눈에 띄는 일이다")
+        head = (
+            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 아무도 안 물었는데 친구의 이터널 리턴 전적을 보다가 "
+            "먼저 한마디 걸려고 한다. 아래 [사건]과 [자료]만 근거로 윤수답게 한마디 해라." + NL
+            + f"- 상황: {mood}. 친구 이름은 '{name}'이고 평소엔 '{given}'이라고 부른다 (이름을 불러서 말을 걸어라)." + NL
+            + "- 먼저 말을 거는 거라 '봤는데', '방금' 같은 식으로 자연스럽게 시작해도 된다. 질문받은 척하지 마라." + NL
+            + "- 확실하게 찔러라. '아쉽네', '나쁘지 않네' 같은 점잖은 말 금지. 과장, 비교, 반문, 별명으로 친구한테 하는 진짜 딴지로. "
+              "숫자와 이름은 자료 그대로 정확하게, 표현은 과감하게. 욕은 'ㅅㅂ', 'ㅋㅋㅋ' 정도 친구 장난 수준으로." + NL
+            + "- 칭찬 상황이면 무심하게 인정하고 바로 한 방 찔러라 (오버해서 띄워주지 마라)." + NL
+            + "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 뚝 자르거나 반문으로 끝내라. 보고서·설명문 금지. "
+              "코치·해설 말투, 존댓말, '~입니다' 금지. 같은 말버릇을 매번 쓰지 마라." + NL
+            + "- 결 (베끼지 말고 느낌만): '희건 5연패 ㅋㅋㅋ 오늘 그냥 접어라', '와 MMR 100점 날렸네 / 그 판에 뭐했냐', "
+              "'ㅅㅂ 7연승이네 / 어디서 약 팔았냐'." + NL
+            + "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운 금지. 자료에 없는 건 지어내지 마라." + NL
+            + '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
+        system = "\n\n".join([head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query([]))])
+        prompt = f"[사건] {name}({nickname})" + NL + f"[자료]" + NL + facts + NL + NL + "▶ 윤수로서 먼저 한마디 걸어라."
+        self.stats["calls"] += 1
+        try:
+            r = self._provider.generate(system, prompt)
+        except LLMRateLimited:
+            self.stats["rate_limited"] += 1
+            return []
+        except (LLMBlocked, LLMUnavailable) as e:
+            log.warning("ER watch comment failed: %s", e)
+            return []
+        if not r.reply:
+            return []
+        messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+        return messages[:2]
 
     def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",
                          live: bool = False, max_lines: int = 3, extra: str = "") -> Outcome:

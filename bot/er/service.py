@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
-from bot.er import render
+from bot.er import insight, render
 from bot.er.client import ErError
 from bot.er.official import OfficialClient
 from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label)
@@ -117,6 +117,7 @@ class ErService:
             shown_wins = sum(m.win for m in matches[:limit])
             lines.append(f"카드에는 최근 {limit}판만 보임: {shown_wins}승 {limit - shown_wins}패 "
                          f"(나머지 {len(matches) - limit}판에 {summary.wins - shown_wins}승)")
+        lines += self._points(matches)
         if matches:
             worst = max(matches[:20], key=lambda m: m.deaths)
             lines.append(f"{period} 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")
@@ -159,6 +160,7 @@ class ErService:
             lines.append(f"랭크: {s.ranked.play}게임 승률 {s.ranked.win_rate * 100:.0f}%")
         lines += [f"모드 {m.name}: {m.play}게임 승률 {m.win_rate * 100:.0f}%" for m in s.modes[:3]]
         lines += [f"많이 한 실험체: {c.name} {c.play}게임 승률 {c.win_rate * 100:.0f}%" for c in chars[:3]]
+        lines += self._points(games)
         return ErResult("season", nick, [("er_season.png", png)], "\n".join(lines))
 
     def _characters(self, nick: str) -> ErResult:
@@ -197,6 +199,15 @@ class ErService:
                  f"최장 연속 {render.fmt_minutes(report.longest_session)}",
                  f"그 전 {PLAYTIME_DAYS}일은 {render.fmt_minutes(report.prev_total)}"]
         return ErResult("playtime", nick, [("er_playtime.png", png)], "\n".join(lines))
+
+    def _points(self, games: list[Match]) -> list[str]:
+        """The exact observations about these games ("핵심 포인트") as fact lines; empty when nothing stands out."""
+        try:
+            killers = self._c.killer_names()
+        except ErError:
+            killers = {}
+        block = insight.facts_block(insight.points(games, self._safe_names(), killers))
+        return block.split("\n") if block else []
 
     def _safe_names(self) -> dict[int, str]:
         try:

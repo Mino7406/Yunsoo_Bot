@@ -88,6 +88,10 @@ class ErPlayers:
         rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
         return cls.from_rows(rows, people_names, persona_id, people_ids)
 
+    def players(self) -> list[ErPlayer]:
+        """Everyone with an Eternal Return nickname on file (the watcher's list)."""
+        return list(self._players)
+
     def for_discord(self, discord_id: int) -> ErPlayer | None:
         return self._by_discord.get(discord_id)
 

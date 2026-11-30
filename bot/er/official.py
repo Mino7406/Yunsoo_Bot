@@ -161,13 +161,14 @@ class OfficialClient:
         row = self._get(f"/v1/rank/uid/{urllib.parse.quote(uid)}/{sid}/{SQUAD}", RANK_TTL_S).get("userRank") or {}
         return {"mmr": row.get("mmr", 0) or 0, "rank": row.get("rank", 0) or 0}
 
-    def _page(self, nickname: str, next_id: int | None) -> dict:
+    def _page(self, nickname: str, next_id: int | None, ttl: float = PAGE_TTL_S) -> dict:
         uid = urllib.parse.quote(self._user(nickname)["userId"])
-        return self._get(f"/v1/user/games/uid/{uid}" + (f"?next={next_id}" if next_id else ""))
+        return self._get(f"/v1/user/games/uid/{uid}" + (f"?next={next_id}" if next_id else ""), ttl)
 
-    def matches(self, nickname: str, page: int = 1) -> dict:
-        """One page (10 games, newest first). Later pages are reached by following the `next` cursor."""
-        cur = self._page(nickname, None)
+    def matches(self, nickname: str, page: int = 1, fresh: bool = False) -> dict:
+        """One page (10 games, newest first). Later pages are reached by following the `next` cursor.
+        `fresh` skips the short cache for the first page (the watcher wants to see a game that just ended)."""
+        cur = self._page(nickname, None, 0 if fresh else PAGE_TTL_S)
         for _ in range(page - 1):
             if not cur.get("next"):
                 return {"matches": []}
@@ -279,6 +280,12 @@ class OfficialClient:
             pass
         self._static["items"] = paths
         return paths
+
+    def killer_names(self) -> dict[str, str]:
+        """{"haze": "헤이즈"}: the English character name the game logs for a killer -> the Korean name, keyed lower-case, letters only."""
+        english = self._l10n("English", "Character/Name")
+        korean = self.character_names()
+        return {"".join(ch for ch in en.lower() if ch.isalnum()): korean[cid] for cid, en in english.items() if cid in korean}
 
     def image(self, url: str) -> bytes | None:
         """Icon/portrait bytes (cached on disk by URL), or None if it can't be had - cards draw a placeholder."""

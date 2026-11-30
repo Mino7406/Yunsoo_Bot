@@ -44,6 +44,8 @@ class Match:
     team_number: int = 0
     mmr_after: int = 0
     skin_code: int = 0
+    killers: list[str] = field(default_factory=list)   # English names of the characters that killed this player
+    give_up: bool = False
 
 
 def _parse_time(s: str | None) -> datetime | None:
@@ -79,6 +81,8 @@ def parse_match(m: dict) -> Match:
         items=_gear(m.get("equipment"), m.get("equipmentGrade")), season_id=m.get("seasonId", 0), nickname=m.get("nickname", ""),
         account_level=m.get("accountLevel", 0), team_number=m.get("teamNumber", 0), mmr_after=m.get("mmrAfter", 0) or 0,
         skin_code=m.get("skinCode", 0) or 0,
+        killers=[m[k] for k in ("killerCharacter", "killerCharacter2", "killerCharacter3") if m.get(k)],
+        give_up=bool(m.get("giveUp")),
     )
 
 

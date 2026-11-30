@@ -31,6 +31,7 @@ class FakeClient:
     def item_icon(self, iid): return None
     def prefetch(self, portraits=(), items=()): self.prefetched = (list(portraits), list(items))
     def game_players_many(self, ids): return {i: [] for i in ids}
+    def killer_names(self): return {"haze": "헤이즈"}
     def current_season(self): return ("SEASON_21", 41)
     def season_start(self): return datetime(2026, 11, 1, tzinfo=KST)
     def rank(self, nick): return {"mmr": 6461, "rank": 18152}
@@ -106,3 +107,9 @@ def test_unranked_modes_count_for_the_season_when_they_started_after_it_began():
     ranked = dict(game(7, 10, rank=3), seasonId=41, gameId=3)
     r = svc([in_season, old, other, ranked]).lookup("season", "좝살떡")
     assert "최근 2판 기준" in r.facts                                            # the cobalt game and the ranked one, nothing else
+
+
+def test_the_facts_carry_the_computed_key_points_for_the_comment():
+    losing = [game(9, 10, rank=7), game(9, 9, rank=8), game(9, 8, rank=6), game(8, 20, rank=1)]
+    r = svc(losing).lookup("recent", "좝살떡")
+    assert "핵심 포인트" in r.facts and "[놀림] 지금 3연패 중" in r.facts
