@@ -789,7 +789,7 @@ class Responder:
         spaced = " ".join(given)
         use_tag = self._rng.random() < 0.4                         # the bold name tag is an occasional flourish, not every time
         lead = given + ("이" if "가" <= given[-1] <= "힣" and (ord(given[-1]) - 0xAC00) % 28 else "")   # 성준 -> 성준이, 지수 -> 지수
-        tag_hint = self._rng.choice(["이터널 종자", "이터 지박령", "이터 중독자", "이터 노예", "이터 폐인", "수식 없이", "이터 장인(반어)", "이터 순례자", "이터널 시한폭탄"])
+        tag_hint = self._rng.choice(["이터널 종자", "이터 지박령", "이터 중독자", "이터 노예", "이터 폐인", "수식 없이", "이터 장인", "이터 순례자", "이터널 시한폭탄"])
         mood = {"loss_streak": "연패 중이다: 놀려라", "mmr_down": "점수를 크게 날렸다: 놀려라", "tier_down": "높은 티어에서 떨어졌다: 놀려라",
                 "win_streak": "연승 중이다: 인정하되 한마디 찔러라", "mmr_up": "점수를 크게 올렸다: 인정하되 한마디 찔러라",
                 "tier_up": "높은 티어에 올라갔다: 인정하되 한마디 찔러라"}.get(kind, "눈에 띄는 일이다")
@@ -799,7 +799,7 @@ class Responder:
             + f"- 문장은 반드시 '{lead} ...' 로 시작해라 (이름을 맨 앞에 먼저 부르고)." + NL
             + f"- 상황: {mood}. 친구 이름은 '{name}'이고 평소엔 '{given}'이라고 부른다." + NL
             + f"- 그 친구 얘기를 옆 친구한테 툭 던지듯 '{given} 지금 이러고 있네 ㅋㅋ' 하는 정도의 가벼운 말투다. 단 '이러고 있네' 같은 빈말은 쓰지 말고 그 판에서 실제로 뭘 했는지 구체적으로 말해라 (이 문구를 따라 하지 말고 네 말로). 그냥 지금 무슨 일이 벌어지고 있는지 쉽게 말하고 ㅋㅋ 정도 얹으면 끝이다. 그 친구를 '너'로 부르지 마라. '봤는데' 같은 보고투 금지, 질문받은 척 금지." + NL
-            + "- 무슨 게임 얘기인지 알게 '이터'(이터널 리턴)를 짧게 한 번 넣어라 (이름 뒤에 '이터'를 짧게 붙이는 정도). 단 '이터널 리턴'을 풀네임으로 길게 쓰지 마라." + NL
+            + "- 본문에 '이터', '이터널 리턴' 같은 게임 이름은 쓰지 마라 (밑에 카드가 붙으니 무슨 게임인지 다 안다)." + NL
             + "- 비꼬는 건 돌려서, 사실 하나를 말한 뒤 그 사실에서 곧바로 나오는 말로 한 번만 찌른다. 직접 '못한다', '구리다'라고 하지 말고 걱정해 주는 척, 대단하다고 치켜세우는 척(반어), 당연하다는 듯 담담하게 말하기 중 하나로 한 박자 늦게 찔리게 해라. 이번엔 '" + angle + "' 쪽으로 해라. 매번 다른 말로 새로 만들고, 같은 문구를 반복하지 마라. 문장 하나로 자연스럽게 이어 읽혀야 하고, 같은 숫자나 사실을 두 번 말하지 마라. 찌르는 말은 방금 말한 사실과 맞아야 한다 (2등인데 우승을 못 봤다고 하는 식 금지). 새 소재(운, 삶, 놀이터, 헌혈 같은 것)를 끌어오지 마라. 칭찬 상황은 무심하게 인정하는 말에 가볍게 한 번 깎는 정도. 숫자와 이름은 자료 그대로 정확하게." + NL
             + "- 이 말 밑에는 [카드에 나온 이 한 판] 카드 한 장이 붙는다. 그 한 판에 대한 평가만 해라. 연승·연패·티어 같은 흐름 얘기는 하지 마라 ([흐름 참고]는 말투 분위기만 참고). 카드를 보는 사람이 바로 고개를 끄덕일 만큼 직관적이어야 한다: 승패·등수·실험체·킬/데스·딜량 중 이 판에서 제일 분명한 점 하나를 쉬운 말로 짚어라 (예를 들어 2등으로 졌으면 '아깝게 졌다'는 점). 앞뒤가 모순되는 말('딜 덜 넣었는데 대단하다' 같은 것)과 무슨 뜻인지 모를 말은 금지. '평소보다' 비교는 [평소 대비]에 적힌 것만 쓰고 직접 계산해서 지어내지 마라. 눈에 띄는 점 후보: 등수, 실험체, 킬·데스, 딜량, MMR 변화 중에서, 특히 이 친구 최근 평균과 비교해 튀는 부분(평소보다 데스가 많다/딜이 적다/오랜만에 잘했다 등)이 있으면 그걸. 본문은 이 판의 결과(몇 등으로 이겼는지/졌는지)나 가장 분명한 점을 쉬운 말로 먼저 말하고, 비꼬는 건 그 뒤 한 번만. 사실 두세 개를 이어 붙이지 마라. 읽자마자 무슨 말인지 바로 이해돼야 한다." + NL
             + "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 뚝 자르거나 반문으로 끝내라. 보고서·설명문 금지. "
@@ -825,6 +825,7 @@ class Responder:
         messages, _ = self._clean_messages([m for m in (keep(x) for x in r.messages) if m])
         if messages and not messages[0].startswith(lead):                  # always opens with the friend's name
             messages[0] = lead + messages[0][len(given):] if messages[0].startswith(given) else f"{lead} {messages[0]}"
+        messages = ["**".join(part if i % 2 else re.sub(r"(?<!\S)이터(?!\S)\s*", "", part) for i, part in enumerate(m.split("**"))) for m in messages]   # the card already says which game
         if messages and not use_tag:
             messages[0] = messages[0].replace("**", "")
         if messages and use_tag and "**" not in messages[0]:                    # the bold name tag is part of the remark: bold it, or add it
