@@ -9,6 +9,7 @@ from PIL import Image
 from bot.er import insight, render
 from bot.er.client import ErError
 from bot.er.official import OfficialClient
+from bot.er.watch import pick_game
 from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label)
 
 PLAYTIME_DAYS = 7
@@ -74,18 +75,14 @@ class ErService:
             except ErError:
                 pass
 
-    def watch_card(self, nick: str, kind: str = "", scale: float = 0.8) -> bytes:
+    def watch_card(self, nick: str, kind: str = "", game_id: int = 0, scale: float = 0.8) -> bytes:
         """The one game a remark is about, as a small card in the same design as the stats card: the newest game, or for a
         points swing the game that moved the points most. Raises ErError / RenderError."""
         matches = [parse_match(m) for m in self._c.matches(nick, 1, fresh=True).get("matches", [])]
         if not matches:
             raise render.RenderError("no games")
         matches.sort(key=lambda m: m.game_id, reverse=True)
-        pick = matches[0]
-        if kind in ("mmr_up", "mmr_down"):
-            ranked = [m for m in matches[:10] if m.mode == 3 and m.mmr_gain]
-            if ranked:
-                pick = max(ranked, key=lambda m: m.mmr_gain) if kind == "mmr_up" else min(ranked, key=lambda m: m.mmr_gain)
+        pick = next((m for m in matches if m.game_id == game_id), None) or pick_game(matches, kind)
         ladder = self._ladder(nick)
         self._assets.prefetch([pick], [])
         png = render.render_recent(nick, [pick], match_summary([pick]), self._assets, self._now(), limit=1, compact=True,

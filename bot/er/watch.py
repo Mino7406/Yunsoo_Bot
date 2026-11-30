@@ -35,6 +35,17 @@ class Event:
     newest_game: int = 0
     streak: tuple[str, int] | None = None
     tier: str | None = None
+    game_id: int = 0            # the one game the remark (and the card under it) is about
+
+
+def pick_game(rows: list[Match], kind: str) -> Match:
+    """The one game a remark is about: the newest, or for a points swing the game that moved the points most."""
+    rows = sorted(rows, key=lambda m: m.game_id, reverse=True)
+    if kind in ("mmr_up", "mmr_down"):
+        ranked = [m for m in rows[:10] if m.mode == 3 and m.mmr_gain]
+        if ranked:
+            return max(ranked, key=lambda m: m.mmr_gain) if kind == "mmr_up" else min(ranked, key=lambda m: m.mmr_gain)
+    return rows[0]
 
 
 class ErWatcher:
@@ -78,16 +89,21 @@ class ErWatcher:
             return ""
         return tier_label(ladder["mmr"], ladder["rank"])
 
-    def _facts(self, rows: list[Match], headline: str) -> str:
+    def _facts(self, rows: list[Match], headline: str, pick: Match) -> str:
+        """The remark is about `pick`, the one game on the card under it; the run it is part of is only background."""
         names = self._safe(self._names, {})
-        s = match_summary(rows[:10])
-        kda = (sum(m.k for m in rows[:10]) + sum(m.a for m in rows[:10])) / max(1, sum(m.deaths for m in rows[:10]))   # same maths as the key points
-        lines = [headline, f"최근 {s.n}판: {s.wins}승, 평균 {s.avg_rank:.1f}등, KDA {kda:.2f}"]
-        for m in rows[:5]:
-            lines.append(f"- {m.mode_name} {'승' if m.win else '패'} {m.rank}등 {names.get(m.character_id, '?')} "
-                         f"{m.k}킬 {m.deaths}데스 딜량 {m.damage:,}" + (f" MMR {m.mmr_gain:+d}" if m.mode == 3 and m.mmr_gain else ""))
-        block = insight.facts_block(insight.points(rows[:10], names, self._safe(self._killers, {}), shown=5))
-        return "\n".join(lines + ([block] if block else []))
+        recent = rows[:10]
+        n = max(1, len(recent))
+        avg_dmg = sum(m.damage for m in recent) / n
+        avg_deaths = sum(m.deaths for m in recent) / n
+        avg_rank = sum(m.rank for m in recent) / n
+        lines = ["[카드에 나온 이 한 판]",
+                 f"{pick.mode_name} {'승리' if pick.win else '패배'} {pick.rank}등, 실험체 {names.get(pick.character_id, '?')}, "
+                 f"킬 {pick.k} 어시 {pick.a} 데스 {pick.deaths}, 딜량 {pick.damage:,}"
+                 + (f", MMR {pick.mmr_gain:+d}" if pick.mode == 3 and pick.mmr_gain else ""),
+                 f"이 친구 최근 {len(recent)}판 평균: {avg_rank:.1f}등, 데스 {avg_deaths:.1f}, 딜량 {avg_dmg:,.0f}",
+                 f"[흐름 참고 - 말하지 말 것] {headline}"]
+        return chr(10).join(lines)
 
     @staticmethod
     def _safe(fn, default):
@@ -125,7 +141,9 @@ class ErWatcher:
         announced = st.get("streak_n", 0) if same_run else 0
 
         def make(kind_: str, headline: str, **extra) -> Event:
-            return Event(kind_, player.discord_id, player.name, nick, self._facts(rows, headline), newest, **extra)
+            pick = pick_game(rows, kind_)
+            return Event(kind_, player.discord_id, player.name, nick, self._facts(rows, headline, pick), newest,
+                         game_id=pick.game_id, **extra)
 
         if tier != st.get("tier", "") and TIER_ORDER.get(tier, 0) != TIER_ORDER.get(st.get("tier", ""), 0):
             up = TIER_ORDER.get(tier, 0) > TIER_ORDER.get(st.get("tier", ""), 0)

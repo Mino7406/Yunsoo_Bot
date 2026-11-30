@@ -457,7 +457,7 @@ class YunsooBot(discord.Client):
         card = None
         if self.er_service is not None:
             try:
-                card = await asyncio.to_thread(self.er_service.watch_card, event.nickname, event.kind)
+                card = await asyncio.to_thread(self.er_service.watch_card, event.nickname, event.kind, event.game_id)
             except Exception:
                 log.warning("ER watch: no result card for %s", event.nickname)
         sent = 0
