@@ -97,11 +97,17 @@ class ErWatcher:
         avg_dmg = sum(m.damage for m in recent) / n
         avg_deaths = sum(m.deaths for m in recent) / n
         avg_rank = sum(m.rank for m in recent) / n
+        def versus(value: float, avg: float, more: str, less: str) -> str:
+            ratio = value / avg if avg else 1.0
+            return more if ratio >= 1.4 else less if ratio <= 0.7 else "평소와 비슷"
+
         lines = ["[카드에 나온 이 한 판]",
-                 f"{pick.mode_name} {'승리' if pick.win else '패배'} {pick.rank}등, 실험체 {names.get(pick.character_id, '?')}, "
-                 f"킬 {pick.k} 어시 {pick.a} 데스 {pick.deaths}, 딜량 {pick.damage:,}"
+                 f"{pick.mode_name} {pick.rank}등으로 {'이김' if pick.win else '짐'}, 실험체 {names.get(pick.character_id, '?')}, "
+                 f"개인 킬 {pick.k} 어시 {pick.a} 데스 {pick.deaths}, 팀 전체 킬(TK) {pick.tk}, 딜량 {pick.damage:,}"
                  + (f", MMR {pick.mmr_gain:+d}" if pick.mode == 3 and pick.mmr_gain else ""),
-                 f"이 친구 최근 {len(recent)}판 평균: {avg_rank:.1f}등, 데스 {avg_deaths:.1f}, 딜량 {avg_dmg:,.0f}",
+                 f"[평소 대비 - 이 말만 써도 됨] 딜량 {versus(pick.damage, avg_dmg, '평소보다 훨씬 많음', '평소보다 훨씬 적음')}, "
+                 f"데스 {versus(pick.deaths, avg_deaths, '평소보다 훨씬 많음', '평소보다 훨씬 적음')}, "
+                 f"등수 {versus(pick.rank, avg_rank, '평소보다 한참 낮음', '평소보다 한참 높음')}",
                  f"[흐름 참고 - 말하지 말 것] {headline}"]
         return chr(10).join(lines)
 
