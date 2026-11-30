@@ -12,16 +12,22 @@ from bot.er.stats import CharRow, DuoRow, Match, MatchSummary, PlaytimeReport, S
 
 KST = timezone(timedelta(hours=9))
 _FONT_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
-_REGULAR = [_FONT_DIR / "NanumGothic.ttf", Path("/usr/share/fonts/truetype/nanum/NanumGothic.ttf"),
+_REGULAR = [_FONT_DIR / "Pretendard-Regular.otf", _FONT_DIR / "NanumGothic.ttf", Path("/usr/share/fonts/truetype/nanum/NanumGothic.ttf"),
             Path("C:/Windows/Fonts/malgun.ttf"), Path("/System/Library/Fonts/AppleSDGothicNeo.ttc")]
-_BOLD = [_FONT_DIR / "NanumGothicBold.ttf", Path("/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"),
+_BOLD = [_FONT_DIR / "Pretendard-Bold.otf", _FONT_DIR / "NanumGothicBold.ttf", Path("/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"),
          Path("C:/Windows/Fonts/malgunbd.ttf"), Path("/System/Library/Fonts/AppleSDGothicNeo.ttc")]
 
-BG, PANEL, HEADER = "#f2f4f7", "#ffffff", "#2d3340"
-INK, MUTED, LINE = "#1b1f27", "#8a93a2", "#e3e6eb"
-WIN, LOSE = "#14b88a", "#9aa0aa"
-GRADE_COLORS = {1: "#9aa0aa", 2: "#4caf50", 3: "#2f80ed", 4: "#9b51e0", 5: "#f2a900", 6: "#e5484d"}
+BG, PANEL, PANEL2, LINE = "#0b0c10", "#14161c", "#1c1f27", "#2a2d38"
+INK, SUB, MUTED = "#f4f5f9", "#d5d9e4", "#9aa0b3"
+ACCENT, WIN, LOSE, GOLD = "#6c8cff", "#34d399", "#fb7185", "#fbbf24"
+DEFEAT = "#5b9bff"   # a lost game is blue (not red) so a row of losses doesn't read as an error
+FRAME = "#7a6a44"    # the thin warm border around the name banner
+GRADE_COLORS = {1: "#6b7280", 2: "#4ade80", 3: "#60a5fa", 4: "#c084fc", 5: "#fbbf24", 6: "#f87171"}
+GRADE_FILL = {1: "#9aa0aa", 2: "#4caf50", 3: "#2f80ed", 4: "#9b51e0", 5: "#f2a900", 6: "#e5484d"}  # saturated tile colours behind item icons
+TIER_THEME = {"이터니티": "#ff6b9a", "데미갓": "#fbbf24"}  # the only tiers the rank alone can name
 WEEKDAYS = "월화수목금토일"
+S = 2  # supersampling factor
+PAD = 20
 
 
 class RenderError(Exception):
@@ -30,9 +36,8 @@ class RenderError(Exception):
 
 class Assets(Protocol):
     def char_name(self, cid: int) -> str: ...
-    def portrait(self, cid: int) -> bytes | None: ...
+    def portrait(self, cid: int, skin: int = 0) -> bytes | None: ...
     def item(self, iid: int) -> bytes | None: ...
-    def tier(self, tid: int) -> tuple[str, bytes | None]: ...
 
 
 @functools.lru_cache(maxsize=32)
@@ -54,7 +59,7 @@ def fmt_minutes(minutes: float) -> str:
 
 
 def fmt_duration(seconds: int) -> str:
-    return f"{seconds // 60}:{seconds % 60:02d}"
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
 def ago(started: datetime | None, now: datetime) -> str:
@@ -74,28 +79,10 @@ def _pct(x: float) -> str:
     return f"{x * 100:.1f}%"
 
 
-def _icon(data: bytes | None, size: int, circle: bool = False) -> Image.Image | None:
-    if not data:
-        return None
-    try:
-        img = Image.open(io.BytesIO(data)).convert("RGBA").resize((size, size), Image.LANCZOS)
-    except Exception:
-        return None
-    if circle:
-        mask = Image.new("L", (size, size), 0)
-        ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
-        img.putalpha(Image.composite(img.getchannel("A"), Image.new("L", (size, size), 0), mask))
-    return img
-
-
-def _paste(img: Image.Image, icon: Image.Image | None, xy: tuple[int, int], size: int, fallback: str = "#c9ced6",
-           circle: bool = False) -> None:
-    if icon is not None:
-        img.paste(icon, xy, icon)
-        return
-    d = ImageDraw.Draw(img)
-    box = (xy[0], xy[1], xy[0] + size, xy[1] + size)
-    d.ellipse(box, fill=fallback) if circle else d.rounded_rectangle(box, 6, fill=fallback)
+def mix(a: str, b: str, t: float) -> str:
+    """Blend colour a toward b by t (0..1)."""
+    ra, rb = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in (a, b)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(ra, rb))
 
 
 def _png(img: Image.Image) -> bytes:
@@ -104,13 +91,136 @@ def _png(img: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def _header(d: ImageDraw.ImageDraw, width: int, title: str, sub: str, height: int = 78) -> None:
-    d.rectangle((0, 0, width, height), fill=HEADER)
-    d.text((24, 14), title, font=font(24, True), fill="white")
-    d.text((24, 48), sub, font=font(14), fill="#aab2c0")
+class Canvas:
+    """Draws in logical pixels; the backing image is S times larger and scaled down at the end (smooth edges)."""
+
+    def __init__(self, w: int, h: int, bg: str = BG):
+        self.w, self.h = w, h
+        self.img = Image.new("RGB", (w * S, h * S), bg)
+        self.d = ImageDraw.Draw(self.img)
+
+    def rect(self, box, fill, r: int = 0) -> None:
+        x0, y0, x1, y1 = (v * S for v in box)
+        self.d.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), r * S, fill=fill)
+
+    def outline(self, box, color: str, r: int = 0, width: int = 2) -> None:
+        x0, y0, x1, y1 = (v * S for v in box)
+        self.d.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), r * S, outline=color, width=width * S)
+
+    def circle(self, cx: float, cy: float, rad: float, fill: str) -> None:
+        self.d.ellipse(((cx - rad) * S, (cy - rad) * S, (cx + rad) * S, (cy + rad) * S), fill=fill)
+
+    def text(self, xy, s: str, size: int = 16, bold: bool = False, fill: str = INK, anchor: str = "la") -> None:
+        self.d.text((xy[0] * S, xy[1] * S), s, font=font(round(size * S), bold), fill=fill, anchor=anchor)
+
+    def stack(self, cx: float, cy: float, big: str, label: str, color: str = INK, size: int = 28, label_color: str = MUTED,
+              bold_label: bool = False, label_size: int = 16) -> None:
+        """Big value over a small label, both centred on cx, the pair centred on cy."""
+        self.text((cx, cy - size * 0.42), big, size, True, color, "mm")
+        self.text((cx, cy + size * 0.62), label, label_size, bold_label, label_color, "mm")
+
+    def width(self, s: str, size: int, bold: bool = False) -> float:
+        return font(round(size * S), bold).getlength(s) / S
+
+    def fit(self, s: str, size: int, bold: bool, max_w: float) -> str:
+        if self.width(s, size, bold) <= max_w:
+            return s
+        while s and self.width(s + "…", size, bold) > max_w:
+            s = s[:-1]
+        return s + "…"
+
+    def chip(self, x: float, y: float, s: str, fg: str, bg: str, size: int = 15, bold: bool = True) -> float:
+        """A pill with text; returns its right edge."""
+        w = self.width(s, size, bold) + 22
+        h = size + 14
+        self.rect((x, y, x + w, y + h), bg, r=h // 2)
+        self.text((x + 11, y + 6), s, size, bold, fg)
+        return x + w
+
+    def icon(self, data: bytes | None, xy, size: int, circle: bool = False, fallback: str = PANEL2) -> None:
+        """Round portraits: a square crop from the top (faces are up there). Item tiles: trim the transparent margin,
+        then fit the picture in the box, centred. Nothing is ever stretched."""
+        x, y = xy
+        img = None
+        if data:
+            try:
+                img = Image.open(io.BytesIO(data)).convert("RGBA")
+            except Exception:
+                img = None
+        if img is None:
+            self.circle(x + size / 2, y + size / 2, size / 2, fallback) if circle else self.rect((x, y, x + size, y + size), fallback, r=6)
+            return
+        px = size * S
+        if circle:
+            w, h = img.size
+            side = min(w, h)
+            left = (w - side) // 2
+            img = img.crop((left, 0, left + side, side)).resize((px, px), Image.LANCZOS)
+            mask = Image.new("L", img.size, 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, px - 1, px - 1), fill=255)
+            img.putalpha(Image.composite(img.getchannel("A"), Image.new("L", img.size, 0), mask))
+            self.img.paste(img, (int(x * S), int(y * S)), img)
+            return
+        box = img.getchannel("A").getbbox()
+        if box:
+            img = img.crop(box)
+        scale = px / max(img.size)
+        nw, nh = max(1, round(img.width * scale)), max(1, round(img.height * scale))
+        img = img.resize((nw, nh), Image.LANCZOS)
+        self.img.paste(img, (int(x * S) + (px - nw) // 2, int(y * S) + (px - nh) // 2), img)
+
+    def line(self, pts: list[tuple[float, float]], fill: str, width: int = 3) -> None:
+        self.d.line([(x * S, y * S) for x, y in pts], fill=fill, width=width * S, joint="curve")
+
+    def png(self, height: int | None = None) -> bytes:
+        img = self.img if height is None else self.img.crop((0, 0, self.w * S, height * S))
+        out = io.BytesIO()
+        img.resize((self.w, (height or self.h)), Image.LANCZOS).save(out, "PNG", optimize=True)
+        return out.getvalue()
 
 
-FOOTER_H = 40
+# Discord shrinks a card to fit roughly 560 x 435 on screen, so the canvases stay narrow (the shrink is then mild) and the
+# text sizes below are chosen for the shrunken card, not the canvas.
+HEAD_H = 148  # banner + gap
+
+
+def _banner(c: Canvas, title: str, chips: list[tuple[str, str, str]], tag: str = "ETERNAL RETURN", theme: str = FRAME,
+            avatar: bytes | None = None, stats: list[tuple[str, str, str]] = (), level: int = 0) -> None:
+    """The framed name plate every card starts with: avatar, name with the level beside it, small pills, headline numbers.
+    Everything hangs off one centre line (`mid`); the left and right insides use the same margin."""
+    top, h, inset = 20, 116, 26
+    mid = top + h // 2
+    c.rect((PAD, top, c.w - PAD, top + h), "#13141a", r=18)
+    c.outline((PAD, top, c.w - PAD, top + h), theme, 18, 2)
+    tx = PAD + inset
+    if avatar is not None:
+        c.circle(tx + 38, mid, 40, theme)
+        c.icon(avatar, (tx + 2, mid - 36), 72, True)
+        tx += 100
+    cell = 124
+    right = c.w - PAD - inset - cell * len(stats)
+    lv_w = c.width(f"Lv.{level}", 16, True) + 22 + 14 if level else 0
+    name = c.fit(title, 38, True, right - tx - 16 - lv_w)
+    cy = mid - 16 if chips else mid               # name and level share one centre line; with no pill row it sits on `mid`
+    c.text((tx, cy), name, 38, True, INK, "lm")
+    if level:
+        c.chip(tx + c.width(name, 38, True) + 14, cy - 15, f"Lv.{level}", SUB, PANEL2, 16, True)
+    x = tx
+    for text, fg, bg in chips:
+        x = c.chip(x, mid + 10, text, fg, bg, 15, True) + 8
+    for i, (label, value, color) in enumerate(stats):
+        c.rect((right + cell * i, mid - 30, right + cell * i + 1, mid + 30), mix("#13141a", INK, 0.14))
+        c.stack(right + cell * (i + 0.5), mid - 2, value, label, color, 32, label_size=16)
+
+
+def _bar(c: Canvas, x0: float, x1: float, y: float, frac: float, color: str, h: int = 6) -> None:
+    c.rect((x0, y, x1, y + h), LINE, r=h // 2)
+    c.rect((x0, y, x0 + max(h, (x1 - x0) * max(0.0, min(1.0, frac))), y + h), color, r=h // 2)
+
+
+def _panel_title(c: Canvas, x: float, y: float, text: str) -> None:
+    c.rect((x, y + 2, x + 4, y + 24), ACCENT, r=2)
+    c.text((x + 14, y + 13), text, 18, True, INK, "lm")
 
 
 def recent_header(period: str, summary: MatchSummary) -> str:
@@ -120,132 +230,227 @@ def recent_header(period: str, summary: MatchSummary) -> str:
             f"평균 {summary.avg_rank:.1f}등 · 평균 KDA {summary.avg_kda:.2f}")
 
 
-def recent_footer(shown: list[Match], summary: MatchSummary) -> str:
-    """The card lists only the latest games while the header counts more: say where the rest (and their wins) are."""
-    hidden = summary.n - len(shown)
-    if hidden <= 0:
-        return ""
-    shown_wins = sum(m.win for m in shown)
-    return f"위는 최근 {len(shown)}판 ({shown_wins}승) · 이전 {hidden}판에 {summary.wins - shown_wins}승 더 있음"
+CARD_H, CARD_GAP, SIDE_W = 130, 14, 250
+RECENT_W = 980
+
+
+def _avg(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def _side_summary(c: Canvas, x: int, y: int, w: int, h: int, period: str, summary: MatchSummary, matches: list[Match],
+                  assets: Assets) -> None:
+    """Left panel: win/loss, the form strip, three averages and the most-played character."""
+    n = summary.n
+    c.rect((x, y, x + w, y + h), PANEL, r=18)
+    _panel_title(c, x + 20, y + 18, f"{period} {n}판")
+    c.text((x + 20, y + 80), f"{summary.wins}승 {summary.n - summary.wins}패", 32, True, INK, "lm")
+    c.text((x + w - 20, y + 80), f"{summary.win_rate * 100:.0f}%", 32, True, WIN if summary.win_rate >= 0.5 else INK, "rm")
+    _bar(c, x + 20, x + w - 20, y + 104, summary.win_rate, WIN, 8)
+    yy = y + 130
+    c.text((x + 20, yy + 8), "최근 폼", 16, False, MUTED, "lm")
+    for i, m in enumerate(matches[:10]):
+        bx = x + 20 + i * 21
+        c.rect((bx, yy + 30, bx + 17, yy + 48), WIN if m.win else DEFEAT, r=5)
+    yy += 78
+    top3 = sum(m.rank <= 3 for m in matches) / n
+    rows = [("TOP3", _pct(top3), top3, ACCENT), ("평균 순위", f"{summary.avg_rank:.1f}등", (9 - summary.avg_rank) / 8, ACCENT),
+            ("평균 KDA", f"{summary.avg_kda:.2f}", summary.avg_kda / 8, GOLD)]
+    for label, value, frac, color in rows:
+        c.text((x + 20, yy + 10), label, 16, False, MUTED, "lm")
+        c.text((x + w - 20, yy + 10), value, 22, True, INK, "rm")
+        _bar(c, x + 20, x + w - 20, yy + 36, frac, color, 5)
+        yy += 56
+    groups: dict[int, list[Match]] = {}
+    for m in matches:
+        groups.setdefault(m.character_id, []).append(m)
+    if groups:
+        c.rect((x + 20, yy + 2, x + w - 20, yy + 3), LINE)
+        c.text((x + 20, yy + 24), "많이 한 실험체", 16, False, MUTED, "lm")
+        for k, (cid, g) in enumerate(sorted(groups.items(), key=lambda kv: -len(kv[1]))[:2]):
+            ry = yy + 44 + k * 62
+            c.icon(assets.portrait(cid, g[0].skin_code), (x + 20, ry), 50, True)
+            c.text((x + 82, ry + 15), c.fit(assets.char_name(cid), 20, True, 96), 20, True, INK, "lm")
+            c.text((x + 82, ry + 38), f"{len(g)}판", 16, False, MUTED, "lm")
+            wr = sum(m.win for m in g) / len(g)
+            c.text((x + w - 20, ry + 25), f"{wr * 100:.0f}%", 26, True, WIN if wr >= 0.5 else INK, "rm")
 
 
 def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime,
-                  period: str = "최근", limit: int = 5) -> bytes:
+                  period: str = "최근", limit: int = 4, level: int = 0, mmr: int = 0, ladder_rank: int = 0,
+                  tier_label: str = "") -> bytes:
     rows = matches[:limit]
-    width, head, row_h = 840, 78, 108
-    footer = recent_footer(rows, summary)
-    img = Image.new("RGB", (width, head + max(1, len(rows)) * row_h + (FOOTER_H if footer else 12)), BG)
-    d = ImageDraw.Draw(img)
-    _header(d, width, name, recent_header(period, summary), head)
+    width = RECENT_W
+    list_x, list_w = PAD + SIDE_W + 14, width - 2 * PAD - SIDE_W - 14
+    body = max(4 * (CARD_H + CARD_GAP) if summary.n else 0, max(1, len(rows)) * (CARD_H + CARD_GAP))
+    c = Canvas(width, HEAD_H + body - CARD_GAP + PAD)      # bottom margin = side margin
+    chips = []
+    if tier_label:
+        chips.append((tier_label, "#111319", TIER_THEME.get(tier_label, PANEL2)))
+    stats = []
+    if summary.n:
+        stats = [("최근 승률", f"{summary.win_rate * 100:.0f}%", WIN if summary.win_rate >= 0.5 else INK),
+                 ("평균 순위", f"{summary.avg_rank:.1f}등", INK)]
+        if ladder_rank:
+            stats.insert(0, ("랭크 MMR", f"{mmr:,}", TIER_THEME.get(tier_label, INK)))
+    avatar = assets.portrait(matches[0].character_id, matches[0].skin_code) if matches else None
+    _banner(c, name, chips, theme=TIER_THEME.get(tier_label, FRAME), avatar=avatar, stats=stats,
+            level=level or (matches[0].account_level if matches else 0))
+    if summary.n:
+        _side_summary(c, PAD, HEAD_H, SIDE_W, body - CARD_GAP, period, summary, matches, assets)
     for i, m in enumerate(rows):
-        y = head + i * row_h
-        color = WIN if m.win else LOSE
-        d.rectangle((0, y + 6, width, y + row_h - 2), fill=PANEL)
-        d.rectangle((0, y + 6, 8, y + row_h - 2), fill=color)
-        d.text((26, y + 16), "승리" if m.win else "패배", font=font(18, True), fill=color)
-        d.text((26, y + 42), m.mode_name, font=font(14), fill=INK)
-        d.text((26, y + 62), fmt_duration(m.seconds), font=font(13), fill=MUTED)
-        d.text((26, y + 80), ago(m.started, now), font=font(13), fill=MUTED)
-        _paste(img, _icon(assets.portrait(m.character_id), 64, True), (118, y + 14), 64, circle=True)
-        d.text((150, y + 84), assets.char_name(m.character_id), font=font(12), fill=MUTED, anchor="ma")
-        for x, big, label in ((205, f"{m.tk} / {m.k} / {m.a}", "TK / K / A"), (335, f"{m.damage:,}", "딜량"),
-                              (445, f"{m.kda:.2f}", "평점(KDA)"), (545, f"#{m.rank}", "등수")):
-            d.text((x, y + 30), big, font=font(20, True), fill=INK)
-            d.text((x, y + 58), label, font=font(12), fill=MUTED)
+        x, y = list_x, HEAD_H + i * (CARD_H + CARD_GAP)
+        cy = y + 78
+        color = WIN if m.win else DEFEAT
+        c.rect((x, y, x + list_w, y + CARD_H), mix(PANEL, color, 0.10), r=16)
+        c.outline((x, y, x + list_w, y + CARD_H), mix(PANEL, color, 0.45), 16, 2)
+        c.rect((x, y + 14, x + 5, y + CARD_H - 14), color, r=2)
+        c.text((x + 22, y + 32), "승리" if m.win else "패배", 24, True, color, "ls")        # same baseline as the line beside it
+        c.text((x + 22 + c.width("승리", 24, True) + 12, y + 32), f"{m.mode_name} · {fmt_duration(m.seconds)} · {ago(m.started, now)}",
+               16.5, False, "#e0e4ee", "ls")  # a touch brighter than SUB, not white
+        c.icon(assets.portrait(m.character_id, m.skin_code), (x + 22, y + 42), 56, True)
+        c.text((x + 50, y + 114), c.fit(assets.char_name(m.character_id), 15, True, 80), 15, True, SUB, "mm")
+        # one grid for every card: TK / K / A cells, then 딜량, then 등수, with a hairline between the groups
+        edges = [x + 102, x + 160, x + 218, x + 276, x + 398, x + 486]
+        for j, (val, label) in enumerate(((m.tk, "TK"), (m.k, "K"), (m.a, "A"))):
+            c.stack((edges[j] + edges[j + 1]) / 2, cy, str(val), label, INK, 32)
+        c.stack((edges[3] + edges[4]) / 2, cy, f"{m.damage:,}", "딜량", INK, 26)
+        if m.mode == 3 and m.mmr_gain:
+            c.stack((edges[4] + edges[5]) / 2, cy, f"{m.rank}등", f"{m.mmr_gain:+d}", GOLD if m.rank == 1 else INK, 28,
+                    WIN if m.mmr_gain > 0 else LOSE, True)
+        else:
+            c.stack((edges[4] + edges[5]) / 2, cy, f"{m.rank}등", f"KDA {m.kda:.1f}", GOLD if m.rank == 1 else INK, 28)
+        for ex in (edges[0], edges[3], edges[4], edges[5]):
+            c.rect((ex, cy - 34, ex + 1, cy + 34), mix(PANEL, INK, 0.13))
+        # items: two rows (3 + 2) of bright grade-coloured tiles with the icon filling them - dark icons need a light backing
+        tile, step = 44, 50
+        x0 = x + list_w - 22 - (2 * step + tile)               # right margin 22 = the left margin of the portrait
         for j, (iid, grade) in enumerate(m.items[:5]):
-            x = 620 + j * 40
-            d.rounded_rectangle((x, y + 32, x + 36, y + 68), 6, fill=GRADE_COLORS.get(grade, "#9aa0aa"))
-            _paste(img, _icon(assets.item(iid), 32), (x + 2, y + 34), 32, fallback="#6b7280")
-    if not rows:
-        d.text((24, head + 36), "표시할 판이 없음", font=font(18), fill=MUTED)
-    if footer:
-        d.text((24, head + len(rows) * row_h + 12), footer, font=font(14), fill=MUTED)
-    return _png(img)
+            col, row = (j, 0) if j < 3 else (j - 3 + 0.5, 1)
+            ix, iy = x0 + col * step, y + 18 + row * (tile + 6)   # 18 above, 18 below
+            c.rect((ix, iy, ix + tile, iy + tile), GRADE_FILL.get(grade, "#9aa0aa"), r=9)
+            c.icon(assets.item(iid), (ix + 2, iy + 2), tile - 4, fallback="#6b7280")
+    if not summary.n:
+        c.text((list_x, HEAD_H + 8), "표시할 판이 없음", 20, False, MUTED)
+    return c.png()
 
 
-def _stat(d: ImageDraw.ImageDraw, x: int, y: int, label: str, value: str) -> None:
-    d.text((x, y), value, font=font(24, True), fill=INK)
-    d.text((x, y + 34), label, font=font(13), fill=MUTED)
+def _sparkline(c: Canvas, box, values: list[int], color: str) -> None:
+    x0, y0, x1, y1 = box
+    if len(values) < 2:
+        return
+    lo, hi = min(values), max(values)
+    span = max(1, hi - lo)
+    pts = [(x0 + (x1 - x0) * i / (len(values) - 1), y1 - (y1 - y0) * (v - lo) / span) for i, v in enumerate(values)]
+    c.line(pts, color, 3)
+    c.circle(pts[-1][0], pts[-1][1], 6, color)
 
 
-def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets) -> bytes:
-    width = 760
+def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets, season_name: str = "") -> bytes:
+    width, left_w, hero_h, row2_h = 980, 300, 210, 230
     top = chars[:3]
-    height = 210 + 150 + (len(s.modes[:3]) + (1 if s.ranked else 0)) * 30 + (len(top) * 64 + 40 if top else 0)
-    img = Image.new("RGB", (width, height), BG)
-    d = ImageDraw.Draw(img)
-    tier_name, tier_icon = assets.tier(s.tier_id)
-    _header(d, width, s.name, f"계정 레벨 {s.level}", 110)
-    _paste(img, _icon(tier_icon, 76, True), (width - 110, 17), 76, circle=True)
-    grade = f" {s.grade}" if s.grade and tier_name not in ("이터니티", "데미갓", "미스릴", "언랭크", "") else ""
-    d.text((24, 72), f"{tier_name or '티어 정보 없음'}{grade} · {s.mmr:,} MMR · {s.rp} RP", font=font(16, True), fill="white")
-    d.rectangle((0, 110, width, 270), fill=PANEL)
-    cols = [(24, "게임 수", f"{s.play:,}"), (210, "승률", _pct(s.win_rate)), (396, "TOP3", _pct(s.top3_rate)),
-            (582, "평균 순위", f"#{s.avg_rank:.1f}")]
-    for x, label, value in cols:
-        _stat(d, x, 130, label, value)
-    cols2 = [(24, "KDA", f"{s.kda:.2f}"), (210, "평균 딜량", f"{s.avg_damage:,.0f}"), (396, "평균 TK", f"{s.avg_tk:.1f}"),
-             (582, "플레이타임", fmt_minutes(s.play_seconds / 60))]
-    for x, label, value in cols2:
-        _stat(d, x, 200, label, value)
-    y = 290
-    lines = ([("랭크", s.ranked)] if s.ranked else []) + [(m.name, m) for m in s.modes[:3]]
-    for label, m in lines:
-        d.text((24, y), f"{label}", font=font(15, True), fill=INK)
-        d.text((150, y), f"{m.play}게임 · 승률 {_pct(m.win_rate)} · {fmt_minutes(m.seconds / 60)}", font=font(15), fill=MUTED)
-        y += 30
-    y += 14
-    for c in top:
-        d.rectangle((0, y, width, y + 58), fill=PANEL)
-        _paste(img, _icon(assets.portrait(c.character_id), 46, True), (20, y + 6), 46, circle=True)
-        d.text((80, y + 10), c.name, font=font(17, True), fill=INK)
-        d.text((80, y + 34), f"{c.play}게임 · 승률 {_pct(c.win_rate)} · 평균 {c.avg_rank:.1f}등", font=font(13), fill=MUTED)
-        y += 64
-    return _png(img.crop((0, 0, width, y + 12)) if y + 12 < height else img)
+    modes = ([("랭크", s.ranked)] if s.ranked else []) + [(m.name, m) for m in s.modes[:3]]
+    theme = TIER_THEME.get(s.tier_label, FRAME)
+    height = HEAD_H + hero_h + (14 + row2_h if (modes or top) else 0) + PAD
+    c = Canvas(width, height)
+    chips = []
+    if s.tier_label:
+        chips.append((s.tier_label, "#111319", theme))
+    chips.append((f"최근 {s.play}판", MUTED, PANEL2))
+    stats = [("전체 순위", f"{s.ladder_rank:,}위", theme if s.tier_label else INK)] if s.ladder_rank else []
+    stats += [("승률", _pct(s.win_rate), WIN if s.win_rate >= 0.5 else INK)]
+    _banner(c, s.name, chips, theme=theme, avatar=assets.portrait(top[0].character_id) if top else None, stats=stats,
+            level=s.level)
+    y = HEAD_H
+    c.rect((PAD, y, PAD + left_w, y + hero_h), PANEL, r=18)
+    if s.ladder_rank:
+        _panel_title(c, PAD + 18, y + 16, "랭크 MMR")
+        c.text((PAD + 24, y + 84), f"{s.mmr:,}", 56, True, theme if s.tier_label else INK, "lm")
+    else:
+        _panel_title(c, PAD + 18, y + 16, f"{s.win}승 {s.play - s.win}패")
+        c.text((PAD + 24, y + 84), _pct(s.win_rate), 56, True, WIN if s.win_rate >= 0.5 else INK, "lm")
+    if len(s.mmr_series) >= 2:
+        up = s.mmr_series[-1] >= s.mmr_series[0]
+        _sparkline(c, (PAD + 26, y + 124, PAD + left_w - 28, y + 168), s.mmr_series, WIN if up else LOSE)
+        c.text((PAD + 24, y + 186), f"랭크 {len(s.mmr_series)}판", 15, False, MUTED, "lm")
+        c.text((PAD + left_w - 24, y + 186), f"{s.mmr_series[-1] - s.mmr_series[0]:+,} MMR", 17, True, WIN if up else LOSE, "rm")
+    gx = PAD + left_w + 14
+    col_w = (width - PAD - gx - 2 * 14) / 3
+    tiles = [("TOP3", _pct(s.top3_rate), INK), ("평균 순위", f"{s.avg_rank:.1f}등", INK),
+             ("KDA", f"{s.kda:.2f}", GOLD if s.kda >= 5 else INK), ("평균 딜량", f"{s.avg_damage:,.0f}", INK),
+             ("플레이타임", fmt_minutes(s.play_seconds / 60), INK)]
+    tiles.insert(0, ("게임 수", f"{s.play:,}", INK) if not s.ladder_rank else ("승률", _pct(s.win_rate), WIN if s.win_rate >= 0.5 else INK))
+    th = (hero_h - 14) / 2
+    for i, (label, value, color) in enumerate(tiles):
+        x, ty = gx + (i % 3) * (col_w + 14), y + (i // 3) * (th + 14)
+        c.rect((x, ty, x + col_w, ty + th), PANEL, r=16)
+        size = 32
+        while size > 18 and c.width(value, size, True) > col_w - 24:
+            size -= 2
+        c.stack(x + col_w / 2, ty + th / 2, value, label, color, size)
+    y += hero_h + 14
+    if modes or top:
+        c.rect((PAD, y, PAD + left_w, y + row2_h), PANEL, r=18)
+        _panel_title(c, PAD + 18, y + 16, "모드별 승률")
+        for i, (label, m) in enumerate(modes[:4]):
+            my = y + 74 + i * 38
+            c.text((PAD + 22, my), label, 18, True, INK, "lm")
+            c.text((PAD + left_w - 22, my), _pct(m.win_rate), 20, True, WIN if m.win_rate >= 0.5 else SUB, "rm")
+            _bar(c, PAD + 22, PAD + left_w - 22, my + 14, m.win_rate, WIN if m.win_rate >= 0.5 else ACCENT, 5)
+        cx0 = PAD + left_w + 14
+        c.rect((cx0, y, width - PAD, y + row2_h), PANEL, r=18)
+        _panel_title(c, cx0 + 18, y + 16, "모스트 실험체")
+        cw = (width - PAD - cx0 - 24) / max(1, len(top))
+        for i, ch in enumerate(top):
+            cx = cx0 + 12 + cw * i + cw / 2
+            c.icon(assets.portrait(ch.character_id), (cx - 36, y + 54), 72, True)
+            c.text((cx, y + 144), ch.name, 20, True, INK, "mm")
+            c.text((cx, y + 172), _pct(ch.win_rate), 26, True, WIN if ch.win_rate >= 0.5 else SUB, "mm")
+            c.text((cx, y + 200), f"{ch.play}게임", 16, False, MUTED, "mm")
+    return c.png()
 
 
-def render_characters(name: str, chars: list[CharRow], assets: Assets) -> bytes:
-    rows = chars[:6]
-    width, head, row_h = 760, 78, 70
-    img = Image.new("RGB", (width, head + max(1, len(rows)) * row_h + 12), BG)
-    d = ImageDraw.Draw(img)
-    _header(d, width, name, "많이 한 실험체 (이번 시즌)", head)
-    for i, c in enumerate(rows):
-        y = head + i * row_h
-        d.rectangle((0, y + 6, width, y + row_h - 2), fill=PANEL)
-        _paste(img, _icon(assets.portrait(c.character_id), 52, True), (20, y + 12), 52, circle=True)
-        d.text((88, y + 14), c.name, font=font(18, True), fill=INK)
-        d.text((88, y + 40), f"{c.play}게임 · {fmt_minutes(c.seconds / 60)}", font=font(13), fill=MUTED)
-        bar_x, bar_w = 270, 150
-        d.rounded_rectangle((bar_x, y + 36, bar_x + bar_w, y + 46), 5, fill=LINE)
-        d.rounded_rectangle((bar_x, y + 36, bar_x + max(4, int(bar_w * c.win_rate)), y + 46), 5, fill=WIN)
-        d.text((bar_x, y + 12), f"승률 {_pct(c.win_rate)}", font=font(15, True), fill=INK)
-        for x, big, label in ((450, f"#{c.avg_rank:.1f}", "평균 순위"), (550, f"{c.kda:.2f}", "KDA"),
-                              (640, f"{c.avg_damage:,.0f}", "평균 딜량")):
-            d.text((x, y + 14), big, font=font(17, True), fill=INK)
-            d.text((x, y + 40), label, font=font(12), fill=MUTED)
+def render_characters(name: str, chars: list[CharRow], assets: Assets, n_games: int = 0) -> bytes:
+    rows = chars[:5]
+    width, row_h, gap = 800, 92, 10
+    c = Canvas(width, HEAD_H + max(1, len(rows)) * (row_h + gap) - gap + PAD)
+    stats = ([("모스트", rows[0].name, INK), ("승률", _pct(rows[0].win_rate), WIN if rows[0].win_rate >= 0.5 else INK)] if rows else [])
+    _banner(c, name, [("모스트 실험체", INK, PANEL2), (f"최근 {n_games}판" if n_games else "이번 시즌", MUTED, PANEL2)],
+            avatar=assets.portrait(rows[0].character_id) if rows else None, stats=stats)
+    for i, ch in enumerate(rows):
+        y = HEAD_H + i * (row_h + gap)
+        cy = y + row_h / 2
+        c.rect((PAD, y, width - PAD, y + row_h), PANEL, r=16)
+        c.text((PAD + 28, cy), f"{i + 1}", 24, True, GOLD if i == 0 else MUTED, "mm")
+        c.icon(assets.portrait(ch.character_id), (PAD + 56, cy - 32), 64, True)
+        c.text((PAD + 138, cy - 14), ch.name, 24, True, INK, "lm")
+        c.text((PAD + 138, cy + 16), f"{ch.play}게임", 16, False, MUTED, "lm")
+        c.stack(width - 330, cy, _pct(ch.win_rate), "승률", WIN if ch.win_rate >= 0.5 else INK, 28)
+        c.stack(width - 215, cy, f"{ch.avg_rank:.1f}등", "평균 순위", INK, 28)
+        c.stack(width - 105, cy, f"{ch.kda:.2f}", "KDA", GOLD if ch.kda >= 5 else INK, 28)
     if not rows:
-        d.text((24, head + 24), "기록이 없음", font=font(18), fill=MUTED)
-    return _png(img)
+        c.text((PAD + 4, HEAD_H + 8), "기록이 없음", 20, False, MUTED)
+    return c.png()
 
 
-def render_duo(name: str, duo: list[DuoRow]) -> bytes:
-    rows = duo[:6]
-    width, head, row_h = 680, 78, 66
-    img = Image.new("RGB", (width, head + max(1, len(rows)) * row_h + 12), BG)
-    d = ImageDraw.Draw(img)
-    _header(d, width, name, "함께 플레이 (이번 시즌)", head)
-    d.text((width - 24, 50), "승률 · 평균 순위", font=font(13), fill="#aab2c0", anchor="ra")
+def render_duo(name: str, duo: list[DuoRow], n_games: int = 0) -> bytes:
+    rows = duo[:5]
+    width, row_h, gap = 720, 88, 10
+    c = Canvas(width, HEAD_H + max(1, len(rows)) * (row_h + gap) - gap + PAD)
+    stats = [("1위 파트너", rows[0].nickname[:8], INK), ("함께", f"{rows[0].play}판", INK)] if rows else []
+    _banner(c, name, [("같이 한 사람", INK, PANEL2), (f"최근 {n_games}판" if n_games else "최근", MUTED, PANEL2)], stats=stats)
     for i, r in enumerate(rows):
-        y = head + i * row_h
-        d.rectangle((0, y + 6, width, y + row_h - 2), fill=PANEL)
-        d.text((24, y + 12), r.nickname, font=font(18, True), fill=INK)
-        d.text((24, y + 38), f"{r.play}게임", font=font(14), fill=MUTED)
-        d.text((width - 150, y + 20), _pct(r.win_rate), font=font(20, True), fill=INK, anchor="ra")
-        d.text((width - 24, y + 20), f"#{r.avg_rank:.1f}", font=font(20, True), fill=INK, anchor="ra")
+        y = HEAD_H + i * (row_h + gap)
+        cy = y + row_h / 2
+        c.rect((PAD, y, width - PAD, y + row_h), PANEL, r=16)
+        c.text((PAD + 28, cy), f"{i + 1}", 24, True, GOLD if i == 0 else MUTED, "mm")
+        c.text((PAD + 62, cy - 14), c.fit(r.nickname, 24, True, 280), 24, True, INK, "lm")
+        c.text((PAD + 62, cy + 16), f"{r.play}게임", 16, False, MUTED, "lm")
+        c.stack(width - 215, cy, _pct(r.win_rate), "승률", WIN if r.win_rate >= 0.5 else INK, 28)
+        c.stack(width - 105, cy, f"{r.avg_rank:.1f}등", "평균 순위", INK, 28)
     if not rows:
-        d.text((24, head + 24), "함께 한 기록이 없음", font=font(18), fill=MUTED)
-    return _png(img)
+        c.text((PAD + 4, HEAD_H + 8), "같이 한 기록이 없음", 20, False, MUTED)
+    return c.png()
 
 
 def _heat(minutes: float) -> tuple[int, int, int]:

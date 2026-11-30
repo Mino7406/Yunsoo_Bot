@@ -1,39 +1,47 @@
-"""One lookup = fetch from dak.gg, draw the card(s), and write down the plain facts the commentary talks about."""
-from dataclasses import dataclass, field
+"""One lookup = fetch from the official API, draw the card(s), and write down the plain facts the commentary talks about."""
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from bot.er import render
-from bot.er.client import DakClient, ErError
-from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary)
+from bot.er.client import ErError
+from bot.er.official import OfficialClient
+from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label)
 
 PLAYTIME_DAYS = 7
+SEASON_SINCE = "2000-01-01T00:00:00.000+0900"  # "as far back as the pages go"
+SEASON_PAGES = 12  # 10 games a page, one request a second
+DUO_GAMES = 8      # each game needs its own request for the full roster
 DAYS = {"today": (0, "오늘"), "yesterday": (1, "어제"), "2days": (2, "그제")}  # key -> (days back, label)
 
 
 class ErAssets:
-    """render.Assets on top of dak.gg: names, character portraits, item and tier icons (all cached)."""
+    """render.Assets: Korean names from the game's localisation file, portraits and item icons from ercraft.net (all cached)."""
 
-    def __init__(self, client: DakClient):
+    def __init__(self, client: OfficialClient):
         self._c = client
 
-    def _safe(self, loader, key) -> tuple[str, str]:
-        try:
-            return loader().get(key, ("", ""))
-        except ErError:
-            return ("", "")
-
     def char_name(self, cid: int) -> str:
-        return self._safe(self._c.characters, cid)[0] or f"실험체 {cid}"
+        try:
+            return self._c.character_names().get(cid) or f"실험체 {cid}"
+        except ErError:
+            return f"실험체 {cid}"
 
-    def portrait(self, cid: int) -> bytes | None:
-        return self._c.image(self._safe(self._c.characters, cid)[1])
+    def portrait(self, cid: int, skin: int = 0) -> bytes | None:
+        return self._c.portrait(cid, skin)
 
     def item(self, iid: int) -> bytes | None:
-        return self._c.image(self._safe(self._c.items, iid)[1])
+        try:
+            return self._c.item_icon(iid)
+        except ErError:
+            return None
 
-    def tier(self, tid: int) -> tuple[str, bytes | None]:
-        name, url = self._safe(self._c.tiers, tid)
-        return name, self._c.image(url)
+    def prefetch(self, matches: list[Match] = (), characters: list[int] = ()) -> None:
+        """Download everything a card is about to draw side by side, so the drawing itself never waits on the network."""
+        try:
+            self._c.prefetch([(m.character_id, m.skin_code) for m in matches] + [(c, 0) for c in characters],
+                             [iid for m in matches for iid, _ in m.items])
+        except ErError:
+            pass
 
 
 @dataclass
@@ -49,23 +57,23 @@ def _winloss(m: Match) -> str:
 
 
 class ErService:
-    def __init__(self, client: DakClient, now=lambda: datetime.now(KST)):
+    def __init__(self, client: OfficialClient, now=lambda: datetime.now(KST)):
         self._c = client
         self._assets = ErAssets(client)
         self._now = now
 
     def warm(self) -> None:
         """Load the name/icon lists and the current season ahead of time, so the first request isn't the slow one."""
-        for loader in (self._c.current_season, self._c.characters, self._c.tiers, self._c.items):
+        for loader in (self._c.current_season, self._c.character_names, self._c.item_paths):
             try:
                 loader()
             except ErError:
                 pass
 
     def lookup_name(self, nickname: str) -> str | None:
-        """The nickname as dak.gg spells it, or None if there is no such player. ErError("unavailable") if the site is down."""
+        """The nickname as the game spells it, or None if there is no such player. ErError("unavailable") if the API is down."""
         try:
-            name = self._c.profile(nickname).get("player", {}).get("name", "")
+            name = self._c.player_name(nickname)
         except ErError as e:
             if e.kind == "notfound":
                 return None
@@ -90,12 +98,16 @@ class ErService:
                        if m.started is not None and m.started.astimezone(KST).date() == target]
             if not matches:
                 return ErResult("recent", nick, [], f"{nick}: {label}는 한 판도 안 했음 (기록 없음)")
-            period, limit = label, 8
+            period, limit = label, 4
         else:
             matches = [parse_match(m) for m in self._c.matches(nick, 1).get("matches", [])]
-            period, limit = "최근", 5
+            period, limit = "최근", 4
         summary = match_summary(matches)
-        png = render.render_recent(nick, matches, summary, self._assets, now, period=period, limit=limit)
+        ladder = self._ladder(nick)
+        self._assets.prefetch(matches[:limit] + matches[:1], [])
+        png = render.render_recent(nick, matches, summary, self._assets, now, period=period, limit=limit,
+                                   level=matches[0].account_level if matches else 0, mmr=ladder["mmr"], ladder_rank=ladder["rank"],
+                                   tier_label=tier_label(ladder["mmr"], ladder["rank"]))
         lines = [f"{nick} {period} {summary.n}판: 승률 {summary.win_rate * 100:.0f}% ({summary.wins}승), 평균 {summary.avg_rank:.1f}등, "
                  f"평균 KDA {summary.avg_kda:.2f}, 평균 딜량 {summary.avg_damage:,.0f}"]
         for m in matches[:limit]:
@@ -110,19 +122,39 @@ class ErService:
             lines.append(f"{period} 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")
         return ErResult("recent", nick, [("er_recent.png", png)], "\n".join(lines))
 
+    def _season_games(self, nick: str) -> tuple[int, str, list[Match]]:
+        """This season's games we can see (the API pages 10 at a time, so a long season is only partly covered).
+        Ranked games carry the season id; normal/cobalt/union games carry 0, so those count when they started after the season did."""
+        name, sid = self._c.current_season()
+        begin = self._c.season_start()
+        raw = self._c.matches_since(nick, SEASON_SINCE, SEASON_PAGES)
+        games = []
+        for m in map(parse_match, raw):
+            if m.season_id == sid or (m.season_id == 0 and m.started is not None and (begin is None or m.started >= begin)):
+                games.append(replace(m, season_id=sid))
+        return sid, name, games
+
+    def _ladder(self, nick: str) -> dict:
+        try:
+            return self._c.rank(nick)
+        except ErError:
+            return {"mmr": 0, "rank": 0}
+
     def _season(self, nick: str) -> ErResult:
-        key, sid = self._c.current_season()
-        profile = self._c.profile(nick)
-        s = season_summary(profile, sid)
+        sid, season_name, games = self._season_games(nick)
+        ladder = self._ladder(nick)
+        s = season_summary(games, sid, nick, ladder["mmr"], ladder["rank"])
         if s is None:
             return ErResult("season", nick, [], f"{nick}: 이번 시즌 기록이 하나도 없음")
-        names = {cid: v[0] for cid, v in self._safe_chars().items()}
-        chars = character_rows(profile, sid, names)
-        png = render.render_season(s, chars, self._assets)
-        tier_name = self._assets.tier(s.tier_id)[0]
-        lines = [f"{nick} 이번 시즌: 티어 {tier_name} {s.grade or ''} ({s.mmr} MMR, {s.rp} RP), {s.play}게임, 승률 {s.win_rate * 100:.1f}%, "
-                 f"TOP3 {s.top3_rate * 100:.0f}%, 평균 {s.avg_rank:.1f}등, KDA {s.kda:.2f}, 평균 딜량 {s.avg_damage:,.0f}, "
-                 f"플레이타임 {render.fmt_minutes(s.play_seconds / 60)}"]
+        names = self._safe_names()
+        chars = character_rows(games, sid, names)
+        self._assets.prefetch([], [c.character_id for c in chars[:3]])
+        png = render.render_season(s, chars, self._assets, season_name)
+        rank_txt = (f"랭크 MMR {s.mmr} (랭킹 {s.ladder_rank:,}위){' ' + s.tier_label if s.tier_label else ''}" if s.ladder_rank
+                    else "랭크 기록 없음")
+        lines = [f"{nick} 이번 시즌({season_name}) 최근 {s.play}판 기준: {rank_txt}, "
+                 f"승률 {s.win_rate * 100:.1f}% ({s.win}승), TOP3 {s.top3_rate * 100:.0f}%, 평균 {s.avg_rank:.1f}등, KDA {s.kda:.2f}, "
+                 f"평균 딜량 {s.avg_damage:,.0f}, 플레이타임 {render.fmt_minutes(s.play_seconds / 60)}"]
         if s.ranked:
             lines.append(f"랭크: {s.ranked.play}게임 승률 {s.ranked.win_rate * 100:.0f}%")
         lines += [f"모드 {m.name}: {m.play}게임 승률 {m.win_rate * 100:.0f}%" for m in s.modes[:3]]
@@ -130,23 +162,27 @@ class ErService:
         return ErResult("season", nick, [("er_season.png", png)], "\n".join(lines))
 
     def _characters(self, nick: str) -> ErResult:
-        key, sid = self._c.current_season()
-        names = {cid: v[0] for cid, v in self._safe_chars().items()}
-        rows = character_rows(self._c.profile(nick), sid, names)
+        sid, _, games = self._season_games(nick)
+        names = self._safe_names()
+        rows = character_rows(games, sid, names)
         if not rows:
             return ErResult("characters", nick, [], f"{nick}: 이번 시즌 기록이 하나도 없음")
-        png = render.render_characters(nick, rows, self._assets)
-        lines = [f"{nick} 이번 시즌 많이 한 실험체:"] + [
+        self._assets.prefetch([], [r.character_id for r in rows[:5]])
+        png = render.render_characters(nick, rows, self._assets, len(games))
+        lines = [f"{nick} 이번 시즌 최근 {len(games)}판 중 많이 한 실험체:"] + [
             f"- {r.name} {r.play}게임 승률 {r.win_rate * 100:.0f}% 평균 {r.avg_rank:.1f}등 KDA {r.kda:.2f}" for r in rows[:6]]
         return ErResult("characters", nick, [("er_characters.png", png)], "\n".join(lines))
 
     def _duo(self, nick: str) -> ErResult:
-        key, sid = self._c.current_season()
-        rows = duo_rows(self._c.profile(nick), sid)
+        mine = [parse_match(m) for m in self._c.matches(nick, 1).get("matches", [])][:DUO_GAMES]
+        rosters = self._c.game_players_many([m.game_id for m in mine])
+        teams = {m.game_id: [p.get("nickname", "") for p in rosters.get(m.game_id, []) if p.get("teamNumber") == m.team_number]
+                 for m in mine}
+        rows = duo_rows(mine, teams, nick)
         if not rows:
-            return ErResult("duo", nick, [], f"{nick}: 이번 시즌 같이 한 사람 기록이 없음")
-        png = render.render_duo(nick, rows)
-        lines = [f"{nick} 이번 시즌 같이 많이 한 사람:"] + [
+            return ErResult("duo", nick, [], f"{nick}: 최근 같이 한 사람 기록이 없음 (혼자 한 판뿐)")
+        png = render.render_duo(nick, rows, len(mine))
+        lines = [f"{nick} 최근 {len(mine)}판에서 같이 한 사람:"] + [
             f"- {r.nickname} {r.play}게임 승률 {r.win_rate * 100:.0f}% 평균 {r.avg_rank:.1f}등" for r in rows[:6]]
         return ErResult("duo", nick, [("er_duo.png", png)], "\n".join(lines))
 
@@ -156,18 +192,14 @@ class ErService:
         matches = [parse_match(m) for m in self._c.matches_since(nick, since)]
         report = playtime(matches, now, PLAYTIME_DAYS)
         png = render.render_playtime(nick, report)
-        key, sid = self._c.current_season()
-        s = season_summary(self._c.profile(nick), sid)
         lines = [f"{nick} 최근 {PLAYTIME_DAYS}일 플레이타임: {render.fmt_minutes(report.total)} ({report.games}게임), "
                  f"하루 평균 {render.fmt_minutes(report.avg_per_day)}, 게임당 {render.fmt_minutes(report.avg_per_game)}, "
                  f"최장 연속 {render.fmt_minutes(report.longest_session)}",
                  f"그 전 {PLAYTIME_DAYS}일은 {render.fmt_minutes(report.prev_total)}"]
-        if s:
-            lines.append(f"이번 시즌 전체: {render.fmt_minutes(s.play_seconds / 60)} ({s.play}게임)")
         return ErResult("playtime", nick, [("er_playtime.png", png)], "\n".join(lines))
 
-    def _safe_chars(self) -> dict[int, tuple[str, str]]:
+    def _safe_names(self) -> dict[int, str]:
         try:
-            return self._c.characters()
+            return self._c.character_names()
         except ErError:
             return {}

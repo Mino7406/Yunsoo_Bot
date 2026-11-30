@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from PIL import Image, ImageDraw
 
 from bot.games.common import Cache, http_bytes
-from bot.er.render import BG, HEADER, INK, LINE, MUTED, PANEL, _icon, _paste, _png, font
+from bot.games.cardkit import BG, HEADER, INK, LINE, MUTED, PANEL, _icon, _paste, _png, font
 
 WIDTH, PAD = 760, 24
 ACCENTS = {"warframe": "#7c6cf0", "lol": "#3b82f6", "overwatch": "#f2a900", "maple": "#f26b4f", "valorant": "#ff4655", "steam": "#1b9bd8"}

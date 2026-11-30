@@ -25,11 +25,15 @@ class FakeClient:
         self.calls.append(since_iso)
         return self.games
 
-    def characters(self): return {35: ("카티야", "")}
-    def items(self): return {}
-    def tiers(self): return {}
-    def image(self, url): return None
+    def character_names(self): return {35: "카티야"}
+    def item_paths(self): return {}
+    def portrait(self, cid, skin=0): return None
+    def item_icon(self, iid): return None
+    def prefetch(self, portraits=(), items=()): self.prefetched = (list(portraits), list(items))
+    def game_players_many(self, ids): return {i: [] for i in ids}
     def current_season(self): return ("SEASON_21", 41)
+    def season_start(self): return datetime(2026, 11, 1, tzinfo=KST)
+    def rank(self, nick): return {"mmr": 6461, "rank": 18152}
     def profile(self, nick): return {"player": {"name": nick}, "playerSeasons": [], "playerSeasonOverviews": []}
 
 
@@ -70,7 +74,7 @@ def test_the_facts_say_what_the_card_shows_so_the_comment_matches_it():
     games = [game(9, 10, rank=2), game(8, 22, rank=3), game(8, 21, rank=7), game(8, 9, rank=2), game(7, 20, rank=5), game(7, 19, rank=1),
              game(6, 20, rank=1), game(6, 19, rank=4)]
     r = svc(games).lookup("recent", "좝살떡")
-    assert "카드에는 최근 5판만 보임" in r.facts and "0승 5패" in r.facts and "나머지 3판에 2승" in r.facts
+    assert "카드에는 최근 4판만 보임" in r.facts and "0승 4패" in r.facts and "나머지 4판에 2승" in r.facts
     short = svc(games[:3]).lookup("recent", "좝살떡")
     assert "카드에는" not in short.facts                                                 # nothing hidden: nothing to explain
 
@@ -93,3 +97,12 @@ def test_the_comment_is_told_to_talk_about_what_the_card_shows():
     r = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(0))
     r.answer_er([ChatLine("철수", "이리 전적", "human", new=True, msg_id=1)], [("이희건", ErResult("recent", "x", [], "x 최근 20판: 4승"))])
     assert "카드에 보이는 판 기준" in Capture.systems[0]
+
+
+def test_unranked_modes_count_for_the_season_when_they_started_after_it_began():
+    in_season = dict(game(9, 10, rank=1), seasonId=0)                     # cobalt rows carry season 0
+    old = dict(game(1, 10, rank=1), seasonId=0, gameId=1, startDtm="2026-10-20T10:00:00.000+0900")   # before the season began
+    other = dict(game(8, 10, rank=2), seasonId=40, gameId=2)              # a ranked game of another season
+    ranked = dict(game(7, 10, rank=3), seasonId=41, gameId=3)
+    r = svc([in_season, old, other, ranked]).lookup("season", "좝살떡")
+    assert "최근 2판 기준" in r.facts                                            # the cobalt game and the ranked one, nothing else

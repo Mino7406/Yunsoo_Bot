@@ -18,14 +18,13 @@ def png(w=16, h=16, color=(200, 50, 50, 255)):
 
 
 class Assets:
-    """Stands in for the dak.gg-backed assets: names plus icon bytes (None = icon unavailable)."""
+    """Stands in for the static-list-backed assets: names plus icon bytes (None = icon unavailable)."""
     def __init__(self, icons=True):
         self.icons = icons
 
     def char_name(self, cid): return {35: "카티야", 62: "리오"}.get(cid, f"실험체 {cid}")
-    def portrait(self, cid): return png() if self.icons else None
+    def portrait(self, cid, skin=0): return png() if self.icons else None
     def item(self, iid): return png() if self.icons else None
-    def tier(self, tid): return ("이터니티", png() if self.icons else None)
 
 
 def raw(rank, k, a, d, tk, dmg, hours_ago, char=35, mode=6, secs=757):
@@ -57,16 +56,18 @@ def test_recent_card_renders_with_or_without_icons(icons):
     data = render.render_recent("좝살떡", ms, match_summary(ms), Assets(icons), NOW)
     assert is_png(data)
     img = Image.open(io.BytesIO(data))
-    assert img.width == 840 and 250 < img.height < 700
+    assert img.width == 980 and 250 < img.height < 900
 
 
 def test_season_card_renders():
-    s = SeasonSummary("좝살떡", 311, mmr=6461, tier_id=63, grade=4, rp=61, play=985, win=583, win_rate=0.59, top3_rate=0.96,
+    s = SeasonSummary("좝살떡", 311, mmr=6461, ladder_rank=18152, tier_label="", play=985, win=583, win_rate=0.59, top3_rate=0.96,
                       avg_rank=1.56, kda=5.2, avg_damage=30835, avg_tk=25.9, play_seconds=626428,
-                      ranked=ModeLine(3, 0, "랭크", 55, 20, 0.36, 57370),
-                      modes=[ModeLine(6, 4, "코발트", 904, 500, 0.55, 544946)])
+                      ranked=ModeLine(3, "랭크", 55, 20, 0.36, 57370), mmr_series=[6300, 6350, 6320, 6461],
+                      modes=[ModeLine(6, "코발트", 904, 500, 0.55, 544946)])
     chars = [CharRow(35, "카티야", 278, 0.6, 1.5, 6.0, 27000, 173798), CharRow(62, "리오", 100, 0.5, 2.0, 4.0, 20000, 60000)]
-    assert is_png(render.render_season(s, chars, Assets()))
+    assert is_png(render.render_season(s, chars, Assets(), "Season22"))
+    unranked = SeasonSummary("좝살떡", 311, play=3, win=1, win_rate=0.3, top3_rate=0.6, avg_rank=3.0, kda=2.0, avg_damage=9000)
+    assert is_png(render.render_season(unranked, [], Assets()))                          # no ladder rank, no modes, no characters
 
 
 def test_characters_and_duo_cards_render():
@@ -104,18 +105,9 @@ def test_the_header_names_wins_and_losses_not_just_a_percentage():
     assert render.recent_header("최근", match_summary([])) == "최근 전적이 없음"
 
 
-def test_the_footer_explains_that_the_card_shows_only_the_latest_games():
-    ms = _games([2, 7, 2, 2, 8] + [1, 5, 1, 4, 3, 1, 6, 7, 5, 4, 1, 2, 6, 3, 8])
-    shown = ms[:5]
-    f = render.recent_footer(shown, match_summary(ms))
-    assert "최근 5판" in f and "0승" in f and "이전 15판" in f and "4승" in f
-    assert render.recent_footer(ms[:3], match_summary(ms[:3])) == ""                  # everything is already on the card
-
-
-def test_the_card_is_taller_when_it_has_a_footer():
+def test_the_card_has_a_fixed_height_for_up_to_four_games_and_no_footer():
     few = _games([2, 7, 2])
     many = _games([2, 7, 2, 2, 8] + [1, 5, 1, 4])
     h_few = Image.open(io.BytesIO(render.render_recent("x", few, match_summary(few), Assets(), NOW))).height
-    h_many_rows = 108 * 2
     h_many = Image.open(io.BytesIO(render.render_recent("x", many, match_summary(many), Assets(), NOW))).height
-    assert h_many == h_few + h_many_rows + (render.FOOTER_H - 12)                       # 5 rows, not 9, plus the footer line
+    assert h_few == h_many                                                             # 3 or 9 games: 4 cards at most, no extra line

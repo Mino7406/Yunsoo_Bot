@@ -1,9 +1,9 @@
-"""Turn raw dak.gg JSON (profile / matches) into small, plain summaries the cards and the commentary use."""
+"""Turn raw official-API game rows into small, plain summaries the cards and the commentary use."""
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
-# matchingMode ids as dak.gg reports them; anything unknown is shown as "모드N"
+# matchingMode ids as the game reports them; anything unknown is shown as "모드N"
 MODE_NAMES = {2: "일반", 3: "랭크", 6: "코발트", 8: "유니온", 11: "특별전"}
 SESSION_GAP_MIN = 10  # games closer than this are one sitting
 
@@ -38,6 +38,12 @@ class Match:
     started: datetime | None
     seconds: int
     items: list[tuple[int, int]]  # (item id, grade)
+    season_id: int = 0
+    nickname: str = ""
+    account_level: int = 0
+    team_number: int = 0
+    mmr_after: int = 0
+    skin_code: int = 0
 
 
 def _parse_time(s: str | None) -> datetime | None:
@@ -49,6 +55,17 @@ def _parse_time(s: str | None) -> datetime | None:
         return None
 
 
+def _slots(v) -> list:
+    """Equipment comes as {"0": id, "1": id ...} from the official API (older sources used a plain list)."""
+    if isinstance(v, dict):
+        return [x for _, x in sorted(v.items(), key=lambda kv: int(kv[0]))]
+    return list(v or [])
+
+
+def _gear(equipment, grades) -> list[tuple[int, int]]:
+    return [(i, g) for i, g in zip(_slots(equipment), _slots(grades)) if i]
+
+
 def parse_match(m: dict) -> Match:
     k, a, d = m.get("playerKill", 0), m.get("playerAssistant", 0), m.get("playerDeaths", 0)
     mode = m.get("matchingMode", 0)
@@ -57,9 +74,11 @@ def parse_match(m: dict) -> Match:
         game_id=m.get("gameId", 0), mode=mode, mode_name=mode_name(mode), character_id=m.get("characterNum", 0),
         rank=rank, win=bool(m["victory"]) if "victory" in m else rank == 1,
         tk=m.get("teamKill", 0), k=k, a=a, deaths=d, damage=m.get("damageToPlayer", 0), kda=kda(k, a, d),
-        mmr_gain=m.get("mmrGainInGame", m.get("mmrGain", 0)) or 0, started=_parse_time(m.get("startDtm")),
+        mmr_gain=m.get("mmrGain", m.get("mmrGainInGame", 0)) or 0, started=_parse_time(m.get("startDtm")),
         seconds=m.get("playTime", m.get("duration", 0)) or 0,
-        items=list(zip(m.get("equipment", []), m.get("equipmentGrade", []))),
+        items=_gear(m.get("equipment"), m.get("equipmentGrade")), season_id=m.get("seasonId", 0), nickname=m.get("nickname", ""),
+        account_level=m.get("accountLevel", 0), team_number=m.get("teamNumber", 0), mmr_after=m.get("mmrAfter", 0) or 0,
+        skin_code=m.get("skinCode", 0) or 0,
     )
 
 
@@ -85,7 +104,6 @@ def match_summary(matches: list[Match]) -> MatchSummary:
 @dataclass
 class ModeLine:
     mode_id: int
-    team_id: int
     name: str
     play: int
     win: int
@@ -98,9 +116,8 @@ class SeasonSummary:
     name: str
     level: int
     mmr: int = 0
-    tier_id: int = 0
-    grade: int = 0
-    rp: int = 0
+    ladder_rank: int = 0        # place on the squad ladder, 0 = unranked
+    tier_label: str = ""        # only 데미갓 / 이터니티 can be told from the rank alone; the official API has no tier names
     play: int = 0
     win: int = 0
     win_rate: float = 0.0
@@ -112,41 +129,47 @@ class SeasonSummary:
     play_seconds: int = 0
     ranked: ModeLine | None = None
     modes: list[ModeLine] = field(default_factory=list)
+    mmr_series: list[int] = field(default_factory=list)  # ranked MMR after each game, oldest first
 
 
-def _mode_line(o: dict) -> ModeLine:
-    play = o.get("play", 0)
-    return ModeLine(o.get("matchingModeId", 0), o.get("teamModeId", 0), mode_name(o.get("matchingModeId", 0)), play,
-                    o.get("win", 0), _rate(o.get("win", 0), play), o.get("playTime", 0))
+ETERNITY_RANK, DEMIGOD_RANK = 300, 1000
 
 
-def _all_modes(profile: dict, season_id: int) -> dict | None:
-    return next((o for o in profile.get("playerSeasonOverviews", [])
-                 if o.get("seasonId") == season_id and o.get("matchingModeId") == 0 and o.get("teamModeId") == 0), None)
+def tier_label(mmr: int, ladder_rank: int) -> str:
+    if not ladder_rank or not mmr:
+        return ""
+    if ladder_rank <= ETERNITY_RANK:
+        return "이터니티"
+    return "데미갓" if ladder_rank <= DEMIGOD_RANK else ""
 
 
-def season_summary(profile: dict, season_id: int) -> SeasonSummary | None:
-    ov = _all_modes(profile, season_id)
-    if ov is None:
+def _mode_line(mode_id: int, rows: list[Match]) -> ModeLine:
+    wins = sum(m.win for m in rows)
+    return ModeLine(mode_id, mode_name(mode_id), len(rows), wins, _rate(wins, len(rows)), sum(m.seconds for m in rows))
+
+
+def season_summary(matches: list[Match], season_id: int, name: str = "", mmr: int = 0, ladder_rank: int = 0) -> SeasonSummary | None:
+    """Summary of the games we could see in `season_id` (newest first, as the API returns them)."""
+    rows = [m for m in matches if m.season_id == season_id]
+    if not rows:
         return None
-    player = profile.get("player", {})
-    play = ov.get("play", 0)
-    s = SeasonSummary(player.get("name", ""), player.get("accountLevel", 0))
-    ps = next((x for x in profile.get("playerSeasons", []) if x.get("seasonId") == season_id), None)
-    if ps:
-        s.mmr, s.tier_id, s.grade, s.rp = ps.get("mmr", 0), ps.get("tierId", 0), ps.get("tierGradeId", 0), ps.get("tierMmr", 0)
-    s.play, s.win = play, ov.get("win", 0)
-    s.win_rate, s.top3_rate = _rate(s.win, play), _rate(ov.get("top3", 0), play)
-    s.avg_rank = _rate(ov.get("place", 0), play)
-    s.kda = kda(ov.get("playerKill", 0), ov.get("playerAssistant", 0), ov.get("playerDeaths", 0))
-    s.avg_damage, s.avg_tk = _rate(ov.get("damageToPlayer", 0), play), _rate(ov.get("teamKill", 0), play)
-    s.play_seconds = ov.get("playTime", 0)
-    per_mode = [o for o in profile.get("playerSeasonOverviews", [])
-                if o.get("seasonId") == season_id and o.get("teamModeId") != 0 and o.get("matchingModeId") not in (0, 3)]  # 랭크 has its own line
-    s.modes = sorted((_mode_line(o) for o in per_mode if o.get("play", 0)), key=lambda m: -m.play)
-    ranked = next((o for o in profile.get("playerSeasonOverviews", [])
-                   if o.get("seasonId") == season_id and o.get("matchingModeId") == 3 and o.get("teamModeId") == 0), None)
-    s.ranked = _mode_line(ranked) if ranked and ranked.get("play") else None
+    n = len(rows)
+    s = SeasonSummary(name or rows[0].nickname, rows[0].account_level, mmr, ladder_rank, tier_label(mmr, ladder_rank))
+    s.play, s.win = n, sum(m.win for m in rows)
+    s.win_rate = s.win / n
+    s.top3_rate = sum(m.rank <= 3 for m in rows) / n
+    s.avg_rank = sum(m.rank for m in rows) / n
+    s.kda = kda(sum(m.k for m in rows), sum(m.a for m in rows), sum(m.deaths for m in rows))
+    s.avg_damage, s.avg_tk = sum(m.damage for m in rows) / n, sum(m.tk for m in rows) / n
+    s.play_seconds = sum(m.seconds for m in rows)
+    ranked = [m for m in rows if m.mode == 3]
+    s.ranked = _mode_line(3, ranked) if ranked else None
+    by_mode: dict[int, list[Match]] = {}
+    for m in rows:
+        if m.mode != 3:
+            by_mode.setdefault(m.mode, []).append(m)
+    s.modes = sorted((_mode_line(k, v) for k, v in by_mode.items()), key=lambda x: -x.play)
+    s.mmr_series = [m.mmr_after for m in reversed(ranked) if m.mmr_after]
     return s
 
 
@@ -162,18 +185,17 @@ class CharRow:
     seconds: int
 
 
-def character_rows(profile: dict, season_id: int, names: dict[int, str]) -> list[CharRow]:
-    ov = _all_modes(profile, season_id) or {}
+def character_rows(matches: list[Match], season_id: int, names: dict[int, str]) -> list[CharRow]:
+    groups: dict[int, list[Match]] = {}
+    for m in matches:
+        if m.season_id == season_id:
+            groups.setdefault(m.character_id, []).append(m)
     rows = []
-    for c in ov.get("characterStats", []):
-        play = c.get("play", 0)
-        if not play:
-            continue
-        cid = c.get("key", 0)
-        rows.append(CharRow(cid, names.get(cid, f"실험체 {cid}"), play, _rate(c.get("win", 0), play),
-                            _rate(c.get("place", 0), play),
-                            kda(c.get("playerKill", 0), c.get("playerAssistant", 0), c.get("playerDeaths", 0)),
-                            _rate(c.get("damageToPlayer", 0), play), c.get("playTime", 0)))
+    for cid, g in groups.items():
+        n = len(g)
+        rows.append(CharRow(cid, names.get(cid, f"실험체 {cid}"), n, sum(m.win for m in g) / n, sum(m.rank for m in g) / n,
+                            kda(sum(m.k for m in g), sum(m.a for m in g), sum(m.deaths for m in g)),
+                            sum(m.damage for m in g) / n, sum(m.seconds for m in g)))
     return sorted(rows, key=lambda r: -r.play)
 
 
@@ -185,11 +207,15 @@ class DuoRow:
     avg_rank: float
 
 
-def duo_rows(profile: dict, season_id: int) -> list[DuoRow]:
-    ov = _all_modes(profile, season_id) or {}
-    rows = [DuoRow(d.get("nickname", "?"), d.get("play", 0), _rate(d.get("win", 0), d.get("play", 0)),
-                   _rate(d.get("place", 0), d.get("play", 0))) for d in ov.get("duoStats", []) if d.get("play")]
-    return sorted(rows, key=lambda r: -r.play)
+def duo_rows(mine: list[Match], teams: dict[int, list[str]], me: str) -> list[DuoRow]:
+    """Who shared a team with `me`: `teams` maps gameId -> the nicknames on my team in that game."""
+    seen: dict[str, list[Match]] = {}
+    for m in mine:
+        for nick in teams.get(m.game_id, []):
+            if nick and nick.lower() != me.lower():
+                seen.setdefault(nick, []).append(m)
+    rows = [DuoRow(nick, len(g), sum(m.win for m in g) / len(g), sum(m.rank for m in g) / len(g)) for nick, g in seen.items()]
+    return sorted(rows, key=lambda r: (-r.play, r.nickname))
 
 
 @dataclass

@@ -64,6 +64,7 @@ from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
 from bot.er.render import RenderError
+from bot.er.official import OfficialClient
 from bot.er.service import ErService
 from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
 from bot import weather
@@ -1930,7 +1931,10 @@ def main() -> None:
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id,
                                     data.people.id_map())
     dak = DakClient()  # shared: one cache for the stat cards and the character takes
-    bot.er_service = ErService(dak)
+    if cfg.er_api_key:  # player records come from the official API; without a key the stat cards stay off
+        bot.er_service = ErService(OfficialClient(cfg.er_api_key))
+    else:
+        log.warning("ER_API_KEY 가 없어 이터널 리턴 전적 카드를 끕니다.")
     news = OfficialNews()  # one client (and one article cache) for the watcher, the coupon questions and the patch notes
     bot.coupons = CouponWatcher(news, cfg.persona_dir / "coupons.json", gallery=DcGallery())
     bot.coupon_archive = CouponArchive(news, history=bot.coupons.history)

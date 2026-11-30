@@ -22,6 +22,7 @@ class Config:
     persona_dir: Path
     news_channel_ids: frozenset[int] = frozenset()  # the only channels where automatic notices (patch notes, maintenance, coupons) are posted
     steam_api_key: str = ""  # (optional) Steam Web API key: playtime cards
+    er_api_key: str = ""  # Eternal Return official Open API key (x-api-key): player record cards
     nexon_api_key: str = ""  # (optional) Nexon Open API key: full MapleStory character cards
     henrik_api_key: str = ""  # (optional) HenrikDev API key: VALORANT stats cards
 
@@ -44,6 +45,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         news_channel_ids=frozenset(int(x) for x in (env.get("NEWS_CHANNEL_ID", "").strip() or "1570271993004032020")
                                    .replace(" ", "").split(",") if x),
         steam_api_key=env.get("STEAM_API_KEY", "").strip(),
+        er_api_key=env.get("ER_API_KEY", "").strip(),
         nexon_api_key=env.get("NEXON_API_KEY", "").strip(),
         henrik_api_key=env.get("HENRIK_API_KEY", "").strip(),
     )

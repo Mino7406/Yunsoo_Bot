@@ -36,45 +36,55 @@ def test_match_summary():
     assert match_summary([]).n == 0
 
 
-def profile():
-    ov = {"seasonId": 41, "matchingModeId": 0, "teamModeId": 0, "play": 100, "win": 40, "top2": 60, "top3": 75,
-          "place": 250, "playerKill": 300, "playerAssistant": 500, "playerDeaths": 200, "teamKill": 900,
-          "damageToPlayer": 3_000_000, "playTime": 360000,
-          "characterStats": [
-              {"key": 35, "play": 60, "win": 30, "place": 120, "playerKill": 200, "playerAssistant": 300, "playerDeaths": 100,
-               "damageToPlayer": 2_000_000, "playTime": 200000},
-              {"key": 62, "play": 40, "win": 10, "place": 130, "playerKill": 100, "playerAssistant": 200, "playerDeaths": 100,
-               "damageToPlayer": 1_000_000, "playTime": 160000}],
-          "duoStats": [{"nickname": "아야빵야빵야아야", "play": 13, "win": 7, "place": 19},
-                       {"nickname": "좝살떡", "play": 30, "win": 12, "place": 60}]}
-    ranked = dict(ov, matchingModeId=3, teamModeId=0, play=55, win=20, place=100, playTime=57370, characterStats=[], duoStats=[])
-    old = dict(ov, seasonId=40, play=1)
-    return {"player": {"name": "좝살떡", "accountLevel": 311},
-            "playerSeasons": [{"seasonId": 41, "mmr": 6461, "tierId": 63, "tierGradeId": 4, "tierMmr": 61},
-                              {"seasonId": 40, "mmr": 3000, "tierId": 40, "tierGradeId": 1, "tierMmr": 10}],
-            "playerSeasonOverviews": [ov, ranked, old]}
+def season_games():
+    """Six games in season 41 (two characters, ranked + cobalt) and one from season 40."""
+    def g(rank, char, mode, k, a, d, dmg, secs, mmr=0, season=41, team=1, gid=1):
+        r = raw_match(rank=rank, k=k, a=a, d=d, dmg=dmg, mode=mode, char=char, play=secs)
+        return parse_match(dict(r, seasonId=season, mmrAfter=mmr, teamNumber=team, gameId=gid, nickname="좝살떡", accountLevel=311))
+    return [g(1, 35, 3, 6, 4, 2, 30000, 600, 6461, gid=6), g(2, 35, 3, 4, 2, 3, 20000, 600, 6420, gid=5),
+            g(5, 62, 3, 2, 2, 4, 10000, 600, 6400, gid=4), g(1, 35, 6, 8, 6, 1, 40000, 600, gid=3),
+            g(4, 62, 6, 2, 0, 2, 20000, 600, gid=2), g(3, 35, 6, 0, 0, 0, 20000, 600, gid=1),
+            g(1, 35, 3, 9, 9, 0, 90000, 600, 1, season=40, gid=0)]
 
 
 def test_season_summary_all_modes_and_ranked():
-    s = season_summary(profile(), 41)
-    assert s.play == 100 and s.win_rate == 0.4 and s.avg_rank == 2.5 and s.top3_rate == 0.75
-    assert s.kda == 4.0 and s.avg_damage == 30000 and s.play_seconds == 360000
-    assert (s.mmr, s.tier_id, s.grade, s.rp) == (6461, 63, 4, 61)
-    assert s.ranked.play == 55 and s.ranked.win_rate == 20 / 55
-    assert season_summary(profile(), 99) is None
+    s = season_summary(season_games(), 41, "좝살떡", 6461, 18152)
+    assert s.play == 6 and s.win == 2 and s.win_rate == 2 / 6 and s.top3_rate == 4 / 6
+    assert s.avg_rank == (1 + 2 + 5 + 1 + 4 + 3) / 6 and s.avg_damage == (30000 + 20000 + 10000 + 40000 + 20000 + 20000) / 6
+    assert s.kda == (22 + 14) / 12
+    assert (s.mmr, s.ladder_rank, s.level, s.tier_label) == (6461, 18152, 311, "")
+    assert s.ranked.play == 3 and s.ranked.win_rate == 1 / 3
+    assert s.mmr_series == [6400, 6420, 6461]                    # oldest first, ranked only
+    assert season_summary(season_games(), 99) is None
+
+
+def test_the_top_ladder_places_get_a_tier_name_and_nobody_else_does():
+    assert season_summary(season_games(), 41, "x", 9193, 1).tier_label == "이터니티"
+    assert season_summary(season_games(), 41, "x", 7000, 800).tier_label == "데미갓"
+    assert season_summary(season_games(), 41, "x", 6000, 5000).tier_label == ""
+    assert season_summary(season_games(), 41, "x", 0, 0).tier_label == ""
 
 
 def test_character_rows_sorted_by_play_with_names():
-    rows = character_rows(profile(), 41, {35: "카티야", 62: "리오"})
+    rows = character_rows(season_games(), 41, {35: "카티야", 62: "리오"})
     assert [r.name for r in rows] == ["카티야", "리오"]
-    assert rows[0].win_rate == 0.5 and rows[0].avg_rank == 2.0 and rows[1].win_rate == 0.25
-    assert character_rows(profile(), 41, {})[0].name == "실험체 35"
+    assert rows[0].play == 4 and rows[0].win_rate == 2 / 4 and rows[1].win_rate == 0 and rows[1].avg_rank == 4.5
+    assert character_rows(season_games(), 41, {})[0].name == "실험체 35"
 
 
 def test_duo_rows_most_played_first():
-    rows = duo_rows(profile(), 41)
-    assert [r.nickname for r in rows] == ["좝살떡", "아야빵야빵야아야"]
-    assert rows[1].win_rate == 7 / 13 and round(rows[1].avg_rank, 2) == round(19 / 13, 2)
+    mine = season_games()[:3]
+    teams = {6: ["좝살떡", "아야빵야빵야아야"], 5: ["좝살떡", "아야빵야빵야아야", "땝쭁"], 4: ["좝살떡", "땝쭁"]}
+    rows = duo_rows(mine, teams, "좝살떡")
+    assert [r.nickname for r in rows] == ["땝쭁", "아야빵야빵야아야"] or [r.nickname for r in rows][0] in ("땝쭁", "아야빵야빵야아야")
+    ayaya = next(r for r in rows if r.nickname == "아야빵야빵야아야")
+    assert ayaya.play == 2 and ayaya.win_rate == 0.5 and ayaya.avg_rank == 1.5
+    assert all(r.nickname != "좝살떡" for r in rows)              # never your own name
+
+
+def test_the_official_equipment_dict_is_read_in_slot_order():
+    m = parse_match({"equipment": {"1": 202, "0": 111, "2": 0}, "equipmentGrade": {"0": 4, "1": 5, "2": 1}})
+    assert m.items == [(111, 4), (202, 5)]
 
 
 def test_playtime_buckets_by_day_and_hour_and_finds_longest_session():
@@ -100,8 +110,5 @@ def test_playtime_empty():
 
 
 def test_ranked_is_not_repeated_in_the_mode_list():
-    p = profile()
-    p["playerSeasonOverviews"].append({"seasonId": 41, "matchingModeId": 3, "teamModeId": 3, "play": 55, "win": 20})
-    p["playerSeasonOverviews"].append({"seasonId": 41, "matchingModeId": 6, "teamModeId": 4, "play": 904, "win": 500, "playTime": 5})
-    s = season_summary(p, 41)
+    s = season_summary(season_games(), 41)
     assert s.ranked is not None and [m.name for m in s.modes] == ["코발트"]
