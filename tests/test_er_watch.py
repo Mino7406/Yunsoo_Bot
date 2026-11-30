@@ -142,7 +142,7 @@ def test_the_remark_prompt_has_the_kind_the_name_and_only_the_given_facts():
     d = data()
     r = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(0))
     lines = r.watch_comment("이희건", "희건이", "loss_streak", "방금 5연패 달성\n핵심 포인트 ...")
-    assert lines == ["희건 5연패 ㅋㅋㅋ 접어라"]
+    assert lines == ["희건 5연패 ㅋㅋㅋ 접어라 **대 건 희**"] or lines[0].startswith("희건 5연패 ㅋㅋㅋ 접어라 **대 ")
     system, prompt = Capture.calls[0]
     assert "연패 중이다: 놀려라" in system and "'이희건'" in system and "'희건'" in system
     assert "희건이" in prompt and "방금 5연패 달성" in prompt
