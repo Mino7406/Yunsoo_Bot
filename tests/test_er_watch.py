@@ -166,3 +166,22 @@ def test_after_one_remark_nobody_gets_another_for_an_hour(tmp_path):
     clock[0] += 600
     client.games["닉1"] = [raw(4, 7), raw(3, 6), raw(2, 8), raw(1, 1)]
     assert w.check() == []                                                            # someone else, ten minutes later: stay quiet
+
+
+def test_a_game_far_from_their_usual_form_is_news_without_any_streak(tmp_path):
+    client, w = setup(tmp_path)
+    usual = [raw(5, 5), raw(4, 4), raw(3, 6), raw(2, 5), raw(1, 4)]
+    client.games["희건이"] = list(usual)
+    w.check()                                                                          # baseline
+    client.games["희건이"] = [raw(6, 1)] + usual                                        # first place after a poor run, no streak
+    events = w.check()
+    assert [e.kind for e in events] == ["standout"] and events[0].game_id == 6 and "1등" in events[0].facts
+
+
+def test_an_ordinary_game_is_not_news(tmp_path):
+    client, w = setup(tmp_path)
+    usual = [raw(5, 5), raw(4, 4), raw(3, 6), raw(2, 5), raw(1, 4)]
+    client.games["희건이"] = list(usual)
+    w.check()
+    client.games["희건이"] = [raw(6, 5)] + usual
+    assert w.check() == []

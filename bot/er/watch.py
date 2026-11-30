@@ -48,6 +48,22 @@ def pick_game(rows: list[Match], kind: str) -> Match:
     return rows[0]
 
 
+def standout_game(fresh: list[Match], rows: list[Match]) -> Match | None:
+    """A new game that sticks out against this friend's own recent form (no streak needed): a first place after a poor run, a
+    last place after a good one, a pile of deaths, a damage number far from their usual. Newest first."""
+    history = rows[:10]
+    if len(history) < 5:
+        return None
+    n = len(history)
+    avg_rank = sum(m.rank for m in history) / n
+    avg_deaths = sum(m.deaths for m in history) / n
+    avg_dmg = sum(m.damage for m in history) / n
+    for m in sorted(fresh, key=lambda m: m.game_id, reverse=True):
+        if (m.rank == 1 and avg_rank >= 3.5) or (avg_dmg and m.damage >= 2 * avg_dmg)                 or m.deaths >= max(6, 2.5 * avg_deaths) or (avg_dmg and m.damage <= 0.35 * avg_dmg)                 or (m.rank >= 7 and avg_rank <= 4.5):
+            return m
+    return None
+
+
 class ErWatcher:
     def __init__(self, client, players: Callable[[], list], state_path: Path, clock: Callable[[], float] = time.time,
                  names: Callable[[], dict[int, str]] | None = None, killer_names: Callable[[], dict[str, str]] | None = None):
@@ -147,7 +163,7 @@ class ErWatcher:
         announced = st.get("streak_n", 0) if same_run else 0
 
         def make(kind_: str, headline: str, **extra) -> Event:
-            pick = pick_game(rows, kind_)
+            pick = extra.pop("pick", None) or pick_game(rows, kind_)
             return Event(kind_, player.discord_id, player.name, nick, self._facts(rows, headline, pick), newest,
                          game_id=pick.game_id, **extra)
 
@@ -162,6 +178,10 @@ class ErWatcher:
         elif abs(swing) >= SWING:
             event = make("mmr_up" if swing > 0 else "mmr_down",
                          f"방금 랭크 {len(ranked_new)}판으로 MMR {swing:+d}점 {'올림' if swing > 0 else '날림'}")
+        else:
+            sg = standout_game(fresh, rows)
+            if sg is not None:
+                event = make("standout", "방금 이번 판이 평소와 달리 눈에 띔", pick=sg)
         quiet = now - st.get("last_at", 0.0) < COOLDOWN_S or now - self._state.get("__any__", {}).get("at", 0.0) < GLOBAL_GAP_S
         if event is not None and quiet:
             event = None                                    # too soon after the last remark: swallow it
