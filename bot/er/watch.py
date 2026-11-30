@@ -18,6 +18,7 @@ log = logging.getLogger("yunsoo.erwatch")
 
 POLL_S = 300                    # how often the loop looks
 COOLDOWN_S = 2 * 3600           # one remark per friend per two hours
+GLOBAL_GAP_S = 3600             # and one remark in the whole chat per hour, whoever it is about (never a flood)
 MILESTONES = (3, 5, 7, 10, 15)  # streak lengths worth a remark
 SWING = 90                      # MMR gained / lost across the new ranked games that counts as news
 MAX_PER_SCAN = 2                # never a burst of remarks at once
@@ -137,7 +138,7 @@ class ErWatcher:
         elif abs(swing) >= SWING:
             event = make("mmr_up" if swing > 0 else "mmr_down",
                          f"방금 랭크 {len(ranked_new)}판으로 MMR {swing:+d}점 {'올림' if swing > 0 else '날림'}")
-        quiet = now - st.get("last_at", 0.0) < COOLDOWN_S
+        quiet = now - st.get("last_at", 0.0) < COOLDOWN_S or now - self._state.get("__any__", {}).get("at", 0.0) < GLOBAL_GAP_S
         if event is not None and quiet:
             event = None                                    # too soon after the last remark: swallow it
         # what the state looks like once this scan is settled (an event is only settled by confirm(), so a failed post retries)
@@ -169,4 +170,5 @@ class ErWatcher:
         self._state[event.nickname] = {"last_game": event.newest_game, "streak_kind": kind, "streak_n": n,
                                        "tier": event.tier if event.tier is not None else st.get("tier", ""),
                                        "last_at": self._clock()}
+        self._state["__any__"] = {"at": self._clock()}
         self._save()

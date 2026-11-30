@@ -148,3 +148,20 @@ def test_the_remark_prompt_has_the_kind_the_name_and_only_the_given_facts():
     quiet = Responder(d, ExampleIndex(d.examples), type("Q", (), {"generate": lambda self, s, p, images=None: LLMReply(False, [], None)})(),
                       rng=random.Random(0))
     assert quiet.watch_comment("이희건", "희건이", "mmr_up", "x") == []                # the model declined: say nothing
+
+
+def test_after_one_remark_nobody_gets_another_for_an_hour(tmp_path):
+    clock = [1e6]
+    client = FakeClient()
+    players = [P(i, f"친구{i}", [f"닉{i}"]) for i in range(2)]
+    w = ErWatcher(client, lambda: players, tmp_path / "watch.json", clock=lambda: clock[0])
+    for p in players:
+        client.games[p.nicknames[0]] = [raw(1, 1)]
+    w.check()
+    client.games["닉0"] = [raw(4, 7), raw(3, 6), raw(2, 8), raw(1, 1)]
+    first = w.check()
+    assert [e.nickname for e in first] == ["닉0"]
+    w.confirm(first[0])
+    clock[0] += 600
+    client.games["닉1"] = [raw(4, 7), raw(3, 6), raw(2, 8), raw(1, 1)]
+    assert w.check() == []                                                            # someone else, ten minutes later: stay quiet
