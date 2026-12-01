@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
-                         retrieval_query, voice_head, voice_tail)
+                         retrieval_query, voice_head, voice_tail, is_flowing)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
 
@@ -435,11 +435,12 @@ class Responder:
             self.stats["fallbacks"] += 1
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
         addressed = any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) for l in history)
-        if r.to_me is False and not addressed:
+        if r.to_me is False and not addressed and not is_flowing(history):
             # the model itself read it as friends talking among themselves, and nobody called the bot or answered it: a real
-            # friend does not butt in. At most an emoji reaction.
+            # friend does not butt in. At most an emoji reaction. (The person the bot just replied to talking on is not that.)
             self.stats["stayed_out"] = self.stats.get("stayed_out", 0) + 1
-            log.info("staying out: friends talking among themselves (%s)", (r.situation or "")[:70])
+            last = next((l.text for l in reversed(history) if l.new and l.kind != "bot"), "")
+            log.info("staying out: friends talking among themselves (%s) | last: %s", (r.situation or "")[:70], last[:60])
             reaction = self._reaction(r.reaction)
             return Outcome([], None, False, self._reply_target(r, history) if reaction else None, reaction, r.learn)
         if emoji_only_turn(history) and (r.reply or r.sticker or r.gif or r.reaction):
