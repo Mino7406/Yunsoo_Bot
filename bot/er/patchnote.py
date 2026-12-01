@@ -3,7 +3,7 @@ the one closest to that date (a patch version like "12.5 패치노트" works too
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -168,7 +168,7 @@ class PatchNotes:
                 raise NewsError(f"no patch note in month {req.month}")
             return self._result(in_month[0], True, posts)
         if target is None:
-            posts = self._candidates(req, None)
+            posts = self._candidates(replace(req, hotfix=True), None)  # "the newest" includes a hotfix posted after the last patch
             if not posts:
                 raise NewsError("no patch notes listed")
             pick = posts[1] if req.previous and len(posts) > 1 else posts[0]
