@@ -30,6 +30,16 @@ def friends_talking_to_each_other(history: list[ChatLine]) -> bool:
     return len({l.author_id or l.author for l in history if l.new and l.kind != "bot"}) >= 2
 
 
+def bot_talked_to(history: list[ChatLine], lines: int = 8) -> int | None:
+    """Who the bot was last answering when its line has no reply link: the author of the message just before its last line,
+    if that line is among the last few and nobody else spoke in between."""
+    last_bot = next((i for i in range(len(history) - 1, -1, -1) if history[i].kind == "bot"), None)
+    if last_bot is None or len(history) - last_bot > lines:
+        return None
+    before = next((l for l in reversed(history[:last_bot]) if l.kind != "bot"), None)
+    return (before.author_id or None) if before is not None else None
+
+
 def should_answer(history: list[ChatLine], rng: random.Random, chime_in_p: float = CHIME_IN_P) -> bool:
     if not any(l.new and l.kind != "bot" for l in history):
         return True
@@ -39,4 +49,7 @@ def should_answer(history: list[ChatLine], rng: random.Random, chime_in_p: float
     latest_human = next((l for l in reversed(history) if l.new and l.kind != "bot"), None)
     if partner_id is not None and latest_human is not None and latest_human.author_id == partner_id:
         return True
+    talked_to = bot_talked_to(history)
+    if latest_human is not None and talked_to is not None and latest_human.author_id == talked_to:
+        return True   # the bot's line carried no Discord reply link (e.g. the canned greeting), but it answered this person
     return rng.random() < chime_in_p

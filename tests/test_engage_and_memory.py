@@ -177,3 +177,14 @@ def test_a_word_without_enough_examples_falls_back_to_the_general_reactions():
     h = chat(("윤수봇", "왜", "bot", False, False), ("영희", "와우", "human", True, True))
     out = responder_with_book(LLMReply(True, ["와우는 뭐임"], None)).respond(h)
     assert out.messages and out.messages[0] in ("ㅋㅋ", "?", "엄", "엄준", "흠.", "ㅇㅇ", "뭣", "🦆")
+
+
+def test_answers_person_the_bot_just_greeted_even_without_reply_link():
+    import random
+    from bot.engage import should_answer
+    from bot.persona import ChatLine
+    hist = [ChatLine("mind", "하이윤수봇", "human", author_id=7), ChatLine("윤수봇", "왜 날 부름", "bot"),
+            ChatLine("mind", "자폭해", "human", new=True, author_id=7)]
+    assert should_answer(hist, random.Random(1), chime_in_p=0.0)
+    hist[2].author_id = 8   # someone else butting in is still just chatter
+    assert not should_answer(hist, random.Random(1), chime_in_p=0.0)
