@@ -605,3 +605,19 @@ def test_who_cursed_first_is_blaming_too():
         assert is_deflecting([text]), text
     for text in ("니가 병신1새끼지 ㅋㅋ", "니 욕 실력도 병1신급이네", "먼저 갈게"):
         assert not is_deflecting([text]), text
+
+
+def test_the_bot_knows_what_friends_mean_when_they_talk_about_it_as_a_bot():
+    # "윤수봇 시팔 돈 좀 더 먹어야겠는데" was read as the friend wanting money, "중학교 시절 우윤수 반영" as a jab at the real 윤수:
+    # both were about the bot itself (it costs 민호 money to run; its edge copies 윤수 back in middle school)
+    block = RULES.split("[너 자신]")[1].split("\n\n")[0]
+    assert "김민호" in block and "AI" in block and "돈" in block                              # who made it and that it costs money to run
+    assert "업그레이드" in block and "멍청" in block                                           # "spend more money on it" = it is dumb
+    assert "먹이는" in block                                                                   # the bot eats the money, the friend feeds it
+    assert "반영" in block and "본떴" in block                                                 # "○○ 시절 윤수 반영" = what its voice copies
+    assert "얘" in block and "쟤" in block                                                     # friends talk about it in the third person
+
+
+def test_the_situation_note_first_works_out_which_line_the_new_message_answers():
+    situation = RULES.split('"situation": "')[1].split('"')[0]
+    assert "누구의 어떤 말" in situation                                                       # B answering A's question is not B talking to the bot
