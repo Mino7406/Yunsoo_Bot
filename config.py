@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 
 
 DEFAULT_MODELS = {"gemini": "gemini-3.5-flash", "claude": "claude-haiku-5-5"}
-DEFAULT_STRONG_MODELS = {"claude": "claude-sonnet-5-5"}
 
 
 @dataclass(frozen=True)
@@ -27,13 +26,6 @@ class Config:
     nexon_api_key: str = ""  # (optional) Nexon Open API key: full MapleStory character cards
     henrik_api_key: str = ""  # (optional) HenrikDev API key: VALORANT stats cards
     quiet_ids: frozenset[int] = frozenset()  # channels (or servers) where the bot only answers: no unprompted posts, no ER watch remarks (the test server)
-    llm_strong_model: str = ""  # Claude only: the bigger model for answers aimed at the bot; everything else stays on llm_model
-
-
-def _strong_model(raw: str, provider: str) -> str:
-    """Blank = the provider's default; "none" = turn the split off and use LLM_MODEL for everything."""
-    raw = raw.strip()
-    return "" if raw.lower() == "none" else raw or DEFAULT_STRONG_MODELS.get(provider, "")
 
 
 def load_config(env: Mapping[str, str] | None = None) -> Config:
@@ -59,5 +51,4 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         henrik_api_key=env.get("HENRIK_API_KEY", "").strip(),
         quiet_ids=frozenset(int(x) for x in (env.get("QUIET_CHANNEL_ID", "").strip() or "1282694117255548963")
                             .replace(" ", "").split(",") if x),
-        llm_strong_model=_strong_model(env.get("LLM_STRONG_MODEL", ""), provider),
     )

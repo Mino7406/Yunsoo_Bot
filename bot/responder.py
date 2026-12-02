@@ -287,12 +287,6 @@ class Responder:
         """Set the earlier-conversation memory for the channel about to be answered (calls run one channel at a time)."""
         self._memory = list(memory or [])
 
-    def _generate(self, system: str, prompt: str, strong: bool = False, **kw) -> LLMReply:
-        """provider.generate; strong=True asks for the bigger model, when the provider has one (others just ignore it)."""
-        if strong and getattr(self._provider, "strong_model", ""):
-            kw["strong"] = True
-        return self._provider.generate(system, prompt, **kw)
-
     def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
               ask: str | None = None, avoid: list[str] | None = None) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
@@ -304,10 +298,9 @@ class Responder:
             self.stats["calls"] += 1
             p = prompt if attempt == 0 else prompt + "\n(짧게)"
             try:
-                # answers to someone talking to the bot get the bigger model; the bot chiming in unprompted stays on the cheap one
                 if images:
-                    return self._generate(system, p, strong=not unprompted, images=images)
-                return self._generate(system, p, strong=not unprompted)
+                    return self._provider.generate(system, p, images=images)
+                return self._provider.generate(system, p)
             except LLMBlocked as e:
                 self.stats["blocked"] += 1
                 log.warning("LLM blocked (attempt %d): %s", attempt + 1, e)
@@ -769,7 +762,7 @@ class Responder:
         prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[전적 자료]\n{facts}\n\n▶ 윤수로서 평가 한마디 해라."
         self.stats["calls"] += 1
         try:
-            r = self._generate(system, prompt, strong=True)
+            r = self._provider.generate(system, prompt)
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True, files=files)
@@ -868,7 +861,7 @@ class Responder:
                   ("\n\n▶ 윤수로서 물은 것만 알려줘라." if live else "\n\n▶ 윤수로서 평가 한마디 해라."))
         self.stats["calls"] += 1
         try:
-            r = self._generate(system, prompt, strong=True)
+            r = self._provider.generate(system, prompt)
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)
