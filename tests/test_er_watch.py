@@ -185,3 +185,29 @@ def test_an_ordinary_game_is_not_news(tmp_path):
     w.check()
     client.games["희건이"] = [raw(6, 5)] + usual
     assert w.check() == []
+
+
+def test_the_bold_tag_says_iteori_and_is_not_always_a_slave():
+    from bot.llm import LLMReply
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from tests.test_persona import data
+
+    class Capture:
+        calls = []
+
+        def generate(self, system, prompt, images=None):
+            Capture.calls.append(system)
+            return LLMReply(True, ["희건이 5연패 ㅋㅋ **이터 노예 대 희 건**"], None)
+    d = data()
+    hints, outs = set(), []
+    for seed in range(40):
+        Capture.calls.clear()
+        out = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(seed)).watch_comment("이희건", "희건이", "loss_streak", "5연패")
+        system = Capture.calls[0]
+        if "볼드(**)" in system:
+            hints.add(system.split("이번 수식 느낌: '")[1].split("'")[0])
+            outs.append(out[0])
+    assert outs and all("**이터리 노예 대 희 건**" in o for o in outs)                    # a bare "이터" in the tag becomes 이터리
+    assert len(hints) >= 5 and not any(h.startswith("이터 ") for h in hints)                # varied, and never the bare 이터
+    assert sum("노예" in h for h in hints) <= 1

@@ -786,7 +786,8 @@ class Responder:
         if name == "우윤수":                                        # the real 윤수 is what the friends call 본체
             given = lead = self._rng.choice(["본체", "본체", "본체 놈", "본체년"])
             spaced = "윤 수"
-        tag_hint = self._rng.choice(["이터널 종자", "이터 지박령", "이터 중독자", "이터 노예", "이터 폐인", "수식 없이", "이터 장인", "이터 순례자", "이터널 시한폭탄"])
+        tag_hint = self._rng.choice(["이터리 종자", "이터리 지박령", "이터리 중독자", "이터리 노예", "이터리 폐인", "수식 없이", "이터리 장인",
+                                     "이터리 순례자", "이터리 시한폭탄", "이터리 고인물", "이터리 망령", "이터리 붙박이", "이터리 수감자", "이터리 원툴"])
         mood = {"loss_streak": "연패 중이다: 놀려라", "mmr_down": "점수를 크게 날렸다: 놀려라", "tier_down": "높은 티어에서 떨어졌다: 놀려라",
                 "win_streak": "연승 중이다: 인정하되 한마디 찔러라", "mmr_up": "점수를 크게 올렸다: 인정하되 한마디 찔러라",
                 "tier_up": "높은 티어에 올라갔다: 인정하되 한마디 찔러라",
@@ -802,7 +803,7 @@ class Responder:
             + "- 이 말 밑에는 [카드에 나온 이 한 판] 카드 한 장이 붙는다. 그 한 판에 대한 평가만 해라. 연승·연패·티어 같은 흐름 얘기는 하지 마라 ([흐름 참고]는 말투 분위기만 참고). 카드를 보는 사람이 바로 고개를 끄덕일 만큼 직관적이어야 한다: 승패·등수·실험체·킬/데스·딜량 중 이 판에서 제일 분명한 점 하나를 쉬운 말로 짚어라 (예를 들어 2등으로 졌으면 '아깝게 졌다'는 점). 앞뒤가 모순되는 말('딜 덜 넣었는데 대단하다' 같은 것)과 무슨 뜻인지 모를 말은 금지. '평소보다' 비교는 [평소 대비]에 적힌 것만 쓰고 직접 계산해서 지어내지 마라. 눈에 띄는 점 후보: 등수, 실험체, 킬·데스, 딜량, MMR 변화 중에서, 특히 이 친구 최근 평균과 비교해 튀는 부분(평소보다 데스가 많다/딜이 적다/오랜만에 잘했다 등)이 있으면 그걸. 본문은 이 판의 결과(몇 등으로 이겼는지/졌는지)나 가장 분명한 점을 쉬운 말로 먼저 말하고, 비꼬는 건 그 뒤 한 번만. 사실 두세 개를 이어 붙이지 마라. 읽자마자 무슨 말인지 바로 이해돼야 한다." + NL
             + "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 뚝 자르거나 반문으로 끝내라. 보고서·설명문 금지. "
               "코치·해설 말투, 존댓말, '~입니다' 금지. 같은 말버릇을 매번 쓰지 마라." + NL
-            + (f"- 문장 맨 끝에 그 친구 이름을 놀리듯 크게 부르는 구절을 볼드(**)로 반드시 하나 붙여라. 형태는 '**{{수식}} 대 {spaced}**' 또는 그냥 '**대 {spaced}**' 이다 (이름 글자를 띄어 쓰고 앞에 '대'를 붙이는 게 핵심). 수식은 이터널 리턴과 엮은 두 단어쯤의 별명이고 매번 다르게 만든다. 이번 수식 느낌: '{tag_hint}' (그대로 써도 되고 비슷하게 바꿔도 된다). '이터 {spaced}' 처럼 '이터'만 붙이는 건 금지. 이 구절은 25자 계산에 넣지 않는다." + NL if use_tag else "")
+            + (f"- 문장 맨 끝에 그 친구 이름을 놀리듯 크게 부르는 구절을 볼드(**)로 반드시 하나 붙여라. 형태는 '**{{수식}} 대 {spaced}**' 또는 그냥 '**대 {spaced}**' 이다 (이름 글자를 띄어 쓰고 앞에 '대'를 붙이는 게 핵심). 수식은 이터널 리턴과 엮은 두 단어쯤의 별명이고 매번 다르게 만든다 (게임은 '이터'가 아니라 '이터리'라고 부른다). 이번 수식 느낌: '{tag_hint}' (그대로 써도 되고 비슷하게 바꿔도 된다). '이터리 {spaced}' 처럼 '이터리'만 붙이는 건 금지. 이 구절은 25자 계산에 넣지 않는다." + NL if use_tag else "")
             + "- 딱 한 문장, 볼드 구절을 뺀 본문은 20자 안팎으로 아주 짧게 (예: 판 하나에서 눈에 띄는 점 하나만). 이 친구 한 명 얘기만 해라 (다른 친구 이름 꺼내지 마라). 목록·마크다운 금지. 자료에 없는 건 지어내지 마라." + NL
             + '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         system = "\n\n".join([head, take_examples(self._rng), *voice_head(self._data, self._rng),
@@ -823,7 +824,8 @@ class Responder:
         messages, _ = self._clean_messages([m for m in (keep(x) for x in r.messages) if m])
         if messages and not messages[0].startswith(lead):                  # always opens with the friend's name
             messages[0] = lead + messages[0][len(given):] if messages[0].startswith(given) else f"{lead} {messages[0]}"
-        messages = ["**".join(part if i % 2 else re.sub(r"(?<!\S)이터(?!\S)\s*", "", part) for i, part in enumerate(m.split("**"))) for m in messages]   # the card already says which game
+        messages = ["**".join(re.sub(r"(?<!\S)이터(?=\s)", "이터리", part) if i % 2   # the tag says 이터리, not 이터
+                              else re.sub(r"(?<!\S)이터(?!\S)\s*", "", part) for i, part in enumerate(m.split("**"))) for m in messages]   # the card already says which game
         if messages and not use_tag:
             messages[0] = messages[0].replace("**", "")
         if messages and use_tag and "**" not in messages[0]:                    # the bold name tag is part of the remark: bold it, or add it
