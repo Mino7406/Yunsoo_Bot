@@ -151,6 +151,30 @@ def test_the_remark_prompt_has_the_kind_the_name_and_only_the_given_facts():
     assert quiet.watch_comment("이희건", "희건이", "mmr_up", "x") == []                # the model declined: say nothing
 
 
+def test_its_own_account_is_talked_about_in_the_first_person():
+    from bot.llm import LLMReply
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from tests.test_persona import data
+
+    class Capture:
+        calls = []
+
+        def generate(self, system, prompt, images=None):
+            Capture.calls.append((system, prompt))
+            return LLMReply(True, ["나 방금 1등함 ㅋㅋ 손 좀 풀렸나 **이터리 장인 대 윤 수**"], None)
+    d = data()
+    for seed in range(10):
+        Capture.calls.clear()
+        out = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(seed)).watch_comment("우윤수", "땝쭁쭁", "standout", "1등")
+        system, prompt = Capture.calls[0]
+        assert out[0].startswith("나 방금 1등함")                                       # no name forced in front
+        assert "1인칭" in system and "으스대" in system and "본체' ..." not in system and "놀려라" not in system
+        assert "네 계정(땝쭁쭁)" in prompt and "우윤수(" not in prompt
+        if "볼드(**)" in system:
+            assert "**이터리 장인 대 윤 수**" in out[0]                                     # the bold tag still reads 대 윤 수
+
+
 def test_after_one_remark_nobody_gets_another_for_an_hour(tmp_path):
     clock = [1e6]
     client = FakeClient()
