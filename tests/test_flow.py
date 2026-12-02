@@ -90,3 +90,46 @@ def test_channels_are_independent():
     t.human_message(2, 201, 7, True, "응", now=5.0)
     t.human_message(2, 202, 7, False, "ㅇㅋ", now=6.0)
     assert [(e.channel_id) for _, e in t.harvest(now=151.0)] == [2]
+
+
+JY, UJ = 289957450897948682, 387978564026368008   # 최재열, 최욱진 (the 2026-12-02 chat)
+
+
+def test_someone_else_opening_a_new_call_does_not_reward_the_answer_to_another_person():
+    # the bot answered 재열 with a misread line; 욱진 then called it about something else, and that was learned as "flowed"
+    t = tracker()
+    t.bot_replied(1, 100, ["니가 중학교 시절 반영이라며 ㅋㅋ 그럼 지금이 더 심하단 소리잖음"], now=0.0, to_author=JY)
+    t.human_message(1, 101, UJ, True, "하이 윤수봇 윤수는 중학교때 애들 패고 다녔어", now=10.0)
+    t.human_message(1, 102, UJ, False, "욕으로 사람을 죽였어", now=15.0)
+    assert t.harvest(now=151.0) == []
+
+
+def test_the_person_it_answered_talking_on_is_still_flow():
+    t = tracker()
+    t.bot_replied(1, 100, ["리오 하는 사람 다 여고생이면 니 주변에 여고생 엄청 많겠네"], now=0.0, to_author=JY)
+    t.human_message(1, 101, JY, True, "ㅋㅋ 그건 맞네", now=10.0)
+    t.human_message(1, 102, JY, False, "근데 리오충은 맞잖아", now=20.0)
+    assert [k for k, _ in t.harvest(now=151.0)] == ["flowed"]
+
+
+def test_someone_else_replying_to_the_bot_line_itself_counts():
+    t = tracker()
+    t.bot_replied(1, 100, ["돈 더 먹이면 뭐 달라지냐"], now=0.0, to_author=JY)
+    t.human_message(1, 101, UJ, True, "ㅋㅋㅋ 이건 맞말", now=10.0, reply_to_bot=True)
+    t.human_message(1, 102, UJ, False, "민호 지갑 터지겠네", now=20.0)
+    assert [k for k, _ in t.harvest(now=151.0)] == ["flowed"]
+
+
+def test_a_bare_question_mark_from_the_person_it_answered_is_confusion():
+    # "중학교 때면 지금보다 덜 심했겠네" -> 재열 "?" (no reply link): they did not get it
+    t = tracker()
+    t.bot_replied(1, 100, ["중학교 때면 지금보다 덜 심했겠네"], now=0.0, to_author=JY)
+    t.human_message(1, 101, JY, False, "?", now=5.0)
+    assert [k for k, _ in t.harvest(now=151.0)] == ["confused"]
+
+
+def test_a_question_mark_from_a_bystander_is_not_about_the_bot():
+    t = tracker()
+    t.bot_replied(1, 100, ["중학교 때면 지금보다 덜 심했겠네"], now=0.0, to_author=JY)
+    t.human_message(1, 101, UJ, False, "?", now=5.0)
+    assert t.harvest(now=151.0) == []

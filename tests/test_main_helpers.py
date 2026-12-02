@@ -727,3 +727,23 @@ def test_a_restart_does_not_bring_the_next_post_forward():
     assert 30 * 60 <= fresh.next_at - now <= 2 * 3600                          # no history: the usual 30 min ~ 2 h first wait
     soon = UnpromptedSchedule(random.Random(0), now, last_post_at=now - 600)   # it posted 10 minutes ago, then a deploy restarted it
     assert soon.next_at >= now - 600 + INTERVAL_S[0]                           # still at least 2.5 h after that post
+
+
+def test_replies_to_bot_is_only_a_discord_reply_to_its_message():
+    from types import SimpleNamespace as NS
+    from bot.main import replies_to_bot
+    bot = NS(id=7)
+    assert replies_to_bot(NS(reference=NS(resolved=NS(author=NS(id=7))), mentions=[], content="ㅋㅋ"), bot)
+    assert not replies_to_bot(NS(reference=None, mentions=[bot], content="하이 윤수봇"), bot)     # a call is not a reply to its line
+    assert not replies_to_bot(NS(reference=NS(resolved=NS(author=NS(id=8))), mentions=[], content="ㅇㅇ"), bot)
+    assert not replies_to_bot(NS(content="그냥"), bot)
+
+
+def test_answered_author_is_whom_the_reply_went_to_else_the_latest_new_speaker():
+    from bot.main import answered_author
+    from bot.persona import ChatLine
+    hist = [ChatLine("최재열", "중학교 시절 우윤수 반영", "human", new=True, msg_id=1, author_id=11),
+            ChatLine("최욱진", "ㅋㅋ", "human", new=True, msg_id=2, author_id=22)]
+    assert answered_author(hist, 1) == 11                      # the Discord reply's target
+    assert answered_author(hist, None) == 22                   # no reply link: the last new speaker
+    assert answered_author([ChatLine("윤수봇", "왜", "bot")], None) is None

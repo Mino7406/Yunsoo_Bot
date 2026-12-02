@@ -169,11 +169,16 @@ def resume_plan(msgs: list[tuple[int, int, str, float]], bot_id: int, now: float
     return start, pending
 
 
-def is_direct_to_bot(message, bot_user) -> bool:
-    """The message answers one of the bot's messages (Discord reply), @mentions it, or names it: said to the bot itself."""
+def replies_to_bot(message, bot_user) -> bool:
+    """A Discord reply to one of the bot's own messages (not just its name or an @mention)."""
     ref = getattr(message, "reference", None)
     replied_to = getattr(getattr(ref, "resolved", None), "author", None)
-    if replied_to is not None and replied_to.id == bot_user.id:
+    return replied_to is not None and replied_to.id == bot_user.id
+
+
+def is_direct_to_bot(message, bot_user) -> bool:
+    """The message answers one of the bot's messages (Discord reply), @mentions it, or names it: said to the bot itself."""
+    if replies_to_bot(message, bot_user):
         return True
     return bot_user in (getattr(message, "mentions", None) or []) or mentions_bot(getattr(message, "content", "") or "")
 
@@ -181,11 +186,14 @@ def is_direct_to_bot(message, bot_user) -> bool:
 def answers_bot(message, bot_user) -> bool:
     """A Discord reply to one of the bot's messages, or an @mention of it: always meant for the bot, so it starts a
     conversation even when none is open (like answering a chat assistant at any time, without saying "하이 윤수" first)."""
-    ref = getattr(message, "reference", None)
-    replied_to = getattr(getattr(ref, "resolved", None), "author", None)
-    if replied_to is not None and replied_to.id == bot_user.id:
-        return True
-    return bot_user in (getattr(message, "mentions", None) or [])
+    return replies_to_bot(message, bot_user) or bot_user in (getattr(message, "mentions", None) or [])
+
+
+def answered_author(history: list[ChatLine], reply_to_id: int | None) -> int | None:
+    """Whom the bot's answer was for: the author of the message it replied to, else the latest new speaker."""
+    target = next((l for l in history if reply_to_id and l.msg_id == reply_to_id and l.kind != "bot"), None)
+    target = target or next((l for l in reversed(history) if l.new and l.kind != "bot"), None)
+    return (target.author_id or None) if target is not None else None
 
 
 def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
@@ -916,7 +924,7 @@ class YunsooBot(discord.Client):
             return
         await self._resolve_reference(message)
         self._flow.human_message(message.channel.id, message.id, message.author.id, is_direct_to_bot(message, self.user),
-                                 message.content or "", time.time())
+                                 message.content or "", time.time(), reply_to_bot=replies_to_bot(message, self.user))
         await self._watch_friends(message)
         session = self.sessions.get(message.channel.id)
         invoked = (is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
@@ -1967,7 +1975,8 @@ class YunsooBot(discord.Client):
                 and any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) and looks_like_correction(l.text) for l in history)):
             asyncio.create_task(self._learn_correction(history))  # after the reply, so it never slows the answer
         if plain_chat and sent and not outcome.end_session:
-            self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time())
+            self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time(),
+                                   to_author=answered_author(history, getattr(outcome, "reply_to_id", None)))
         if outcome.messages or outcome.gif or getattr(outcome, "files", None) or getattr(outcome, "sticker", None) or getattr(outcome, "cards", None):
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:
