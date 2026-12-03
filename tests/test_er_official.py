@@ -183,3 +183,11 @@ def test_prefetch_fills_the_disk_cache_so_drawing_never_waits(tmp_path):
     assert sorted(set(seen)) == sorted({f"{ASSET_BASE}/characters/35.webp", f"{ASSET_BASE}/skins/1048003.webp"})
     seen.clear()
     assert c.portrait(35) == b"IMG" and seen == []                                     # already cached by the prefetch
+
+
+def test_the_tier_emblem_is_the_base_tiers_picture(tmp_path):
+    seen = []
+    c = OfficialClient("key", fetch=lambda u: {}, cache_dir=tmp_path, download=lambda u: seen.append(u) or b"png")
+    assert c.tier_image("플래티넘 2 · 312 RP") == b"png" and seen[-1].endswith("/rank/full/5.png")
+    assert c.tier_image("이터니티 · 9위") == b"png" and seen[-1].endswith("/rank/full/8.png")
+    assert c.tier_image("") is None and c.tier_image("뭔티어") is None

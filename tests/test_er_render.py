@@ -111,3 +111,20 @@ def test_the_card_has_a_fixed_height_for_up_to_four_games_and_no_footer():
     h_few = Image.open(io.BytesIO(render.render_recent("x", few, match_summary(few), Assets(), NOW))).height
     h_many = Image.open(io.BytesIO(render.render_recent("x", many, match_summary(many), Assets(), NOW))).height
     assert h_few == h_many                                                             # 3 or 9 games: 4 cards at most, no extra line
+
+
+def test_cards_draw_the_tier_emblem_beside_the_rp():
+    asked = []
+
+    class WithTiers(Assets):
+        def tier_image(self, tier):
+            asked.append(tier)
+            return png(100, 127)
+
+    ms = [parse_match(raw(1, 6, 22, 5, 34, 51216, 11))]
+    assert is_png(render.render_recent("좝살떡", ms, match_summary(ms), WithTiers(), NOW, mmr=4734, ladder_rank=30000,
+                                       tier_text="플래티넘 1 · 84 RP"))
+    s = SeasonSummary("좝살떡", 311, mmr=6461, ladder_rank=18152, tier_text="메테오라이트 · 61 RP", play=3, win=1, win_rate=0.3,
+                      top3_rate=0.6, avg_rank=3.0, kda=2.0, avg_damage=9000)
+    assert is_png(render.render_season(s, [], WithTiers()))
+    assert asked == ["플래티넘 1 · 84 RP", "메테오라이트 · 61 RP"]

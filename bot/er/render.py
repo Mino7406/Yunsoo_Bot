@@ -185,8 +185,10 @@ HEAD_H = 148  # banner + gap
 
 
 def _banner(c: Canvas, title: str, chips: list[tuple[str, str, str]], tag: str = "ETERNAL RETURN", theme: str = FRAME,
-            avatar: bytes | None = None, stats: list[tuple[str, str, str]] = (), level: int = 0) -> None:
+            avatar: bytes | None = None, stats: list[tuple[str, str, str]] = (), level: int = 0,
+            rank: tuple[bytes | None, str, str, str] | None = None) -> None:
     """The framed name plate every card starts with: avatar, name with the level beside it, small pills, headline numbers.
+    rank = (tier emblem, "4,734 RP", "플래티넘 1 · 84 RP", colour): a block just left of the numbers.
     Everything hangs off one centre line (`mid`); the left and right insides use the same margin."""
     top, h, inset = 20, 116, 26
     mid = top + h // 2
@@ -197,8 +199,12 @@ def _banner(c: Canvas, title: str, chips: list[tuple[str, str, str]], tag: str =
         c.circle(tx + 38, mid, 40, theme)
         c.icon(avatar, (tx + 2, mid - 36), 72, True)
         tx += 100
-    cell = 124
-    right = c.w - PAD - inset - cell * len(stats)
+    cell, emblem_s = 124, 70
+    rank_w = 0.0
+    if rank:
+        emblem, big, small, rank_color = rank
+        rank_w = (emblem_s + 12 if emblem else 0) + max(c.width(big, 28, True), c.width(small, 15, True)) + 28
+    right = c.w - PAD - inset - cell * len(stats) - rank_w
     lv_w = c.width(f"Lv.{level}", 16, True) + 22 + 14 if level else 0
     name = c.fit(title, 38, True, right - tx - 16 - lv_w)
     cy = mid - 16 if chips else mid               # name and level share one centre line; with no pill row it sits on `mid`
@@ -208,9 +214,18 @@ def _banner(c: Canvas, title: str, chips: list[tuple[str, str, str]], tag: str =
     x = tx
     for text, fg, bg in chips:
         x = c.chip(x, mid + 10, text, fg, bg, 15, True) + 8
+    if rank:
+        c.rect((right, mid - 30, right + 1, mid + 30), mix("#13141a", INK, 0.14))
+        x = right + 16
+        if emblem:
+            c.icon(emblem, (x, mid - emblem_s / 2), emblem_s)
+            x += emblem_s + 12
+        c.text((x, mid - 12), big, 28, True, rank_color, "lm")
+        c.text((x, mid + 20), small, 15, True, SUB, "lm")
+    sx = right + rank_w
     for i, (label, value, color) in enumerate(stats):
-        c.rect((right + cell * i, mid - 30, right + cell * i + 1, mid + 30), mix("#13141a", INK, 0.14))
-        c.stack(right + cell * (i + 0.5), mid - 2, value, label, color, 32, label_size=16)
+        c.rect((sx + cell * i, mid - 30, sx + cell * i + 1, mid + 30), mix("#13141a", INK, 0.14))
+        c.stack(sx + cell * (i + 0.5), mid - 2, value, label, color, 32, label_size=16)
 
 
 def _bar(c: Canvas, x0: float, x1: float, y: float, frac: float, color: str, h: int = 6) -> None:
@@ -288,7 +303,12 @@ def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets
     top = PAD if compact else HEAD_H                        # compact: no name plate, the game cards start at the margin
     c = Canvas(width, top + body - CARD_GAP + PAD)          # bottom margin = side margin
     chips = []
-    if tier_text or tier_label:
+    rank = None
+    if ladder_rank and mmr and not compact:
+        tier_image = getattr(assets, "tier_image", None)
+        rank = (tier_image(tier_text) if tier_image and tier_text else None, f"{mmr:,} RP", tier_text,
+                TIER_THEME.get(tier_label, INK))
+    elif tier_text or tier_label:
         chips.append((tier_text or tier_label, "#111319" if tier_label else SUB, TIER_THEME.get(tier_label, PANEL2)))
     stats = []
     if summary.n and compact:
@@ -296,12 +316,10 @@ def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets
     elif summary.n:
         stats = [("최근 승률", f"{summary.win_rate * 100:.0f}%", WIN if summary.win_rate >= 0.5 else INK),
                  ("평균 순위", f"{summary.avg_rank:.1f}등", INK)]
-        if ladder_rank:
-            stats.insert(0, ("랭크 RP", f"{mmr:,}", TIER_THEME.get(tier_label, INK)))
     avatar = assets.portrait(matches[0].character_id, matches[0].skin_code) if matches else None
     if not compact:
         _banner(c, name, chips, theme=TIER_THEME.get(tier_label, FRAME), avatar=avatar, stats=stats,
-                level=level or (matches[0].account_level if matches else 0))
+                level=level or (matches[0].account_level if matches else 0), rank=rank)
     if summary.n and not compact:
         _side_summary(c, PAD, HEAD_H, SIDE_W, body - CARD_GAP, period, summary, matches, assets)
     for i, m in enumerate(rows):
@@ -372,6 +390,10 @@ def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets, season
     if s.ladder_rank:
         _panel_title(c, PAD + 18, y + 16, "랭크 RP")
         c.text((PAD + 24, y + 84), f"{s.mmr:,}", 56, True, theme if s.tier_label else INK, "lm")
+        tier_image = getattr(assets, "tier_image", None)
+        emblem = tier_image(s.tier_text) if tier_image and s.tier_text else None
+        if emblem:
+            c.icon(emblem, (PAD + left_w - 24 - 76, y + 40), 76)
     else:
         _panel_title(c, PAD + 18, y + 16, f"{s.win}승 {s.play - s.win}패")
         c.text((PAD + 24, y + 84), _pct(s.win_rate), 56, True, WIN if s.win_rate >= 0.5 else INK, "lm")

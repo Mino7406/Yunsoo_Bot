@@ -36,6 +36,10 @@ SQUAD = 3                   # teamMode for the ladder (1 solo, 2 duo, 3 squad)
 MAX_PAGES = 12              # 10 games per page
 MISSING_TTL_S = 3600
 ASSET_BASE = "https://ercraft.net/assets"
+# tier emblems: the official API has none, so dak.gg's static picture of each tier (cached on disk like the portraits)
+TIER_IMAGE_IDS = {"아이언": 1, "브론즈": 2, "실버": 3, "골드": 4, "플래티넘": 5, "다이아몬드": 6, "메테오라이트": 63, "미스릴": 66,
+                  "데미갓": 7, "이터니티": 8}
+TIER_IMAGE_URL = "https://cdn.dak.gg/assets/er/images/rank/full/{}.png"
 ARMOR_GROUPS = {"Head": "head", "Chest": "chest", "Arm": "arm-accessory", "Leg": "leg"}
 WEAPON_GROUPS = {"OneHandSword": "dagger", "TwoHandSword": "two-handed-sword", "DirectFire": "shuriken",   # the site names these folders
                  "HighAngleFire": "throw", "VFArm": "vf-prosthetic", "CrossBow": "crossbow"}                                       # after the in-game weapon class
@@ -317,6 +321,11 @@ class OfficialClient:
             if data:
                 return data
         return self.image(f"{ASSET_BASE}/characters/{character_id}.webp")
+
+    def tier_image(self, tier: str) -> bytes | None:
+        """The emblem of a tier: "플래티넘 2 · 312 RP" -> 플래티넘's. None for an unknown tier or if it can't be had."""
+        tid = TIER_IMAGE_IDS.get((tier or "").split(" ")[0])
+        return self.image(TIER_IMAGE_URL.format(tid)) if tid is not None else None
 
     def item_icon(self, item_id: int) -> bytes | None:
         for path in self.item_paths().get(item_id, []):

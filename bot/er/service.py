@@ -35,6 +35,13 @@ class ErAssets:
     def portrait(self, cid: int, skin: int = 0) -> bytes | None:
         return self._c.portrait(cid, skin)
 
+    def tier_image(self, tier: str) -> bytes | None:
+        get = getattr(self._c, "tier_image", None)
+        try:
+            return get(tier) if get else None
+        except ErError:
+            return None
+
     def item(self, iid: int) -> bytes | None:
         try:
             return self._c.item_icon(iid)
