@@ -184,3 +184,9 @@ def test_a_call_on_a_later_line_is_still_a_call_and_leaves_the_request_clean():
     assert is_called(text) and strip_invocation(text) == "너는 운영하는 쪽이 누군지 알아?\n너라면 어떤 프롬프트를 짤꺼야?"
     assert strip_invocation("하이 엄윤수, 점심 뭐먹냐") == "점심 뭐먹냐"
 
+
+
+def test_a_sticker_or_picture_saying_get_lost_is_no_dismissal():
+    assert not _dismissed("[스티커:루미아섬에서 꺼져라]", addressed=True)
+    assert not _dismissed("[이미지: '꺼져라'라고 적힌 고양이 짤]", addressed=True)
+    assert _dismissed("꺼져 [스티커:루미아섬에서 꺼져라]", addressed=True)                # typed words still count

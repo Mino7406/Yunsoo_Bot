@@ -37,9 +37,13 @@ _DISMISS_BROAD_RE = re.compile(
 _ASK_MEDIA_RE = re.compile(r"(?:스티커|이모티콘|콘|짤|gif)\s*(?:좀\s*)?(?:하나\s*)?(?:달아|붙여|보내|써|쓰|올려|날려|줘|주라|줄래|해라|해줘|ㄱ)", re.I)
 
 
+_MEDIA_TAG_RE = re.compile(r"\[(?:스티커|이미지)[^\]]*\]")
+
+
 def is_dismissal(text: str, addressed: bool = False) -> bool:
-    """Being sent away. "꺼져" and friends always count; the wider wording only when it is said to the bot."""
-    text = text or ""
+    """Being sent away. "꺼져" and friends always count; the wider wording only when it is said to the bot. Only what the
+    friend typed: a meme sticker or picture with "꺼져라" printed on it ("[스티커:루미아섬에서 꺼져라]") is a joke to answer."""
+    text = _MEDIA_TAG_RE.sub(" ", text or "")
     if _ASK_MEDIA_RE.search(text):
         return False
     if _DISMISS_RE.search(text):
