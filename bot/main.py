@@ -21,7 +21,7 @@ from discord import app_commands
 from bot.learning import FactStore, LearnedStore, reaction_kind
 from bot.llm import make_provider
 from bot import persona as persona_mod
-from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
+from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book, demeans_bot, line_called
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.server_emojis import ServerEmojis, emoji_id_of, wanted as wanted_server_emoji
 from bot.session import ChannelSession
@@ -102,8 +102,9 @@ def is_allowed(channel_id: int, guild_id: int | None, allowed: frozenset[int]) -
 
 
 def context_rows(msgs: list[tuple[int, str, str]], target_id: int, bot_id: int) -> list[dict]:
-    """(author_id, name, text) oldest-first -> example context rows. The bot plays 윤수, so its lines count as his."""
-    return [{"author": "윤수" if a in (target_id, bot_id) else name, "text": text, "is_target": a in (target_id, bot_id)}
+    """(author_id, name, text) oldest-first -> example context rows. The bot's own lines are marked as the bot's: shown as
+    '윤수' they made the examples teach the bot to copy itself instead of the real 윤수."""
+    return [{"author": "윤수" if a == target_id else "윤수봇" if a == bot_id else name, "text": text, "is_target": a == target_id}
             for a, name, text in msgs]
 
 
@@ -114,7 +115,7 @@ def split_delays(messages: list[str]) -> list[float]:
 
 def parse_timeout_range(value: str) -> tuple[float, float]:
     if not value.strip():
-        return (300.0, 600.0)
+        return (480.0, 900.0)  # 5~10 min ended talks before friends came back to answer the bot
     lo, hi = (float(x) for x in value.split(","))
     return (lo, hi)
 
@@ -129,6 +130,20 @@ def strip_unusable_emojis(text: str, usable_ids: set[int]) -> str:
 
 
 _EMOJI_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
+_GOODNIGHT_RE = re.compile(r"잘\s?자(?![르랐라란고])|(?:나|난|이제|먼저)\s?(?:잔다|잘게|자야겠|자러)|자러\s?(?:감|간다|갈게)"
+                           r"|굿\s?(?:밤|나잇)|좋은\s?꿈")
+_FAREWELL_RE = re.compile(r"^\s*(?:ㅂㅂ+|ㅃㅃ+|ㅂㅇ|ㅇㅇ+|ㅇㅋ+|ㄱㄴ|ㅋ+|ㅎ+|바이|빠이|bye)?\s*[.!~]*\s*$", re.I)
+
+
+def went_to_bed(recent: list[tuple[bool, str]]) -> bool:
+    """`recent` = the channel's last few messages, newest first, as (from a bot, text). Someone said good night and since then
+    there were only farewells ("ㅂㅂ") or the bot's own lines: the room has gone to bed."""
+    for from_bot, text in recent:
+        if _GOODNIGHT_RE.search(text or ""):
+            return True
+        if not from_bot and not _FAREWELL_RE.match(text or ""):
+            return False   # the talk went on after any good night
+    return False
 
 
 def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
@@ -152,7 +167,7 @@ def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
 _BYE_RE = re.compile(r"ㅂㅂ|ㅃㅃ|ㅃㅇ|자러|간다|ㅅㄱ|꺼진다")
 RESUME_WINDOW_S = 600
 ER_CONTEXT_S = 600  # a stats follow-up without the game name still counts this long after the last one
-REAL_ACTIVE_S = 300  # real 윤수 spoke this recently -> "윤수야" is probably for him, not the bot
+REAL_ACTIVE_S = 900  # real 윤수 spoke this recently -> "윤수야" is probably for him, not the bot
 
 
 def resume_plan(msgs: list[tuple[int, int, str, float]], bot_id: int, now: float,
@@ -458,12 +473,29 @@ class YunsooBot(discord.Client):
                         log.exception("could not announce %s for %s", event.kind, event.nickname)
             await asyncio.sleep(ER_WATCH_POLL_S)
 
+    async def _awake(self, channel) -> bool:
+        """Not in the small hours and not right after someone said good night: a remark about a friend's game then lands in
+        an empty room (or wakes the thread back up after everyone said 잘자)."""
+        if 2 <= datetime.now(KST).hour < 8:
+            return False
+        try:
+            recent = [(m.author.bot, m.content or "") async for m in channel.history(limit=6)]
+        except Exception:
+            return True
+        return not went_to_bed(recent)
+
     async def _announce_er_event(self, event) -> bool:
+        channels = [c for c in (self.get_channel(i) for i in sorted(self._speak_up_ids())) if c is not None and hasattr(c, "send")]
+        channels = [c for c in channels if await self._awake(c)]
+        if not channels:
+            # settled without a remark (no LLM call): it must not come back every scan, nor turn up in the morning as "방금 …"
+            self.er_watch.skip(event)
+            log.info("ER watch: chat is asleep, no remark about %s", event.nickname)
+            return False
         lines = await asyncio.to_thread(self.responder.watch_comment, event.name, event.nickname, event.kind, event.facts)
         if not lines:
             log.info("ER watch: no remark written for %s (%s)", event.nickname, event.kind)
             return False
-        channels = [c for c in (self.get_channel(i) for i in sorted(self._speak_up_ids())) if c is not None and hasattr(c, "send")]
         card = None
         if self.er_service is not None:
             try:
@@ -942,7 +974,10 @@ class YunsooBot(discord.Client):
         if message.author.id == self.cfg.target_user_id:
             self._target_seen[message.channel.id] = time.time()
         if message.author.id == self.cfg.target_user_id and message.guild is not None:
-            asyncio.create_task(self._learn_from_target(message))
+            await self._resolve_reference(message)   # a reply to an old bot message (out of the cache) is said to the bot too
+            if not is_direct_to_bot(message, self.user) and "윤수봇" not in (message.content or ""):
+                # what he says TO the bot ("윤수봇 내 이리 전적좀") is no example of how he talks to friends
+                asyncio.create_task(self._learn_from_target(message))
         guild_id = message.guild.id if message.guild else None
         if message.author.bot or not is_allowed(message.channel.id, guild_id, self.cfg.bot_channel_ids):
             return
@@ -978,6 +1013,7 @@ class YunsooBot(discord.Client):
         msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
         msgs.reverse()
         originals = {m.id: m for m in msgs}
+        real_active = self._real_yunsoo_active(channel.id)  # "윤수씨" is for the real one while he is around
         lines = []
         for m in msgs:
             text = _message_text(m)
@@ -995,6 +1031,7 @@ class YunsooBot(discord.Client):
             line.session_start = m.id == start_id
             line.msg_id = m.id
             line.author_id = m.author.id
+            line.at = m.created_at.timestamp()
             ref = m.reference.message_id if m.reference else None
             original = originals.get(ref) or getattr(m.reference, "resolved", None)
             author = getattr(original, "author", None)
@@ -1002,7 +1039,8 @@ class YunsooBot(discord.Client):
             if ref:
                 line.quoted_context = (f"{self._name(author)}: {_message_text(original)[:180]}" if author else "확인할 수 없음")
             line.to_bot = m.author.id != self.user.id and (
-                replying_to_bot or self.user in m.mentions or mentions_bot(m.content or ""))
+                replying_to_bot or self.user in m.mentions or is_called(m.content or "", real_active=real_active))
+            line.real_active = real_active
             if ref and not line.to_bot:
                 line.new = False  # A reply elsewhere is context, not a request for this bot.
             lines.append(line)
@@ -1271,7 +1309,7 @@ class YunsooBot(discord.Client):
         if self.data.settings.get("stats_enabled", True):
             return None
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            if not (line.to_bot or is_called(line.text)):
+            if not (line.to_bot or line_called(line)):
                 continue
             ER = self.er_players
             sharp = (lambda t: detect_er_request(t, line.author_id, ER) is not None) if ER is not None else None
@@ -1996,11 +2034,12 @@ class YunsooBot(discord.Client):
         quote = needs_reply_quote(history, outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else False
         sent = await self._send(channel, outcome, quote)
         if (plain_chat and not taught and self.facts is not None and not getattr(outcome, "learn", None)
-                and any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) and looks_like_correction(l.text) for l in history)):
+                and any(l.new and l.kind != "bot" and (l.to_bot or line_called(l)) and looks_like_correction(l.text) for l in history)):
             asyncio.create_task(self._learn_correction(history))  # after the reply, so it never slows the answer
         if plain_chat and sent and not outcome.end_session:
             self._flow.bot_replied(channel_id, sent[0].id, [m.content for m in sent], time.time(),
-                                   to_author=answered_author(history, getattr(outcome, "reply_to_id", None)))
+                                   to_author=answered_author(history, getattr(outcome, "reply_to_id", None)),
+                                   fight=demeans_bot(history))
         if outcome.messages or outcome.gif or getattr(outcome, "files", None) or getattr(outcome, "sticker", None) or getattr(outcome, "cards", None):
             session.mark_replied()  # give the chat a few seconds before answering again
         if outcome.end_session:

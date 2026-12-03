@@ -209,10 +209,19 @@ class ErWatcher:
 
     def confirm(self, event: Event) -> None:
         """The remark was posted: settle this friend's state and start their cooldown."""
+        self._settle(event, self._clock())
+        self._state["__any__"] = {"at": self._clock()}
+        self._save()
+
+    def skip(self, event: Event) -> None:
+        """Nobody is around to hear it (night, or everyone said good night): settle this friend's state so the event does not
+        come back on the next scans, without starting a cooldown (nothing was said)."""
+        self._settle(event, self._state.get(event.nickname, {}).get("last_at", 0.0))
+        self._save()
+
+    def _settle(self, event: Event, last_at: float) -> None:
         st = self._state.get(event.nickname, {})
         kind, n = event.streak if event.streak else (st.get("streak_kind", "loss"), st.get("streak_n", 0))
         self._state[event.nickname] = {"last_game": event.newest_game, "streak_kind": kind, "streak_n": n,
                                        "tier": event.tier if event.tier is not None else st.get("tier", ""),
-                                       "last_at": self._clock()}
-        self._state["__any__"] = {"at": self._clock()}
-        self._save()
+                                       "last_at": last_at}

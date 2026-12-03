@@ -2,7 +2,7 @@
 among themselves (not to it), a real person mostly stays out and only now and then chimes in."""
 import random
 
-from bot.persona import ChatLine, recent_reply_partner_id
+from bot.persona import ChatLine, line_called, recent_reply_partner_id
 from bot.trigger import is_called
 
 CHIME_IN_P = 0.04  # how often it joins in when nobody spoke to it
@@ -10,7 +10,7 @@ CHIME_IN_P = 0.04  # how often it joins in when nobody spoke to it
 
 def addressed(history: list[ChatLine]) -> bool:
     """Someone spoke to the bot: replied to its message, mentioned it, or called it by name."""
-    return any(l.to_bot or is_called(l.text) for l in history if l.new and l.kind != "bot")
+    return any(l.to_bot or line_called(l) for l in history if l.new and l.kind != "bot")
 
 
 def bot_just_spoke(history: list[ChatLine]) -> bool:
@@ -45,11 +45,12 @@ def should_answer(history: list[ChatLine], rng: random.Random, chime_in_p: float
         return True
     if addressed(history):
         return True
+    # the person the bot was talking with said something in this batch, even if another friend spoke after them: still theirs
+    new_authors = {l.author_id for l in history if l.new and l.kind != "bot" and l.author_id}
     partner_id = recent_reply_partner_id(history)
-    latest_human = next((l for l in reversed(history) if l.new and l.kind != "bot"), None)
-    if partner_id is not None and latest_human is not None and latest_human.author_id == partner_id:
+    if partner_id is not None and partner_id in new_authors:
         return True
     talked_to = bot_talked_to(history)
-    if latest_human is not None and talked_to is not None and latest_human.author_id == talked_to:
+    if talked_to is not None and talked_to in new_authors:
         return True   # the bot's line carried no Discord reply link (e.g. the canned greeting), but it answered this person
     return rng.random() < chime_in_p

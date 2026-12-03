@@ -7,10 +7,17 @@ away, friends only talking among themselves, or someone else calling the bot abo
 import re
 from dataclasses import dataclass, field
 
+from bot.persona import demeaning
 from bot.trigger import is_dismissal
 
 _CONFUSED_RE = re.compile(r"뭔\s?소리|뭐라는|뭐라고\s?하는|무슨\s?소리|무슨\s?말|이해가?\s?안|뭔\s?말")
 _LAUGH_RE = re.compile(r"ㅋ|ㅎ")
+_EMPHASIS_SWEAR_RE = re.compile(r"^\s*(?:아\s*)?(?:ㅅㅂ|시발|씨발|시1발)(?=\s|$)")  # "ㅅㅂ 진짜임?": surprise, not an insult
+def _insult(text: str) -> bool:
+    """A friend running the bot down: an insult with no laugh, not counting a swear said in surprise at the start."""
+    return not _LAUGH_RE.search(text) and demeaning(_EMPHASIS_SWEAR_RE.sub("", text))
+
+
 _BARE_QUESTION_RE = re.compile(r"\s*(?:엥|에|뭐|응)?\s*[?？]+\s*")  # "?", "??", "엥?": did not get what the bot said
 
 
@@ -31,6 +38,7 @@ class Exchange:
     texts: list[str]
     started: float
     to_author: int | None = None  # the person the bot was answering (None = unknown)
+    fight: bool = False           # the turn it answered was an insult at the bot
     follows: list[Follow] = field(default_factory=list)
 
 
@@ -41,12 +49,13 @@ class FlowTracker:
         self._open: dict[int, Exchange] = {}
         self._done: list[tuple[str, Exchange]] = []
 
-    def bot_replied(self, channel_id: int, first_msg_id: int, texts: list[str], now: float, to_author: int | None = None) -> None:
+    def bot_replied(self, channel_id: int, first_msg_id: int, texts: list[str], now: float, to_author: int | None = None,
+                    fight: bool = False) -> None:
         """The bot just answered (`to_author`: whom). A previous answer in this channel is settled now (the chat moved on past it)."""
         self._settle(channel_id)
         texts = [t for t in texts if t and t.strip()]
         if texts:
-            self._open[channel_id] = Exchange(channel_id, first_msg_id, texts, now, to_author)
+            self._open[channel_id] = Exchange(channel_id, first_msg_id, texts, now, to_author, fight=fight)
 
     def human_message(self, channel_id: int, msg_id: int, author_id: int, direct: bool, text: str, now: float,
                       reply_to_bot: bool = False) -> None:
@@ -82,6 +91,10 @@ class FlowTracker:
             firsts.setdefault(f.author_id, f)
         if any(answered(f) and _BARE_QUESTION_RE.fullmatch(f.text) for f in firsts.values()):
             return "confused"
+        # trading insults keeps people talking too, but that is a fight, not an answer that worked: learning it made the bot
+        # copy its own retorts and grow sharper every day. A swear the bot was asked for that landed is not one.
+        if ex.fight or any(answered(f) and _insult(f.text) for f in talk):
+            return None
         # whose talking on shows the answer worked: the person it answered, or anyone replying to the bot's line itself. Someone
         # else calling the bot about something new is their own conversation, not a sign this answer landed.
         engaged = {f.author_id for f in talk if f.direct and (ex.to_author is None or f.author_id == ex.to_author or f.reply_to_bot)}

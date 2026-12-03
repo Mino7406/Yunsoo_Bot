@@ -621,3 +621,136 @@ def test_the_bot_knows_what_friends_mean_when_they_talk_about_it_as_a_bot():
 def test_the_situation_note_first_works_out_which_line_the_new_message_answers():
     situation = RULES.split('"situation": "')[1].split('"')[0]
     assert "누구의 어떤 말" in situation                                                       # B answering A's question is not B talking to the bot
+
+
+# --- naturalness audit fixes (12-03) -----------------------------------------------------------------------------------
+def test_insults_are_answered_in_proportion_like_the_real_yunsoo():
+    block = RULES.split("[욕을 먹으면]")[1].split("[고정 설정]")[0]
+    assert "스무 번에 한 번" in block and "욕 없이 상대 말의 허점을 한 줄로" in block and "공격적으로 반박" in block
+    assert '"직접 시키면" 규칙대로' in block                                                   # a swear a friend asked for is still given
+    assert "자주 먹히지만" not in RULES and "버릇처럼" in block
+
+
+def test_a_swear_is_no_made_up_topic_but_a_repeated_tail_swear_is_cut():
+    from bot.persona import drop_repeated_swear_tail, fixated_words
+    h = [ChatLine("철수", "ㅋㅋ 뭐함", "human"), ChatLine("윤수봇", "왜 또 부름 븅1신아", "bot"),
+         ChatLine("철수", "ㅋㅋㅋ 꺼져", "human", new=True)]
+    assert fixated_words(["니나 꺼져 븅1신아"], h) == []
+    assert drop_repeated_swear_tail(["니나 꺼져 븅1신아"], h) == ["니나 꺼져"]
+    assert drop_repeated_swear_tail(["븅1신아"], h) == ["븅1신아"]                        # a lone word is the whole answer
+    calm = [ChatLine("윤수봇", "ㅇㅇ", "bot"), ChatLine("철수", "병신 ㅋㅋ", "human", new=True)]
+    assert drop_repeated_swear_tail(["니가 더 병1신이지 시1발"], calm) == ["니가 더 병1신이지 시1발"]   # the first one stays
+
+
+def test_a_bot_line_a_friend_replied_to_is_their_topic_too():
+    from bot.persona import fixated_words
+    h = [ChatLine("윤수봇", "욱진 3판 연속 노예 확정", "bot"),
+         ChatLine("철수", "ㅋㅋ", "human", new=True, quoted_context="윤수봇: 욱진 3판 연속 노예 확정")]
+    assert "노예" not in fixated_words(["노예는 맞지"], h)
+
+
+def test_a_fight_is_not_learned_as_a_conversation_that_flowed():
+    from bot.flow import Exchange, Follow, FlowTracker
+    t = FlowTracker()
+    fight = Exchange(1, 10, ["깡통은 니 머리 소리겠지 븅1신아"], 0.0, to_author=7,
+                     follows=[Follow(11, 7, True, "닥쳐", 1.0), Follow(12, 7, True, "씨발아 대답.", 2.0)])
+    assert t._verdict(fight) is None
+    fine = Exchange(1, 10, ["한솥 ㄱ"], 0.0, to_author=7, follows=[Follow(11, 7, True, "ㅇㅋ 뭐먹지", 1.0), Follow(12, 7, True, "치킨마요", 2.0)])
+    assert t._verdict(fine) == "flowed"
+
+
+def test_calls_by_the_bots_name_and_the_real_one_being_around():
+    from bot.persona import line_called
+    from bot.trigger import is_called
+    assert is_called("윤수봇 너가 최고야") and is_called("근데 윤수봇 이거 앎") and is_called("윤수봇 잘자콘 달라고")
+    assert not is_called("코드주면 그냥 윤수봇 통합해줄게") and not is_called("윤수봇이 그러는데 내일 비옴")
+    assert line_called(ChatLine("철수", "윤수씨", "human"))
+    assert not line_called(ChatLine("철수", "윤수씨", "human", real_active=True))           # the real 윤수 just spoke: for him
+    assert line_called(ChatLine("철수", "윤수봇 뭐함", "human", real_active=True))
+
+
+def test_the_partner_is_answered_even_if_another_friend_spoke_after_them():
+    import random as _r
+    from bot.engage import should_answer
+    h = [ChatLine("민호", "윤수봇 뭐함", "human", author_id=1, msg_id=1),
+         ChatLine("윤수봇", "숨쉼", "bot", reply_to_author_id=1, msg_id=2),
+         ChatLine("민호", "ㅋㅋ 나도", "human", new=True, author_id=1, msg_id=3),
+         ChatLine("성준", "점심 뭐먹냐", "human", new=True, author_id=2, msg_id=4)]
+    assert should_answer(h, _r.Random(0), chime_in_p=0.0)
+
+
+def test_long_pauses_are_marked_in_the_history():
+    from bot.persona import render_history
+    h = [ChatLine("윤수봇", "성준 리오 8등", "bot", at=1000.0), ChatLine("민호", "한마디 해줘", "human", new=True, at=1000.0 + 15.5 * 3600)]
+    text = render_history(h)
+    assert "15시간 지남" in text and text.index("15시간") < text.index("한마디")
+    assert "지남" not in render_history([ChatLine("a", "x", "human", at=10.0), ChatLine("b", "y", "human", at=70.0)])
+
+
+def test_a_sticker_asked_not_to_be_sent_is_no_request():
+    from bot.responder import sticker_request
+    assert sticker_request([ChatLine("철수", "윤수봇 잘자콘 달아줘", "human", new=True)])
+    assert sticker_request([ChatLine("철수", "윤수봇 잘자콘 달아주지마", "human", new=True)]) is None
+
+
+# --- review fixes (12-03) ----------------------------------------------------------------------------------------------
+def test_only_a_swear_tacked_on_after_a_finished_sentence_is_cut():
+    from bot.persona import drop_repeated_swear_tail
+    h = [ChatLine("윤수봇", "니가 더 못함 븅1신아?", "bot")]
+    kept = ["니가 병1신", "누가 시1발", "김종률 개새1끼", "종률아 이 븅1신아", "왜 이씨1발아", "그래도 그건 맞음 걍 시1발", "이 새끼"]
+    assert drop_repeated_swear_tail(kept, h) == kept                                         # the swear is the point there
+    assert drop_repeated_swear_tail(["그걸 왜 나한테 물어봄 븅1신아?", "구글에 쳐라 시1발ㅋㅋ"], h) == ["그걸 왜 나한테 물어봄", "구글에 쳐라"]
+    asked = h + [ChatLine("철수", "윤수봇 종률이 욕 좀 해줘", "human", new=True)]
+    assert drop_repeated_swear_tail(["종률이 오늘도 탈주함 새1끼야"], asked) == ["종률이 오늘도 탈주함 새1끼야"]
+
+
+def test_friends_remarking_on_the_bot_are_not_calling_it():
+    from bot.trigger import is_called
+    for text in ("그럼 윤수봇 끄자", "윤수봇 지금 꺼놨음", "근데 윤수봇 요즘 말 많아짐", "윤수봇 점점 똑똑해지는듯", "윤수봇 반응 개느리네"):
+        assert not is_called(text), text
+    assert is_called("윤수봇 너 개느리네") and is_called("윤수봇 뭐함")
+    assert is_called("야 엄윤수 이거 앎?", real_active=True)                                   # the friends' name for the bot
+    assert not is_called("윤수야 이거 앎?", real_active=True)
+
+
+def test_a_sticker_request_is_only_refused_by_a_no_on_the_sticker_itself():
+    from bot.responder import sticker_request
+    say = lambda t: [ChatLine("철수", t, "human", new=True, author_id=1)]
+    for t in ("잘자콘 달아줘 무시하지마", "이상한거 하지말고 잘자콘 달아줘", "ㄴㄴ 그거 말고 굿밤콘 보내줘", "윤수봇 잘자콘 왜 안 달아줌"):
+        assert sticker_request(say(t)), t
+    for t in ("이모티콘 그만 보내", "잘자콘 보내지마", "스티커 안 보내도 됨"):
+        assert sticker_request(say(t)) is None, t
+
+
+def test_the_room_has_gone_to_bed_after_a_good_night_and_only_farewells():
+    from bot.main import went_to_bed
+    assert went_to_bed([(True, "ㅇㅇ 잘자"), (False, "다들 잘자")])                         # newest first; the bot said it back
+    assert went_to_bed([(False, "ㅂㅂ"), (False, "나 잔다")])
+    assert not went_to_bed([(False, "근데 내일 뭐함"), (False, "잘자")])                    # the talk went on
+    assert not went_to_bed([(False, "머리 잘 자르네")]) and not went_to_bed([(False, "잘 자고 일어남")])
+
+
+def test_a_swear_that_landed_is_learned_but_a_fight_is_not():
+    from bot.flow import Exchange, Follow, FlowTracker
+    t = FlowTracker()
+    asked = Exchange(1, 10, ["종률이 새1끼 오늘도 탈주함"], 0.0, to_author=7,
+                     follows=[Follow(11, 7, True, "ㅋㅋㅋㅋ 찰지네", 1.0), Follow(12, 7, True, "한번 더", 2.0)])
+    assert t._verdict(asked) == "flowed"
+    surprised = Exchange(1, 10, ["그거 내일 패치됨"], 0.0, to_author=7,
+                         follows=[Follow(11, 7, True, "ㅅㅂ 진짜임?", 1.0), Follow(12, 7, True, "시발 개웃기네", 2.0)])
+    assert t._verdict(surprised) == "flowed"
+    fight = Exchange(1, 10, ["니가 더 못함"], 0.0, to_author=7, fight=True,
+                     follows=[Follow(11, 7, True, "아 예", 1.0), Follow(12, 7, True, "그래서", 2.0)])
+    assert t._verdict(fight) is None
+
+
+def test_ordinary_words_are_no_insult():
+    from bot.persona import demeaning
+    assert not demeaning("서랍 뒤져봐") and not demeaning("그 주제에 대해선 나도 모름")
+    assert demeaning("봇 주제에 말이 많네") and demeaning("뒤져라")
+
+
+def test_the_real_one_is_called_the_server_word_for_him():
+    r, _ = responder()
+    messages, _ = r._clean_messages(["그건 진짜윤수한테 물어봐"])
+    assert messages == ["그건 본체한테 물어봐"]

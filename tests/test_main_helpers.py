@@ -17,7 +17,7 @@ def test_split_delays_first_immediate_rest_capped():
 
 
 def test_parse_timeout_range():
-    assert parse_timeout_range("") == (300.0, 600.0)
+    assert parse_timeout_range("") == (480.0, 900.0)
     assert parse_timeout_range("20,30") == (20.0, 30.0)
 
 
@@ -34,7 +34,7 @@ def test_context_rows_marks_target_and_bot():
     rows = context_rows([(1, "민호", "뭐함"), (2, "윤수", "숨쉼"), (9, "봇", "ㅇㅇ")], target_id=2, bot_id=9)
     assert rows == [{"author": "민호", "text": "뭐함", "is_target": False},
                     {"author": "윤수", "text": "숨쉼", "is_target": True},
-                    {"author": "윤수", "text": "ㅇㅇ", "is_target": True}]
+                    {"author": "윤수봇", "text": "ㅇㅇ", "is_target": False}]   # the bot's own line is not the real 윤수's
 
 
 def test_bot_never_pings_everyone_or_roles():

@@ -80,6 +80,13 @@ _TOPIC_CALL_RE = re.compile(
     rf"^\s*(?:{_FILLER}[\s~!.,]*)*(?P<name>{_ALL})(?:씨|님|형|누나)(?:는|은|도)\s+(?P<rest>.+)$")
 
 
+_BOT_NAME_RE = re.compile(r"^\s*(?:(?:야|아|근데|아니|그럼|저기|혹시|ㅋ+|ㅎ+)[\s,~!.]*)*윤수봇(?![가-힣])")  # it opens the message
+_BOT_ABOUT_RE = re.compile(r"윤수봇(?:가|이|는|은|도|를|을|랑|이랑|의|한테|에게|네|처럼|보다|만|까지|부터|라고|라는)")
+# "윤수봇 지금 꺼놨음", "윤수봇 요즘 말 많아짐", "그럼 윤수봇 끄자": friends remarking on the bot to each other
+_BOT_REMARK_RE = re.compile(r"(?:네|듯|같다|같음|같네|짐|됨|놨음|놨네|졌음|졌네|졌다|끄자|꺼버리자|저럼)[\s.!~;ㅋㅎ]*$")
+_SECOND_PERSON_RE = re.compile(r"(?<![가-힣])(?:너가|니가|네가|너는|너도|넌|너|니|님|당신)(?![가-힣])")
+
+
 def is_called(text: str, real_active: bool = False) -> bool:
     """Is this message calling the bot? "하이 윤수" always; "윤수봇 ..." always; and, like a person would notice,
     "윤수야", "야 윤수", "안녕 윤수", "윤수 자냐?", "...있냐 윤수?". Not when the name is just talked about
@@ -88,8 +95,13 @@ def is_called(text: str, real_active: bool = False) -> bool:
     text = text or ""
     if is_invocation(text):
         return True
-    if real_active and not re.search(r"윤수봇", text):
-        return False
+    named = _BOT_NAME_RE.search(text)
+    if named and not _BOT_ABOUT_RE.search(text):
+        rest = text[named.end():]
+        if _SECOND_PERSON_RE.search(rest) or not _BOT_REMARK_RE.search(rest):
+            return True   # "윤수봇 너가 최고야", "근데 윤수봇 이거 앎": its own name, not talked about ("윤수봇이 그러는데")
+    if real_active and not re.search(r"윤수봇|엄윤수", text):
+        return False      # "엄윤수" is the friends' name for the bot ("하이 엄윤수"), so it still counts
     topic = _TOPIC_CALL_RE.match(text)
     if (topic and _ASKING_RE.search(topic.group("rest")) and not _PAST_RE.search(topic.group("rest"))
             and not _ABSENCE_RE.search(topic.group("rest"))):

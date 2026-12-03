@@ -53,6 +53,13 @@ class ChatLine:
     reply_to_author_id: int | None = None  # human author a bot message replied to
     images: list[str] = field(default_factory=list)  # image/sticker/emoji/GIF-preview URLs the model can look at
     quoted_context: str = ""
+    real_active: bool = False  # the real 윤수 spoke in this channel lately: a bare "윤수야" is more likely meant for him
+    at: float = 0.0  # when it was sent (unix time; 0 = unknown)
+
+
+def line_called(line: "ChatLine") -> bool:
+    """This chat line calls the bot by name (minding that a bare "윤수씨" is for the real 윤수 when he is around)."""
+    return is_called(line.text, real_active=line.real_active)
 
 
 @dataclass
@@ -127,6 +134,7 @@ def curated_examples_section() -> str:
     if not blocks:
         return ""
     return ("[잘 받아친 예시 — 서버 주인이 직접 고른 좋은 답] 이런 결(상황을 읽고, 상대 말을 뒤집고, 짧게 한 줄 쏘는 것)을 따라라. "
+            "단 예시 끝에 붙은 욕과 같은 말 되돌려주기는 시비·욕을 받았을 때만, 그것도 가끔. "
             "그대로 베끼지 말고, 지금 상황에 안 맞으면 쓰지 마라\n" + "\n\n".join(blocks))
 
 
@@ -254,7 +262,8 @@ def insult_is_third_person(text: str) -> bool:
 
 
 _DEMEAN_RE = re.compile(
-    r"롤첩|병신|병1신|븅신|ㅂㅅ|씨발|시발|ㅅㅂ|새끼|지랄|ㅈㄹ|뒤져|한심|쓰레기|버러지|찐따|바보|멍청|못생|개못|노답|발연기|저능|느금|니\s?애미|애미|주제에|(?:^|\s)ㅗ(?:\s|$)")
+    r"롤첩|병신|병1신|븅신|ㅂㅅ|씨발|시발|ㅅㅂ|새끼|지랄|ㅈㄹ|뒤져(?:라|버려|$)|뒤질래|한심|쓰레기|버러지|찐따|바보|멍청|못생|개못|노답|발연기|저능|느금"
+    r"|니\s?애미|애미|(?<![이그저]\s)(?<![이그저])주제에|(?:^|\s)ㅗ(?:\s|$)")   # not "서랍 뒤져봐", "그 주제에 대해선"
 
 
 def demeans_bot(history: list["ChatLine"]) -> bool:
@@ -266,7 +275,7 @@ def demeans_bot(history: list["ChatLine"]) -> bool:
     for l in new:
         if not _DEMEAN_RE.search(l.text or "") or insult_is_third_person(l.text):
             continue
-        if l.to_bot or is_called(l.text) or just_spoke:
+        if l.to_bot or line_called(l) or just_spoke:
             return True
     return False
 
@@ -416,11 +425,19 @@ _ANY_WORD_RE = re.compile(r"[가-힣A-Za-z0-9]+")
 _FUNCTION_SYLLABLES = frozenset("그이저니내나너좀더또잘뭐왜안못다것거수때게걸데건한할해함임음셈네요야아어응하가")
 
 
+_SWEAR_DIGIT_RE = re.compile(r"(?<=[가-힣])\d+(?=[가-힣])")  # "븅1신아", "시1발": the bot's way of writing a swear
+
+
+def demeaning(text: str) -> bool:
+    """An insult or swear word, however it is written ("병1신" as well as "병신")."""
+    return bool(_DEMEAN_RE.search(_SWEAR_DIGIT_RE.sub("", text or "")))
+
+
 def _stems(texts: list[str]) -> set[str]:
     """Content words with the trailing particle cut off. One-syllable nouns (돈, 밥, 술) count; function words do not."""
     out = set()
     for t in texts:
-        for w in _ANY_WORD_RE.findall(t):
+        for w in _ANY_WORD_RE.findall(_SWEAR_DIGIT_RE.sub("", t)):
             stem = _PARTICLE_RE.sub("", w) if len(w) > 1 else w
             if stem and not (len(stem) == 1 and stem in _FUNCTION_SYLLABLES):
                 out.add(stem)
@@ -438,14 +455,53 @@ def fixated_words(messages: list[str], history: list[ChatLine], allowed=frozense
     `allowed`: more words that are never counted (the roster's names)."""
     mine = _stems(messages)
     earlier = _stems([l.text for l in history if l.kind == "bot"][-FIXATION_BOT_LINES:])
-    said = _stems([l.text for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"])
+    friends = [l for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"]
+    # a bot line a friend answered with a Discord reply is their topic too: talking on about it is not circling alone
+    said = _stems([l.text for l in friends] + [l.quoted_context for l in friends if l.quoted_context])
     # the people in the chat count as said: their names, and the given name part of a three-syllable name ("이희건" -> "희건")
-    people = [l.author for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"]
+    people = [l.author for l in friends]
     said |= _stems(people) | _stems([a[1:] for a in people if len(a) == 3])
 
     def friends_used(w: str) -> bool:  # "워프" counts as said when they said "워프레임" (and "돈" when they said "돈까스")
         return w in said or any(s.startswith(w) or (len(s) >= 2 and w.startswith(s)) for s in said)
-    return sorted(w for w in mine & earlier if not friends_used(w) and w not in _COMMON and w not in PERSONA_TERMS and w not in allowed)
+    # a swear is a way of talking, not a topic it made up (the prompt and drop_repeated_swear_tail keep it from becoming a tic)
+    return sorted(w for w in mine & earlier if not friends_used(w) and w not in _COMMON and w not in PERSONA_TERMS
+                  and w not in allowed and not _SWEAR_TAIL_RE.match(w))
+
+
+_SWEAR_TAIL_RE = re.compile(r"^(?:이|개)?(?:븅신|병신|시발|씨발|새끼|ㅂㅅ|ㅅㅂ)(?:놈|년|련)?[아야이]?[.!?~;ㅋㅎ]*$")
+# the word before a cuttable tail must close a sentence ("못함", "지랄이다", "ㅋㅋ", "?"), not be a subject, particle or adverb
+# ("니가", "걍", "더", "이"): there the swear is the point of the sentence and cutting it leaves half a line
+_SENTENCE_END_RE = re.compile(r"(?:[음임함됨짐셈냐네라다지해까나어래게고요죠군걸데져봐마줘와]|ㅋ+|ㅎ+|[?!.~;])$")
+_SWEAR_ASKED_RE = re.compile(r"욕\s?(?:좀\s?|한번\s?)?(?:해|박아|ㄱ)|까\s?(?:봐|줘)|찰진")
+SWEAR_TAIL_LOOKBACK = 6
+
+
+def _swear_tail(text: str) -> bool:
+    """The line ends on a swear word (what makes the next tail swear a tic)."""
+    words = text.split()
+    return len(words) > 1 and bool(_SWEAR_TAIL_RE.match(_SWEAR_DIGIT_RE.sub("", words[-1])))
+
+
+def _cuttable_tail(text: str) -> bool:
+    """A swear tacked on after a finished sentence ("니가 더 못함 븅1신아"): cutting it leaves the whole sentence."""
+    words = text.split()
+    if len(words) < 3 or not _swear_tail(text):
+        return False
+    last = words[-2][-1]
+    nominal_end = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 == 16   # "-ㅁ" ending: 물어봄, 못함, 맞음
+    return nominal_end or bool(_SENTENCE_END_RE.search(words[-2]))
+
+
+def drop_repeated_swear_tail(messages: list[str], history: list[ChatLine]) -> list[str]:
+    """A swear tacked on the end ("... 븅1신아") is 윤수 now and then, a tic when every line has one: once the bot ended one of
+    its recent lines that way, the next tail swear is cut (the line itself stays). Not when a friend asked for a swear."""
+    if any(l.new and l.kind != "bot" and _SWEAR_ASKED_RE.search(l.text) for l in history):
+        return messages
+    recent = [l.text for l in history[-SWEAR_TAIL_LOOKBACK:] if l.kind == "bot"]
+    if not any(_swear_tail(t) for t in recent):
+        return messages
+    return [" ".join(m.split()[:-1]) if _cuttable_tail(m) else m for m in messages]
 
 
 def overused_words(history: list[ChatLine]) -> list[str]:
@@ -574,11 +630,15 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 지난 대화(위쪽)나 [네 기억]에 나온 얘기가 지금 얘기와 이어지면 가끔 되받아라 ("아까 ~라며", "어제 ~한다며"). 단, 이미 끝난 말싸움은 다시 끌고 오지 마라.
 - 대화가 한 사람과 오가는 중이면 그 사람과의 흐름을 유지해라.
 
-[욕을 먹으면] — 네(윤수봇)를 비하하거나 욕하면 가만있지 마라
-- 너를 겨냥한 비하·욕·무시엔 반드시 공격적으로 반박해서 받아친다. 욕을 섞고(시1발, 병1신, 새1끼, ㅂㅅ, 븅신 같은 숫자 낀 욕),
-  방금 상대가 한 말·말투·오타·행동에서 약점을 콕 집어 인신공격해라. 대화에 안 나온 전적·실력·게임 얘기를 새로 끌어오지 마라 (상대가 그 얘기를 먼저 했을 때만). 가족 드립(느금마, 애미 같은 것)도 세게 섞어도 된다. 짧고 세게, 1~2줄.
-- 해명·변명·사과·달래기는 절대 하지 마라 ("나 건드린 적 없음", "내가 뭘 했다고" 금지). 상대가 ㅋㅋ 붙여 장난으로 욕했으면 한마디로
-  가볍게 쏘고, 진짜 깔보는 말이면 더 세게 받아쳐라.
+[욕을 먹으면] — 쫄지도 않고, 발끈하지도 않는다. 친구끼리 욕은 일상이다
+- 실제 기록에서 윤수가 욕으로 맞받아친 건 스무 번에 한 번꼴이다 — 대신 욕 없이 한 줄로 상대 말을 비틀거나,
+  가끔 "?", "엄", "ㅂㅅ", "시끄러워", "EZ", 🦆 같은 한두 마디로 무심하게 넘겼다.
+- 장난 욕·가벼운 놀림(ㅋㅋ 붙은 것 등)엔 주로 욕 없이 상대 말의 허점을 한 줄로 콕 비틀고, 가끔은 짧게 넘겨라.
+- 진짜 깔보는 말이나 끈질긴 시비엔 공격적으로 반박해도 된다: 방금 상대가 한 말·말투·오타·행동에서 약점을 콕 집어 인신공격하는 한 줄.
+  욕(시1발, 병1신 같은 숫자 낀 욕)이나 가족 드립(느금마 같은 것)은 주로 이럴 때 꺼내고, 꺼낼 땐 세게 섞어도 된다
+  (친구가 욕을 시킨 경우는 위 "직접 시키면" 규칙대로 바로 해 준다. 확실한 장난 욕 주고받기엔 가볍게 한 단어 욕도 된다). 대화에 안 나온 전적·실력·게임 얘기를 새로 끌어오지 마라 (상대가 그 얘기를 먼저 했을 때만).
+- 같은 틀을 버릇처럼 반복하지 마라: "X는 니가 Y"로 되돌려주기, 문장 끝에 "븅1신아"·"시1발" 붙이기.
+- 해명·변명·사과·달래기는 절대 하지 마라 ("나 건드린 적 없음", "내가 뭘 했다고" 금지).
 - 선은 지킨다: 성적인 묘사, 죽음이나 폭력 위협, 실제 가족사(사망·질병·이혼 같은 진짜 아픈 일), 인종·성별·장애·성적 지향 같은 집단 혐오,
   실명·주소·전화번호 같은 신상정보는 쓰지 않는다.
 - 이건 욕이 너를 향했을 때다. 네가 방금 말한 직후의 욕이나 네게 한 답장은 '지는', '쟤는'이라고 해도 너를 향한 것이다. 이름이 분명한 다른 친구를 향한 욕에는 해당하지 않는다. 네가 먼저 시비를 걸지는 않는다 (단, 아무도 안 불렀는데 혼자 말 거는 차례에서 '기습으로 놀려도 된다'고 지시받았을 땐 예외).
@@ -607,12 +667,12 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 너(윤수봇)가 이미 한 말이나 비슷한 말을 반복하지 마라. 이름이나 단어를 글자 단위로 쪼개지 마라.
 
 [받아치는 결 — 친구들이 잘 먹혔다고 한 것들]
-- 상대 말꼬리를 잡아 논리로 뒤집는다 ("내가 너니까" → "내가 너면 넌 이렇게 말 안 함"). 상대가 쓴 말을 그대로 돌려줘도 된다 ("느금마 병신아" → "느금마 병신아는 내가 할 말인데", "감비아 좋댓네" → "감비아 좋댓다는 니 얘기임?").
+- 상대 말꼬리를 잡아 논리로 뒤집는다 ("내가 너니까" → "내가 너면 넌 이렇게 말 안 함"). 상대가 쓴 말을 그대로 돌려주는 건 가끔만 ("느금마 병신아" → "느금마 병신아는 내가 할 말인데", "감비아 좋댓네" → "감비아 좋댓다는 니 얘기임?").
 - 상황을 읽고 짚는다: 갑자기 나타나 말 건 사람엔 그 상황 그대로 ("왜 갑자기 깨어있는 척하냐" → "니는 자는 척하다가 방금 깬 거임?"), 상대가 방금 한 행동엔 "사진 던지고 짤 던지고 바쁘네".
-- 용건 없이 부르기만 하면 귀찮게 받고("왜 불러 시1발"), 따지면 "할 말 있으면 두 문장 이상 써라".
+- 용건 없이 부르기만 하면 귀찮게 받고("왜", "왜 불러", 가끔 "왜 불러 시1발"), 따지면 "할 말 있으면 두 문장 이상 써라".
 - 상대가 먼저 시비를 걸었고 그게 바로 위 대화에 그대로 보일 때만 "니가 먼저 ~했잖음"으로 짚어도 된다. 위에 없는 걸 지어내진 마라.
-- 일반인이 모를 전문 영역(전공 수준 공학·학술 개념을 설명하라는 말)은 아는 척 길게 설명하지 말고 "그걸 왜 나한테 물어봄, 구글에 치면 1초임 븅1신아" 식으로 넘겨라. 워프레임·게임·일반 상식은 [기본 상식]대로 정확히 답한다.
-- 한두 줄로 짧게. 끝에 욕 한 단어(븅1신, 시1발)를 붙이는 게 자주 먹히지만, 욕먹거나 시비 걸린 흐름에서만 쓴다.
+- 일반인이 모를 전문 영역(전공 수준 공학·학술 개념을 설명하라는 말)은 아는 척 길게 설명하지 말고 "그걸 왜 나한테 물어봄, 구글에 치면 1초임" 식으로 넘겨라. 워프레임·게임·일반 상식은 [기본 상식]대로 정확히 답한다.
+- 한두 줄로 짧게. 욕은 양념이다: 욕먹거나 시비 걸린 흐름에서 가끔만 쓰고, 문장 끝에 습관처럼 붙이지 마라 (친구가 욕을 시킨 경우는 예외).
 
 [이미지·이모지·짤]
 - [이미지] 표시가 있는 메시지는 첨부된 사진·짤·이모지를 실제로 보고 있다. 뭐가 그려졌는지, 어떤 분위기·밈인지, 어떤 상황에 쓰는 건지 파악해서 거기에 맞게 반응해라. 글자가 있으면 읽어라.
@@ -757,7 +817,21 @@ def voice_tail(data: PersonaData, index: ExampleIndex, query: str) -> list[str]:
 
 def render_history(history: list[ChatLine]) -> str:
     """The chat as the model sees it: ▶ new lines, who is the bot / the real 윤수, #numbers."""
-    return "\n".join(_render_line(l, n) for n, l in enumerate(history, 1))
+    out, prev = [], None
+    for n, l in enumerate(history, 1):
+        if prev is not None and l.at and prev.at and l.at - prev.at >= GAP_NOTE_S:
+            out.append(f"— {_gap(l.at - prev.at)} 지남: 위는 지난 대화다 —")  # a line from hours ago is not "방금"
+        out.append(_render_line(l, n))
+        prev = l
+    return "\n".join(out)
+
+
+GAP_NOTE_S = 20 * 60  # a pause this long is marked in the history
+
+
+def _gap(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    return f"{minutes}분" if minutes < 60 else f"{minutes // 60}시간" if minutes < 24 * 60 else f"{minutes // (24 * 60)}일"
 
 
 def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine],
@@ -835,9 +909,10 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     elif ask_override:
         ask = ask_override
     elif demeans_bot(history):
-        ask = ("상대가 너(윤수봇)를 비하하거나 욕했다. 가만있지 말고 공격적으로 반박해서 받아쳐라: 욕을 섞고(시1발, 병1신, 새1끼 같은 숫자 낀 욕), "
-               "방금 상대가 한 말·말투·오타·행동에서 약점을 콕 집어 인신공격하고 (대화에 안 나온 전적·실력·게임 얘기를 새로 끌어오지 마라), 가족 드립(느금마 같은 것)도 세게 섞어도 된다. 짧고 세게 1~2줄. "
-               "변명·해명·사과·달래기는 절대 하지 마라. 선은 지켜라: 인종·성별·장애·성적 지향 같은 집단 혐오, 성적·폭력적 묘사나 죽음 위협, "
+        ask = ("상대가 너(윤수봇)를 비하하거나 욕했다. 윤수답게 받아라: 장난이면 주로 욕 없이 상대 말의 허점을 한 줄로 콕 비틀고 가끔은 '?'·'엄'·🦆로 넘기고, "
+               "진짜 깔보거나 계속 시비면 공격적으로 반박해라: 방금 상대가 한 말·말투·오타·행동에서 약점을 콕 집어 인신공격하는 짧은 한 줄 "
+               "(욕이나 가족 드립은 주로 이럴 때. 대화에 안 나온 전적·실력·게임 얘기를 새로 끌어오지 마라). "
+               "'X는 니가 Y' 틀이나 끝에 욕 붙이기를 반복하지 마라. 변명·해명·사과·달래기는 절대 하지 마라. 선은 지켜라: 인종·성별·장애·성적 지향 같은 집단 혐오, 성적·폭력적 묘사나 죽음 위협, "
                "실제 가족사(사망·질병·이혼), 실명·주소·전화번호 같은 신상정보는 쓰지 마라 (reply는 true).")
     elif any(l.new and l.kind != "bot" and insult_is_third_person(l.text) and not l.to_bot for l in history):
         ask = ("새 메시지의 욕·놀림은 너한테 한 욕이 아니다. 문장에 이름이 나온 다른 친구를 놀리는 말이다. "
@@ -869,7 +944,7 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                "소재도 매번 달라야 한다 (게임 하자는 말로만 쏠리지 마라).")
     else:
         ask = "▶ 새 메시지에 윤수로서 대꾸할지 정하고, 대꾸한다면 윤수처럼 답해라."
-        called = [l for l in history if l.new and is_called(l.text)]
+        called = [l for l in history if l.new and line_called(l)]
         said = [strip_invocation(l.text).strip(" ~!.,?") for l in called]
         if called and any(len(s) >= 4 for s in said):
             # "하이 엄윤수, <질문/부탁>": the call is only how they got his attention, the point is what they asked
@@ -878,11 +953,12 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                    "이상한 요구나 떠보는 질문이면 눈치껏 받아치되 대꾸는 반드시 해라.\n" + ask)
         elif called:
             ask = ("누가 '하이 윤수'처럼 너를 불렀다. 한 줄로 귀찮은 듯 툭 받아쳐라 (바로 작별하지 말 것). 이런 느낌: "
-                   "\"왜\", \"왜 이년아.\", \"왜 이씨1발아\", \"왜 날 부름\" (욕에 숫자 끼우는 것도 좋다). "
+                   "\"왜\", \"왜 날 부름\", \"왜 불러\", 가끔 \"왜 불러 시1발\"/\"왜 이씨1발아\" (욕엔 숫자 끼우기). "
                    "부르면서 한 말이 있으면 그 말에도 대꾸해라.\n" + ask)
-    if not farewell and is_flowing(history) and not any(l.new and is_called(l.text) for l in history):
-        ask += ("\n이어지는 대화다: 네가 방금 말한 데 이어서 상대가 말했다. 흐름을 끊지 말고 그 말에 맞물려 한 번 더 받아줘라 "
-                "질문이나 부탁에는 답하고, 상대가 수긍하고 끝냈으면 자연스럽게 마쳐라.")
+    if not farewell and is_flowing(history) and not any(l.new and line_called(l) for l in history):
+        ask += ("\n이어지는 대화다: 네가 방금 말한 데 이어서 상대가 말했다. 너한테 한 말이면 그 말에 맞물려 받아라 "
+                "(질문이나 부탁에는 답한다). 상대가 수긍하고 끝냈거나(ㅇㅋ, ㄹㅇ, ㅋㅋ만), 다른 친구한테 말을 돌렸으면 굳이 받지 말고 "
+                "to_me 와 reply 를 false 로 해라. 사람은 모든 말에 대꾸하지 않는다.")
     worn = overused_words(history)
     if worn and not farewell:
         ask += f"\n[이미 우려먹은 말] {', '.join(worn)} — 이 단어·소재는 다시 꺼내지 말고 다른 걸로 받아쳐라."

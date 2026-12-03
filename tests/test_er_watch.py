@@ -242,3 +242,17 @@ def test_the_bold_tag_says_iteori_and_is_never_a_slave():
     outs = run("희건이 5연패 ㅋㅋ **이터 노예 대 희 건**")                               # the model falls back to 노예 anyway
     assert outs and not any("노예" in o for _, o in outs)
     assert all((f"**{h} 대 희 건**" if h != "수식 없이" else "**대 희 건**") in o for h, o in outs)
+
+
+def test_an_event_nobody_is_awake_for_is_settled_without_a_cooldown(tmp_path):
+    client, w = setup(tmp_path)
+    client.games["희건이"] = [raw(5, 1), raw(4, 1)]
+    w.check()
+    client.games["희건이"] = [raw(8, 7), raw(7, 6), raw(6, 8), raw(5, 1), raw(4, 1)]
+    [event] = w.check()
+    w.skip(event)                                                                     # the chat was asleep: nothing posted
+    assert w.check() == []                                                            # it does not come back every scan
+    client.games["철수맨"] = [raw(5, 1), raw(4, 1)]
+    w.check()
+    client.games["철수맨"] = [raw(8, 7), raw(7, 6), raw(6, 8), raw(5, 1), raw(4, 1)]
+    assert [e.nickname for e in w.check()] == ["철수맨"]                               # and no cooldown started for anyone

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (allowed_emojis, demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
+from bot.persona import (allowed_emojis, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail, is_flowing)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -198,6 +198,15 @@ _CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
 _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
 
 
+def _bot_spoke_last(history: list[ChatLine]) -> bool:
+    """The new talk opens right after the bot's own line, from the person it was answering: theirs to continue."""
+    first = next((i for i, l in enumerate(history) if l.new and l.kind != "bot"), None)
+    if not first or history[first - 1].kind != "bot":
+        return False
+    partner = recent_reply_partner_id(history)
+    return partner is not None and history[first].author_id == partner
+
+
 def _emoji_tokens(text: str) -> list[str]:
     return _CUSTOM_EMOJI_RE.findall(text) + _EMOJI_RE.findall(text)
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
@@ -259,11 +268,17 @@ _STICKER_ASK_RE = re.compile(r"(?:스티커|이모티콘|콘(?!서트|텐츠|크
 _STICKER_VERB_RE = re.compile(r"(?:달아|붙여|보내|써|쓰|올려|날려|줘|주라|줄래|해라)")
 
 
+# "잘자콘 달아주지마", "보내지마", "이모티콘 그만 보내", "안 보내도 됨" — tied to the sticker verb, so "무시하지마 잘자콘 달아줘" is still a
+# request, and "왜 안 달아줌" / "안 달아줌?" is hurrying it up
+_STICKER_NEG_RE = re.compile(r"(?:달아|붙여|보내|올려|써|날려)\s*(?:주|드리)?\s*지\s*(?:마|말)|(?:달|보내|붙이|올리|쓰)지\s*(?:마|말)"
+                             r"|그만\s*(?:보내|달아|붙여|써|올려)|(?<!왜\s)(?<!왜)안\s*(?:달아|보내|붙여)(?![^?]*\?)")
+
+
 def sticker_request(history: list[ChatLine]) -> str | None:
     """The text of a friend's message asking the bot to send a sticker ("윤수봇 잘자콘 달아줘"), else None."""
     for l in reversed([l for l in history if l.new and l.kind != "bot"]):
         t = _STICKER_ONLY_RE.sub("", l.text or "")
-        if t.strip() and _STICKER_ASK_RE.search(t) and _STICKER_VERB_RE.search(t):
+        if t.strip() and _STICKER_ASK_RE.search(t) and _STICKER_VERB_RE.search(t) and not _STICKER_NEG_RE.search(t):
             return t
     return None
 
@@ -327,13 +342,9 @@ class Responder:
             return None
         if url and url in self._data.gifs:
             return url
-        fit = pick_gif(self._data.gifs, retrieval_query(history), self._rng)
-        if fit:
-            return fit
-        # the roll hit but nothing fits by wording (and the model, told not to force one, picked none): the setting is the real
-        # rate, so a favourite goes out anyway instead of the roll being silently wasted
-        gifs = list(self._data.gifs.values())
-        return self._rng.choices(gifs, weights=[g.get("count", 1) for g in gifs])[0]["url"]
+        # the model picked none: only one that fits by wording. (A random favourite sent anyway was mostly off-topic and read
+        # as "this bot doesn't get the context".)
+        return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
 
     def _reaction(self, emoji: str | None) -> str | None:
         """Probability-gated reaction; mostly 🦆 (his top emoji), otherwise the model's pick if it is one of his."""
@@ -373,11 +384,11 @@ class Responder:
             if self._rng.random() >= float(s.get("sticker_reply_probability", 0.5)):
                 return None
             return name if name in names else self._rng.choice(names)  # the model has no pick: any one answers a sticker
-        # the probability is the real chance: the roll comes first, and the model's pick (if valid) only chooses WHICH sticker.
-        # (Gating on the model's pick made the effective rate far below the setting, as the prompt tells it to leave this empty.)
-        if self._rng.random() >= float(s.get("sticker_probability", 0.15)):
+        # only a sticker the model chose for this moment: a random one replacing what it said was the most out-of-place thing
+        # it did. The probability is the chance that a chosen sticker really goes out.
+        if name not in names or self._rng.random() >= float(s.get("sticker_probability", 0.15)):
             return None
-        return name if name in names else self._rng.choice(names)
+        return name
 
     def _clean_messages(self, raw: list[str]) -> tuple[list[str], str | None]:
         """Drop links (returned for the GIF check), keep 🦆 only as its own message, honour the emoji switch,
@@ -390,6 +401,7 @@ class Responder:
             for url in _URL_RE.findall(m):
                 found_url = found_url or url
             m = _URL_RE.sub("", m).strip()
+            m = m.replace("진짜윤수", "본체")  # the history's label for the real one; friends call him 본체 (우윤수 is the bot's name too)
             if m != _DUCK:
                 m = " ".join(m.replace(_DUCK, " ").split())
             if not emoji_on:
@@ -420,7 +432,7 @@ class Responder:
 
     def respond(self, history: list[ChatLine]) -> Outcome:
         new = [l for l in history if l.new and l.kind != "bot"]
-        if new and all(refers_to_real(l.text) and not l.to_bot and not is_called(l.text) for l in new):
+        if new and all(refers_to_real(l.text) and not l.to_bot and not line_called(l) for l in new):
             return Outcome([], None, False)  # people talking about the real 윤수, not to the bot
         if (self._data.settings.get("sticker_enabled", True) and getattr(self._data, "sticker_names", None)
                 and sticker_request(history) is not None and self._rng.random() < STICKER_REFUSAL_CHANCE):
@@ -433,10 +445,11 @@ class Responder:
         if r is None:
             self.stats["fallbacks"] += 1
             return Outcome([self._rng.choice(self._data.short_replies)], None, False)
-        addressed = any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) for l in history)
-        if r.to_me is False and not addressed and not is_flowing(history):
+        addressed = any(l.new and l.kind != "bot" and (l.to_bot or line_called(l)) for l in history)
+        if r.to_me is False and not addressed and not (is_flowing(history) and _bot_spoke_last(history)):
             # the model itself read it as friends talking among themselves, and nobody called the bot or answered it: a real
-            # friend does not butt in. At most an emoji reaction. (The person the bot just replied to talking on is not that.)
+            # friend does not butt in. At most an emoji reaction. Only the partner's line right after the bot's own is taken as
+            # an answer to it whatever the model thought; once others spoke in between, the model's "not to me" stands.
             self.stats["stayed_out"] = self.stats.get("stayed_out", 0) + 1
             last = next((l.text for l in reversed(history) if l.new and l.kind != "bot"), "")
             log.info("staying out: friends talking among themselves (%s) | last: %s", (r.situation or "")[:70], last[:60])
@@ -449,7 +462,7 @@ class Responder:
                 sticker = self._sticker(r.sticker, history)
                 if sticker:
                     return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
-            aimed = any(l.new and l.kind != "bot" and (l.to_bot or is_called(l.text)) for l in history)  # called by name counts too
+            aimed = any(l.new and l.kind != "bot" and (l.to_bot or line_called(l)) for l in history)  # called by name counts too
             if aimed and self._data.settings.get("emoji_enabled", True):
                 # said to the bot but nothing worth saying back: 윤수's lone 🦆 instead of silence
                 return Outcome([_DUCK], None, False, self._reply_target(r, history), None, r.learn)
@@ -495,7 +508,7 @@ class Responder:
             messages = on_topic or original_on_topic or [self._short_reaction(history)]
         if denies_warframe(messages):  # it insisted: the wrong line never goes out
             messages = [m for m in messages if not denies_warframe([m])] or [self._short_reaction(history)]
-        messages = thin_out_names(messages, history)
+        messages = [m for m in drop_repeated_swear_tail(thin_out_names(messages, history), history) if m]
         if len(messages) > 1 and self._rng.random() < float(self._data.settings.get("burst_trim", 0.0)):
             messages = messages[:1]  # he sends ~1.5 lines a time; a made-up second line is where the nonsense creeps in
         sticker = self._sticker(r.sticker, history)

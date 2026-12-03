@@ -20,7 +20,7 @@ def chat_is_alive(humans_since_bot: int, newest_human_age_s: float | None) -> bo
     return humans_since_bot >= MIN_HUMAN_SINCE and newest_human_age_s is not None and newest_human_age_s <= ACTIVE_WITHIN_S
 FIRST_DELAY_S = (30 * 60, 120 * 60)  # after a restart, don't pop up right away
 QUIET_HOURS = (1, 9)                # 01:00~09:00 KST: nobody gets pinged
-KIND_WEIGHTS = {"duck": 0.30, "eom": 0.22, "gif": 0.18, "line": 0.18, "sticker": 0.12}
+KIND_WEIGHTS = {"duck": 0.32, "eom": 0.24, "gif": 0.20, "line": 0.20, "sticker": 0.04}  # a random sticker out of nowhere drew "뭐가 조은데": rare now
 EOM_LINES = ("엄", "엄준", "엄준식", "랄준", "식준", "엄준엄")
 
 

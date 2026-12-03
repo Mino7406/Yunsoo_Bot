@@ -54,9 +54,9 @@ def test_burst_one_batch():
 def test_timeout_range():
     c, s = make()
     s.on_human_message(1, invoked=True)
-    c.t = 299
+    c.t = 479
     assert not s.is_expired()
-    c.t = 600
+    c.t = 900
     assert s.is_expired()
 
 

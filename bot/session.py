@@ -10,7 +10,7 @@ class ChannelSession:
                  debounce_s: float = 2.0,
                  max_wait_s: float = 8.0,
                  reply_gap_s: float = 3.5,
-                 timeout_range: tuple[float, float] = (300.0, 600.0)):
+                 timeout_range: tuple[float, float] = (480.0, 900.0)):
         self._clock = clock
         self._rng = rng or random.Random()
         self._debounce = debounce_s
