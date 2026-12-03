@@ -65,6 +65,7 @@ class PersonaData:
     settings: dict = field(default_factory=dict)
     disliked: list[str] = field(default_factory=list)  # bot replies friends gave 👎
     emojis: list[dict] = field(default_factory=list)  # 윤수's frequent emojis [{"emoji", "count"}]
+    server_emojis: list[dict] = field(default_factory=list)  # the server's Irem emojis [{"emoji", "caption"}] (filled once logged in)
     people: People = field(default_factory=lambda: People([]))
     facts: list[str] = field(default_factory=list)  # corrections/facts friends taught the bot
     sticker_names: list[str] = field(default_factory=list)  # the server's own stickers the bot may send (filled in once it is logged in)
@@ -386,6 +387,11 @@ def emoji_only_turn(history: list["ChatLine"]) -> bool:
     return bool(new) and all(is_emoji_only(l.text) for l in new)
 
 
+def allowed_emojis(data: "PersonaData") -> set[str]:
+    """Every emoji the bot may send or react with: 윤수's frequent ones and the server's Irem emojis."""
+    return {e["emoji"] for e in data.emojis} | {e["emoji"] for e in data.server_emojis}
+
+
 def _render_line(line: ChatLine, number: int) -> str:
     name = {"bot": "윤수봇(너)", "real_target": "진짜윤수"}.get(line.kind, line.author)
     to_bot = " →너" if line.to_bot else ""
@@ -526,7 +532,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 [출력 규칙]
 - JSON 하나만: {"situation": "답하기 전에 먼저 정리: 지금 무슨 얘기 중인지(앞 흐름 포함), 새 메시지가 바로 앞 누구의 어떤 말을 받은 건지(다른 친구 말에 대한 대답일 수 있다), 상대가 방금 너한테 원하는 게 뭔지(답·반응·맞장구), 욕·놀림의 대상이 누구인지(너인지 제3자인지, 너를 두고 한 평가인지), '이거/그거'가 가리키는 게 뭔지 한 줄(80자 안팎)", "to_me": 새 메시지가 너한테 한 말이거나 너와 이어지는 대화면 true, 친구들끼리 하는 말이면 false, "reply": true/false (to_me 가 false 면 반드시 false), "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
 - 길이는 내용에 맞춘다. 잡담·리액션엔 보통 한 줄(1개). 질문에 답하거나, 설명·의견·썰처럼 할 말이 진짜 있을 땐 사람이 채팅 치듯 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게 (문단·목록 금지).
-- reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지] 괄호 설명을 보고 골라라 (웃기면 💀, 어이없으면 ❓ 같은 식). 딱 맞는 게 없고 애매할 때만 🦆.
+- reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지]나 [서버 이렘 이모지]의 괄호 설명을 보고 골라라 (웃기면 💀나 웃는 이렘, 어이없으면 ❓, 표정이 딱 맞는 이렘이 있으면 그 이렘 같은 식). 매번 같은 걸 고르지 말고 돌려 써라. 딱 맞는 게 없고 애매할 때만 🦆.
 - gif: GIF 목록의 '쓰는 상황'이 지금 상대 말의 분위기와 진짜 맞을 때만. 억지로 끼우지 마라. 아니면 "".
   짤 하나가 말보다 나은 순간(어이없음, 현타, 민망함 등)이면 messages 를 빈 배열로 두고 gif만 보내도 된다.
 - 🦆 는 절대 문장 끝에 붙이지 마라. 쓸 거면 messages 에 "🦆" 하나만 단독 메시지로.
@@ -766,8 +772,13 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if data.settings.get("emoji_enabled", True) and data.emojis:
         shown = " ".join(e["emoji"] + (f"({EMOJI_HINTS[e['emoji']]})" if e["emoji"] in EMOJI_HINTS else "")
                          for e in data.emojis)
-        parts.append("[윤수가 자주 쓰는 이모지] — 이모지는 이 중에서만, 가끔 쓴다. 괄호는 쓰는 상황이니 지금 상황에 맞는 걸 골라라\n"
+        mine = "이 목록과 아래 [서버 이렘 이모지]" if data.server_emojis else "이 중"
+        parts.append(f"[윤수가 자주 쓰는 이모지] — 이모지는 {mine}에서만, 가끔 쓴다. 괄호는 쓰는 상황이니 지금 상황에 맞는 걸 골라라\n"
                      + shown)
+        if data.server_emojis:
+            parts.append("[서버 이렘 이모지] — 이 서버 친구들이 즐겨 쓰는 이렘 이모지. 표정이 지금 분위기에 딱 맞으면 위 이모지 대신 "
+                         "<...> 그대로 써라 (messages 에 단독으로, 또는 reaction 칸에). 괄호는 생김새와 쓰는 상황\n"
+                         + "\n".join(f"{e['emoji']}({e['caption']})" for e in data.server_emojis))
     else:
         parts.append("[이모지] 이모지는 쓰지 마라.")
     if not data.settings.get("stats_enabled", True):
@@ -844,7 +855,8 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                "맞는 한마디를 한다 (reply는 true).")
     elif emoji_only_turn(history):
         ask = ("그림의 표정·몸짓·스티커 이름과 직전 말을 함께 보고 상대의 기분을 읽어라. 그림을 설명하지 마라. "
-               "분위기에 맞는 이모지로 받아쳐라. 더 잘 맞으면 목록의 스티커나 GIF, 또는 친구에게 할 짧은 말 한 줄도 좋다. "
+               "분위기에 맞는 이모지로 받아쳐라. 이렘 이모지가 왔으면 표정이 맞는 이렘 이모지로 받는 것도 좋다. 방금 네가 보낸 이모지를 또 보내지 마라. "
+               "더 잘 맞으면 목록의 스티커나 GIF, 또는 친구에게 할 짧은 말 한 줄도 좋다. "
                "표정이나 직전 말에서 감정이 뚜렷하면 거기에 맞춰라. 가벼운 장난이나 애매한 리액션에는 가끔 윤수답게 🦆 하나만 툭 던져도 된다. 졸린 단서 없이 수면 이모지를 붙이지 마라. 맞는 짤이 없으면 말로 받아라. "
                "매체를 골라도 해당 설정에 따라 대신 보낼 수 있게 messages에 어울리는 한마디를 적어라.")
     elif unprompted:

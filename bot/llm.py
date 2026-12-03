@@ -295,7 +295,7 @@ class ClaudeProvider:
         return SearchAnswer(lines[:MAX_MESSAGES], source)
 
 
-    def describe_image(self, url: str) -> str:
+    def describe_image(self, url: str, prompt: str = CAPTION_PROMPT) -> str:
         """One short Korean caption for a photo/sticker/emoji/GIF preview, written into the chat history."""
         import anthropic
 
@@ -304,7 +304,7 @@ class ClaudeProvider:
                 model=self._model, max_tokens=512, output_config={"effort": "low"},
                 messages=[{"role": "user", "content": [
                     {"type": "image", "source": {"type": "url", "url": url}},
-                    {"type": "text", "text": CAPTION_PROMPT}]}],
+                    {"type": "text", "text": prompt}]}],
             )
         except anthropic.APIError:
             return ""

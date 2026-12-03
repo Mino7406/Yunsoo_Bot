@@ -23,6 +23,7 @@ from bot.llm import make_provider
 from bot import persona as persona_mod
 from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book
 from bot.responder import Outcome, Responder, is_bare_invocation
+from bot.server_emojis import ServerEmojis, emoji_id_of, wanted as wanted_server_emoji
 from bot.session import ChannelSession
 from bot.settings import is_admin, save_settings
 from bot.featureoff import off_reply
@@ -277,6 +278,7 @@ class YunsooBot(discord.Client):
         self.store = store
         self.facts: FactStore | None = None
         self._captions: dict[int, list[str]] = {}  # message id -> image captions (kept for later turns)
+        self.server_emojis: ServerEmojis | None = None  # captions of the server's Irem emojis (None = feature off)
         self._liked: set[int] = set()  # bot messages already learned from a like
         self._rng = random.Random()
         self.tree = app_commands.CommandTree(self)
@@ -758,6 +760,7 @@ class YunsooBot(discord.Client):
         if not self._synced:
             self._synced = True
             asyncio.create_task(self._fix_wuwa_cards())
+            asyncio.create_task(self._load_server_emojis())
             for guild in self.guilds:  # per-server sync shows the command right away
                 if guild.id in self.cfg.bot_channel_ids or any(c.id in self.cfg.bot_channel_ids for c in guild.channels):
                     try:
@@ -785,6 +788,27 @@ class YunsooBot(discord.Client):
                     names.append(s.name)
             log.info("stickers of %s: %d", guild.name, len(found))
         self.data.sticker_names = names[:40]
+
+    async def _load_server_emojis(self) -> None:
+        """The Irem emojis of the server(s) the bot talks in, each with a caption of its face (made once, then kept), so the
+        bot can answer with one that fits. The list goes into the prompt in one go, so the cached prompt changes only once."""
+        describe = getattr(self.responder._provider, "describe_image", None)
+        if self.server_emojis is None or describe is None:
+            return
+        found = [(e.id, str(e)) for guild in self.guilds
+                 if guild.id in self.cfg.bot_channel_ids or any(c.id in self.cfg.bot_channel_ids for c in guild.channels)
+                 for e in guild.emojis if wanted_server_emoji(e.name) and e.available]
+        try:
+            self.data.server_emojis = await asyncio.to_thread(self.server_emojis.refresh, found, describe)
+        except Exception:
+            log.exception("could not caption the server emojis")
+            return
+        log.info("server emojis: %d of %d captioned", len(self.data.server_emojis), len(found))
+
+    async def _caption(self, url: str, describe) -> str:
+        """An Irem emoji already captioned needs no new vision call."""
+        known = self.server_emojis.caption(emoji_id_of(url)) if self.server_emojis is not None else None
+        return known or await asyncio.to_thread(describe, url)
 
     async def _resume_conversations(self) -> None:
         """After a restart, pick up conversations that were going on, so it doesn't feel cut off."""
@@ -963,7 +987,7 @@ class YunsooBot(discord.Client):
                 urls = image_urls(m)[:MAX_CAPTIONS]
                 describe = getattr(self.responder._provider, "describe_image", None)
                 if urls and describe is not None:
-                    self._captions[m.id] = [await asyncio.to_thread(describe, u) for u in urls]
+                    self._captions[m.id] = [await self._caption(u, describe) for u in urls]
             if m.id in self._captions:
                 text = with_captions("" if text in ("[사진/파일]", "[GIF]", "[임베드]") else text, self._captions[m.id])
             line = to_chat_line(m.author.id, self._name(m.author), text, self.user.id, self.cfg.target_user_id)
@@ -2020,6 +2044,7 @@ def main() -> None:
     timeout = parse_timeout_range(os.getenv("SESSION_TIMEOUT_RANGE", ""))
     bot = YunsooBot(cfg, responder, lambda: ChannelSession(timeout_range=timeout), data, store)
     bot.facts = FactStore(cfg.persona_dir / "facts.json", blocklist=load_blocklist())
+    bot.server_emojis = ServerEmojis(cfg.persona_dir / "server_emojis.json")
     bot.er_players = ErPlayers.load(cfg.persona_dir / "er_players.json", data.people.names(), cfg.target_user_id,
                                     data.people.id_map())
     dak = DakClient()  # shared: one cache for the stat cards and the character takes

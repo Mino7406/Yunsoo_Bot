@@ -86,3 +86,85 @@ def test_a_gif_gets_an_emoji_back():
     r = responder(LLMReply(True, ["귀여운 고양이네 ㅋㅋ"], None, reaction="💀"))
     out = r.respond(hist("https://tenor.com/view/furret-pokemon-cute-gif-17963577"))
     assert out.messages == ["💀"]
+
+
+IREM = "<:Irem:1502738258197610587>"
+IREM_GIF = "<a:Irem_GIF:1561614474857816114>"
+
+
+def after_bot_said(said, text="<:cat:1> [이미지: 웃는 고양이]"):
+    return [ChatLine("철수", "<:cat:1>", "human", msg_id=1), ChatLine("윤수봇", said, "bot", msg_id=2),
+            ChatLine("철수", text, "human", new=True, msg_id=3)]
+
+
+def test_skull_is_still_sent_but_not_twice_in_a_row():
+    assert responder(LLMReply(True, ["💀"], None, reaction="💀")).respond(hist("😂")).messages == ["💀"]  # nothing recent
+    for seed in range(20):
+        r = responder(LLMReply(True, ["💀"], None, reaction="💀"))
+        r._rng = random.Random(seed)
+        assert r.respond(after_bot_said("💀")).messages == ["🦆"]   # it just sent 💀: the duck instead
+
+
+def test_a_repeat_falls_to_the_models_next_pick_and_never_to_the_same_emoji_in_words():
+    picks = set()
+    for seed in range(30):
+        r = responder(LLMReply(True, ["💀"], None, reaction=IREM))
+        r._data.server_emojis = [{"emoji": IREM, "caption": "눈물 글썽 — 억울할 때"}]
+        r._rng = random.Random(seed)
+        picks.add(r.respond(after_bot_said("💀")).messages[0])
+    assert picks == {IREM, "🦆"}
+    no_duck = responder(LLMReply(True, ["💀"], None, reaction="💀"))
+    assert no_duck.respond(after_bot_said("💀 🦆")).messages == []
+
+
+def test_the_duck_takes_some_emoji_answers_but_the_models_pick_wins_most():
+    out = []
+    for seed in range(200):
+        r = responder(LLMReply(True, ["💀"], None, reaction="💀"))
+        r._rng = random.Random(seed)
+        out.append(r.respond(hist("😂")).messages[0])
+    assert 0.1 < out.count("🦆") / len(out) < 0.35 and set(out) == {"💀", "🦆"}
+
+
+def test_server_irem_emojis_are_listed_with_captions_and_may_be_sent_or_reacted():
+    d = data()
+    d.emojis = [{"emoji": "🦆", "count": 700}]
+    d.server_emojis = [{"emoji": IREM, "caption": "눈물 글썽 — 억울할 때"}, {"emoji": IREM_GIF, "caption": "춤춤 — 신날 때"}]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), hist("ㅋㅋ"))
+    assert "[서버 이렘 이모지]" in system and f"{IREM}(눈물 글썽 — 억울할 때)" in system and IREM_GIF in system
+    sent = set()
+    for seed in range(20):
+        r = responder(LLMReply(True, [IREM_GIF], None))
+        r._data.server_emojis = d.server_emojis
+        r._rng = random.Random(seed)
+        sent.add(r.respond(hist(IREM + " [이미지: 웃는 이렘]")).messages[0])
+    assert sent == {IREM_GIF, "🦆"}
+    assert any(r._reaction(IREM) == IREM for _ in range(20))
+
+
+def test_without_server_emojis_the_prompt_has_no_irem_section():
+    d = data()
+    d.emojis = [{"emoji": "🦆", "count": 700}]
+    system, _ = build_prompt(d, ExampleIndex(d.examples), hist("ㅋㅋ"))
+    assert "[서버 이렘 이모지]\n" not in system and "이 중에서만" in system
+
+
+def test_server_emoji_captions_are_made_once_and_kept(tmp_path):
+    from bot.server_emojis import ServerEmojis, emoji_id_of, wanted
+
+    calls = []
+
+    def describe(url, prompt):
+        calls.append(url)
+        return "" if "222" in url else "  눈물 글썽 —   억울할 때 "
+
+    store = ServerEmojis(tmp_path / "server_emojis.json")
+    found = [(111, "<:Irem:111>"), (222, "<a:Irem_GIF:222>")]
+    assert store.refresh(found, describe) == [{"emoji": "<:Irem:111>", "caption": "눈물 글썽 — 억울할 때"}]
+    again = ServerEmojis(tmp_path / "server_emojis.json")
+    assert again.refresh(found, describe) == [{"emoji": "<:Irem:111>", "caption": "눈물 글썽 — 억울할 때"}]
+    assert calls.count("https://cdn.discordapp.com/emojis/111.png") == 1   # cached; the failed one is tried again
+    assert calls.count("https://cdn.discordapp.com/emojis/222.png") == 2
+    assert again.caption(emoji_id_of("https://cdn.discordapp.com/emojis/111.png")) == "눈물 글썽 — 억울할 때"
+    assert again.caption(None) is None and emoji_id_of("https://tenor.com/view/x") is None
+    assert wanted("Irem_GIF") and wanted("irem") and not wanted("PEPE")

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
+from bot.persona import (allowed_emojis, demeans_bot, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail, is_flowing)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -196,6 +196,10 @@ def _plain_chat_line(text: str) -> str:
 _DUCK = "🦆"
 _CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
 _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
+
+
+def _emoji_tokens(text: str) -> list[str]:
+    return _CUSTOM_EMOJI_RE.findall(text) + _EMOJI_RE.findall(text)
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 3
 MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
@@ -223,6 +227,8 @@ GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lin
 DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
 MIN_GIF_OVERLAP = 2
 DUCK_REACTION_SHARE = 0.25  # 🦆 is 윤수's top emoji, but a pick that fits the moment should usually win
+EMOJI_REPEAT_LINES = 10  # an emoji answer never repeats an emoji the bot sent within the last few lines (4× 💀 in a row)
+EMOJI_DUCK_SHARE = 0.2   # an emoji answer is 윤수's own 🦆 now and then, whatever the model picked
 
 
 @dataclass
@@ -332,7 +338,7 @@ class Responder:
     def _reaction(self, emoji: str | None) -> str | None:
         """Probability-gated reaction; mostly 🦆 (his top emoji), otherwise the model's pick if it is one of his."""
         s = self._data.settings
-        his = {e["emoji"] for e in self._data.emojis}
+        his = allowed_emojis(self._data)
         if not s.get("reaction_enabled") or self._rng.random() >= float(s.get("reaction_probability", 0)):
             return None
         valid = emoji if emoji in his else None
@@ -617,14 +623,29 @@ class Responder:
             if (not any(t.startswith("[네가 보낸 짤") or t.strip() in self._data.gifs for t in recent)
                     and self._rng.random() < float(settings.get(key, 0))):
                 return Outcome([], r.gif, False, target, learn=r.learn)
+        picks: list[str] = []
         if settings.get("emoji_enabled", True):
-            tokens = [t for m in r.messages for t in _CUSTOM_EMOJI_RE.findall(m) + _EMOJI_RE.findall(m)]
-            allowed = {e["emoji"] for e in self._data.emojis}
-            pick = next((t for t in tokens + [r.reaction] if t in allowed), None)
+            allowed = allowed_emojis(self._data)
+            picks = [t for t in [*(t for m in r.messages for t in _emoji_tokens(m)), r.reaction] if t in allowed]
+            pick = self._fresh_emoji(picks, history)
             if pick:
                 return Outcome([pick], None, False, target, learn=r.learn)
         words, _ = self._clean_messages(r.messages)
+        if picks:  # every emoji it chose was just sent: its words without them
+            words = [w for w in (" ".join(_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_RE.sub(" ", m)).split()) for m in words) if w]
         return Outcome(words[:1] if r.reply else [], None, False, target, learn=r.learn)
+
+    def _fresh_emoji(self, picks: list[str], history: list[ChatLine]) -> str | None:
+        """The model's first pick, unless the bot just sent it (the same emoji over and over reads as a stuck bot): then its
+        next pick, or 🦆. Now and then 🦆 anyway, 윤수's own favourite."""
+        if not picks:
+            return None
+        recent = {t for l in history[-EMOJI_REPEAT_LINES:] if l.kind == "bot" for t in _emoji_tokens(l.text)}
+        duck_ok = _DUCK in allowed_emojis(self._data) and _DUCK not in recent
+        fresh = [t for t in picks if t not in recent]
+        if fresh and fresh[0] != _DUCK and duck_ok and self._rng.random() < EMOJI_DUCK_SHARE:
+            return _DUCK
+        return fresh[0] if fresh else (_DUCK if duck_ok else None)
 
     def search_instead(self, history: list[ChatLine]) -> Outcome | None:
         """The chat model did not know (or asked what the friend meant): look it up on the web and answer from that. Returns
