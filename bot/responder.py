@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
-from bot.persona import (allowed_emojis, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
+from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail, is_flowing)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
@@ -355,6 +355,7 @@ class Responder:
         his = allowed_emojis(self._data)
         if not s.get("reaction_enabled") or self._rng.random() >= float(s.get("reaction_probability", 0)):
             return None
+        emoji = house_style(emoji) if emoji else emoji   # ❓ goes out as the 물음표 이렘
         valid = emoji if emoji in his else None
         if _DUCK in his and (valid is None or self._rng.random() < DUCK_REACTION_SHARE):
             return _DUCK
@@ -642,7 +643,8 @@ class Responder:
         picks: list[str] = []
         if settings.get("emoji_enabled", True):
             allowed = allowed_emojis(self._data)
-            picks = [t for t in [*(t for m in r.messages for t in _emoji_tokens(m)), r.reaction] if t in allowed]
+            picks = [house_style(t) for t in [*(t for m in r.messages for t in _emoji_tokens(m)), r.reaction] if t]
+            picks = [t for t in picks if t in allowed]
             pick = self._fresh_emoji(picks, history)
             if pick:
                 return Outcome([pick], None, False, target, learn=r.learn)
@@ -856,7 +858,7 @@ class Responder:
             intro
             + "- 본문에 '이터', '이터널 리턴' 같은 게임 이름은 쓰지 마라 (밑에 카드가 붙으니 무슨 게임인지 다 안다)." + NL
             + jab
-            + "- 이 말 밑에는 [카드에 나온 이 한 판] 카드 한 장이 붙는다. 그 한 판에 대한 평가만 해라. 연승·연패·티어 같은 흐름 얘기는 하지 마라 ([흐름 참고]는 말투 분위기만 참고). 카드를 보는 사람이 바로 고개를 끄덕일 만큼 직관적이어야 한다: 승패·등수·실험체·킬/데스·딜량 중 이 판에서 제일 분명한 점 하나를 쉬운 말로 짚어라 (예를 들어 2등으로 졌으면 '아깝게 졌다'는 점). 앞뒤가 모순되는 말('딜 덜 넣었는데 대단하다' 같은 것)과 무슨 뜻인지 모를 말은 금지. '평소보다' 비교는 [평소 대비]에 적힌 것만 쓰고 직접 계산해서 지어내지 마라. 눈에 띄는 점 후보: 등수, 실험체, 킬·데스, 딜량, MMR 변화 중에서, 특히 "
+            + "- 이 말 밑에는 [카드에 나온 이 한 판] 카드 한 장이 붙는다. 그 한 판에 대한 평가만 해라. 연승·연패·티어 같은 흐름 얘기는 하지 마라 ([흐름 참고]는 말투 분위기만 참고). 카드를 보는 사람이 바로 고개를 끄덕일 만큼 직관적이어야 한다: 승패·등수·실험체·킬/데스·딜량 중 이 판에서 제일 분명한 점 하나를 쉬운 말로 짚어라 (예를 들어 2등으로 졌으면 '아깝게 졌다'는 점). 앞뒤가 모순되는 말('딜 덜 넣었는데 대단하다' 같은 것)과 무슨 뜻인지 모를 말은 금지. '평소보다' 비교는 [평소 대비]에 적힌 것만 쓰고 직접 계산해서 지어내지 마라. 눈에 띄는 점 후보: 등수, 실험체, 킬·데스, 딜량, 랭크 RP 변화 중에서, 특히 "
             + ("네" if me else "이 친구") + " 최근 평균과 비교해 튀는 부분(평소보다 데스가 많다/딜이 적다/오랜만에 잘했다 등)이 있으면 그걸. 본문은 이 판의 결과(몇 등으로 이겼는지/졌는지)나 가장 분명한 점을 쉬운 말로 먼저 말하고, "
             + ("덧붙이는 말은" if me else "비꼬는 건") + " 그 뒤 한 번만. 사실 두세 개를 이어 붙이지 마라. 읽자마자 무슨 말인지 바로 이해돼야 한다." + NL
             + "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 뚝 자르거나 반문으로 끝내라. 보고서·설명문 금지. "

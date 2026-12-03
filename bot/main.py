@@ -21,7 +21,7 @@ from discord import app_commands
 from bot.learning import FactStore, LearnedStore, reaction_kind
 from bot.llm import make_provider
 from bot import persona as persona_mod
-from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book, demeans_bot, line_called
+from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book, demeans_bot, house_style, line_called
 from bot.responder import Outcome, Responder, is_bare_invocation
 from bot.server_emojis import ServerEmojis, emoji_id_of, wanted as wanted_server_emoji
 from bot.session import ChannelSession
@@ -493,6 +493,7 @@ class YunsooBot(discord.Client):
             log.info("ER watch: chat is asleep, no remark about %s", event.nickname)
             return False
         lines = await asyncio.to_thread(self.responder.watch_comment, event.name, event.nickname, event.kind, event.facts)
+        lines = [house_style(l) for l in lines or []]
         if not lines:
             log.info("ER watch: no remark written for %s (%s)", event.nickname, event.kind)
             return False
@@ -1068,7 +1069,7 @@ class YunsooBot(discord.Client):
         if files:
             await channel.send(files=[discord.File(io.BytesIO(data), filename=name) for name, data in files])
         usable = self._usable_emoji_ids()
-        texts = [t for t in (strip_unusable_emojis(m, usable) for m in outcome.messages) if t]
+        texts = [t for t in (strip_unusable_emojis(house_style(m), usable) for m in outcome.messages) if t]
         target = channel.get_partial_message(outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else None
         for i, (text, delay) in enumerate(zip(texts, split_delays(texts))):
             # '입력 중...' only once it is decided to speak (showing it and then staying silent looks like giving up)
@@ -1107,7 +1108,7 @@ class YunsooBot(discord.Client):
                 except Exception:
                     log.warning("could not send sticker %s", sticker_name, exc_info=True)
         self._friend_tracker.observe(channel.id, 0, "", "", time.time(), is_bot=True)  # the bot spoke: not friends-only talk now
-        reaction = getattr(outcome, "reaction", None)
+        reaction = house_style(getattr(outcome, "reaction", None) or "") or None
         if reaction and target is not None and strip_unusable_emojis(reaction, usable):
             try:
                 await target.add_reaction(reaction)

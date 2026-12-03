@@ -754,3 +754,13 @@ def test_the_real_one_is_called_the_server_word_for_him():
     r, _ = responder()
     messages, _ = r._clean_messages(["그건 진짜윤수한테 물어봐"])
     assert messages == ["그건 본체한테 물어봐"]
+
+
+def test_the_question_mark_is_always_the_irem_and_mmr_is_called_points():
+    from bot.persona import QUESTION_EMOJI, allowed_emojis, house_style
+    assert house_style("❓") == QUESTION_EMOJI and house_style("뭔 소리임 ❔") == f"뭔 소리임 {QUESTION_EMOJI}"
+    assert house_style("성준이 이리 최근 4판 MMR 182점 먹음") == "성준이 이리 최근 4판 점수 182점 먹음"
+    assert house_style("mmr 날림") == "점수 날림"
+    d = data()
+    d.emojis = [{"emoji": "❓", "count": 68}, {"emoji": "🦆", "count": 740}]
+    assert QUESTION_EMOJI in allowed_emojis(d) and "❓" not in allowed_emojis(d)

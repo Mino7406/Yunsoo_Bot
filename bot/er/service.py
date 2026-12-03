@@ -10,7 +10,8 @@ from bot.er import insight, render
 from bot.er.client import ErError
 from bot.er.official import OfficialClient
 from bot.er.watch import pick_game
-from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label)
+from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label,
+                          tier_text)
 
 PLAYTIME_DAYS = 7
 SEASON_SINCE = "2000-01-01T00:00:00.000+0900"  # "as far back as the pages go"
@@ -87,7 +88,7 @@ class ErService:
         self._assets.prefetch([pick], [])
         png = render.render_recent(nick, [pick], match_summary([pick]), self._assets, self._now(), limit=1, compact=True,
                                    level=pick.account_level, mmr=ladder["mmr"], ladder_rank=ladder["rank"],
-                                   tier_label=tier_label(ladder["mmr"], ladder["rank"]))
+                                   tier_label=tier_label(ladder["mmr"], ladder["rank"]), tier_text=tier_text(ladder["mmr"], ladder["rank"]))
         img = Image.open(io.BytesIO(png))
         out = io.BytesIO()
         img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS).save(out, "PNG", optimize=True)
@@ -154,7 +155,8 @@ class ErService:
             self._assets.prefetch(matches[:limit] + matches[:1], [])
             return render.render_recent(nick, matches, summary, self._assets, now, period=period, limit=limit,
                                         level=matches[0].account_level if matches else 0, mmr=ladder["mmr"], ladder_rank=ladder["rank"],
-                                        tier_label=tier_label(ladder["mmr"], ladder["rank"]))
+                                        tier_label=tier_label(ladder["mmr"], ladder["rank"]),
+                                        tier_text=tier_text(ladder["mmr"], ladder["rank"]))
         return self._finish("recent", nick, "\n".join(lines), "er_recent.png", draw, ready)
 
     def _season_games(self, nick: str) -> tuple[int, str, list[Match]]:
@@ -183,7 +185,7 @@ class ErService:
             return ErResult("season", nick, [], f"{nick}: 이번 시즌 기록이 하나도 없음")
         names = self._safe_names()
         chars = character_rows(games, sid, names)
-        rank_txt = (f"랭크 MMR {s.mmr} (랭킹 {s.ladder_rank:,}위){' ' + s.tier_label if s.tier_label else ''}" if s.ladder_rank
+        rank_txt = (f"랭크 {s.mmr:,} RP, 등급 {s.tier_text} (랭킹 {s.ladder_rank:,}위)" if s.ladder_rank
                     else "랭크 기록 없음")
         lines = [f"{nick} 이번 시즌({season_name}) 최근 {s.play}판 기준: {rank_txt}, "
                  f"승률 {s.win_rate * 100:.1f}% ({s.win}승), TOP3 {s.top3_rate * 100:.0f}%, 평균 {s.avg_rank:.1f}등, KDA {s.kda:.2f}, "

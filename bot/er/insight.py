@@ -44,10 +44,10 @@ def _mmr(matches: list[Match]) -> Point | None:
     worst = min(ranked, key=lambda m: m.mmr_gain)
     best = max(ranked, key=lambda m: m.mmr_gain)
     if total <= -40:
-        return Point("놀림", f"랭크 최근 {len(ranked)}판 MMR 합계 {total:+d}점 (제일 크게 잃은 판 {worst.mmr_gain:+d}, {worst.rank}등)",
+        return Point("놀림", f"랭크 최근 {len(ranked)}판 RP 합계 {total:+d} (제일 크게 잃은 판 {worst.mmr_gain:+d}, {worst.rank}등)",
                      2.0 + abs(total) / 40)
     if total >= 60:
-        return Point("칭찬", f"랭크 최근 {len(ranked)}판 MMR 합계 {total:+d}점 (제일 크게 먹은 판 {best.mmr_gain:+d}, {best.rank}등)",
+        return Point("칭찬", f"랭크 최근 {len(ranked)}판 RP 합계 {total:+d} (제일 크게 먹은 판 {best.mmr_gain:+d}, {best.rank}등)",
                      1.6 + total / 80)
     return None
 

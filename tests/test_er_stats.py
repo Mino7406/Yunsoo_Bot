@@ -112,3 +112,12 @@ def test_playtime_empty():
 def test_ranked_is_not_repeated_in_the_mode_list():
     s = season_summary(season_games(), 41)
     assert s.ranked is not None and [m.name for m in s.modes] == ["코발트"]
+
+
+def test_the_tier_is_told_from_the_rp_never_as_mmr():
+    from bot.er.stats import tier_text
+    assert tier_text(4612, 20000) == "플래티넘 2 · 312 RP"                        # what the game's own profile shows
+    assert tier_text(6000, 5000) == "다이아몬드 2 · 300 RP" and tier_text(6500, 4000) == "메테오라이트 · 100 RP"
+    assert tier_text(9193, 1) == "이터니티 · 1위" and tier_text(7000, 800) == "데미갓 · 800위"
+    assert tier_text(4999, 9) == "플래티넘 1 · 349 RP"                              # a high place without 미스릴 RP is no 이터니티
+    assert tier_text(0, 0) == ""

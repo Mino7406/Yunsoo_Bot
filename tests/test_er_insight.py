@@ -34,10 +34,10 @@ def test_a_win_streak_is_praise_and_two_in_a_row_is_nothing():
 
 def test_mmr_swing_is_summed_over_ranked_games_only_and_signed():
     losing = [game(rank=6, mmr=-30), game(rank=5, mmr=-25), game(rank=7, mmr=-40), game(rank=2, mmr=10), game(mode=6, mmr=999)]
-    pts = [p for p in insight.points(losing) if "MMR" in p.text]
-    assert pts and pts[0].tone == "놀림" and "-85점" in pts[0].text and "-40" in pts[0].text      # the cobalt game is ignored
+    pts = [p for p in insight.points(losing) if "RP 합계" in p.text]
+    assert pts and pts[0].tone == "놀림" and "-85 " in pts[0].text and "MMR" not in pts[0].text and "-40" in pts[0].text      # the cobalt game is ignored
     winning = [game(rank=1, mmr=40), game(rank=2, mmr=30), game(rank=1, mmr=35)]
-    assert [p for p in insight.points(winning) if "MMR" in p.text][0].tone == "칭찬"
+    assert [p for p in insight.points(winning) if "RP 합계" in p.text][0].tone == "칭찬"
     assert not [p for p in insight.points([game(mmr=5), game(mmr=-5), game(mmr=3)]) if "MMR" in p.text]   # small swings are not news
 
 

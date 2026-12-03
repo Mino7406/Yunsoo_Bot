@@ -122,6 +122,7 @@ class SeasonSummary:
     mmr: int = 0
     ladder_rank: int = 0        # place on the squad ladder, 0 = unranked
     tier_label: str = ""        # only 데미갓 / 이터니티 can be told from the rank alone; the official API has no tier names
+    tier_text: str = ""         # "플래티넘 2 · 312 RP" / "이터니티 · 123위", worked out from the RP
     play: int = 0
     win: int = 0
     win_rate: float = 0.0
@@ -137,14 +138,41 @@ class SeasonSummary:
 
 
 ETERNITY_RANK, DEMIGOD_RANK = 300, 1000
+# RP where each tier starts (the game's support page and wiki); 아이언..다이아몬드 split into 4 equal divisions, 4 up to 1
+TIER_FLOORS = (("아이언", 0), ("브론즈", 600), ("실버", 1400), ("골드", 2400), ("플래티넘", 3600), ("다이아몬드", 5000),
+               ("메테오라이트", 6400), ("미스릴", 6800))
+DIVIDED_TIERS = 6
 
 
 def tier_label(mmr: int, ladder_rank: int) -> str:
-    if not ladder_rank or not mmr:
+    """이터니티 / 데미갓: the top of the ladder among 미스릴 players (the only tiers the rank names), else ""."""
+    if not ladder_rank or mmr < TIER_FLOORS[-1][1]:
         return ""
     if ladder_rank <= ETERNITY_RANK:
         return "이터니티"
     return "데미갓" if ladder_rank <= DEMIGOD_RANK else ""
+
+
+def division_tier(rp: int) -> tuple[str, int]:
+    """("플래티넘 2", 312): the tier and division an RP total falls in, and how far into it."""
+    i = max(k for k, (_, floor) in enumerate(TIER_FLOORS) if rp >= floor)
+    name, floor = TIER_FLOORS[i]
+    if i >= DIVIDED_TIERS:
+        return name, rp - floor
+    step = (TIER_FLOORS[i + 1][1] - floor) // 4
+    div = min(3, (rp - floor) // step)
+    return f"{name} {4 - div}", rp - floor - div * step
+
+
+def tier_text(rp: int, ladder_rank: int) -> str:
+    """How the tier is shown: "플래티넘 2 · 312 RP", or "이터니티 · 123위" at the top of the ladder. Never "MMR"."""
+    if not rp:
+        return ""
+    apex = tier_label(rp, ladder_rank)
+    if apex:
+        return f"{apex} · {ladder_rank:,}위"
+    name, into = division_tier(rp)
+    return f"{name} · {into:,} RP"
 
 
 def _mode_line(mode_id: int, rows: list[Match]) -> ModeLine:
@@ -158,7 +186,8 @@ def season_summary(matches: list[Match], season_id: int, name: str = "", mmr: in
     if not rows:
         return None
     n = len(rows)
-    s = SeasonSummary(name or rows[0].nickname, rows[0].account_level, mmr, ladder_rank, tier_label(mmr, ladder_rank))
+    s = SeasonSummary(name or rows[0].nickname, rows[0].account_level, mmr, ladder_rank, tier_label(mmr, ladder_rank),
+                      tier_text(mmr, ladder_rank))
     s.play, s.win = n, sum(m.win for m in rows)
     s.win_rate = s.win / n
     s.top3_rate = sum(m.rank <= 3 for m in rows) / n

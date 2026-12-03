@@ -279,7 +279,7 @@ def _side_summary(c: Canvas, x: int, y: int, w: int, h: int, period: str, summar
 
 def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime,
                   period: str = "최근", limit: int = 4, level: int = 0, mmr: int = 0, ladder_rank: int = 0,
-                  tier_label: str = "", compact: bool = False) -> bytes:
+                  tier_label: str = "", compact: bool = False, tier_text: str = "") -> bytes:
     """compact: just the game cards (no side summary, no empty slots) - for a remark about one game."""
     rows = matches[:limit]
     width = COMPACT_W if compact else RECENT_W
@@ -288,16 +288,16 @@ def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets
     top = PAD if compact else HEAD_H                        # compact: no name plate, the game cards start at the margin
     c = Canvas(width, top + body - CARD_GAP + PAD)          # bottom margin = side margin
     chips = []
-    if tier_label:
-        chips.append((tier_label, "#111319", TIER_THEME.get(tier_label, PANEL2)))
+    if tier_text or tier_label:
+        chips.append((tier_text or tier_label, "#111319" if tier_label else SUB, TIER_THEME.get(tier_label, PANEL2)))
     stats = []
     if summary.n and compact:
-        stats = [("랭크 MMR", f"{mmr:,}", TIER_THEME.get(tier_label, INK))] if ladder_rank else []
+        stats = [("랭크 RP", f"{mmr:,}", TIER_THEME.get(tier_label, INK))] if ladder_rank else []
     elif summary.n:
         stats = [("최근 승률", f"{summary.win_rate * 100:.0f}%", WIN if summary.win_rate >= 0.5 else INK),
                  ("평균 순위", f"{summary.avg_rank:.1f}등", INK)]
         if ladder_rank:
-            stats.insert(0, ("랭크 MMR", f"{mmr:,}", TIER_THEME.get(tier_label, INK)))
+            stats.insert(0, ("랭크 RP", f"{mmr:,}", TIER_THEME.get(tier_label, INK)))
     avatar = assets.portrait(matches[0].character_id, matches[0].skin_code) if matches else None
     if not compact:
         _banner(c, name, chips, theme=TIER_THEME.get(tier_label, FRAME), avatar=avatar, stats=stats,
@@ -360,8 +360,8 @@ def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets, season
     height = HEAD_H + hero_h + (14 + row2_h if (modes or top) else 0) + PAD
     c = Canvas(width, height)
     chips = []
-    if s.tier_label:
-        chips.append((s.tier_label, "#111319", theme))
+    if s.tier_text or s.tier_label:
+        chips.append((s.tier_text or s.tier_label, "#111319" if s.tier_label else SUB, theme if s.tier_label else PANEL2))
     chips.append((f"최근 {s.play}판", MUTED, PANEL2))
     stats = [("전체 순위", f"{s.ladder_rank:,}위", theme if s.tier_label else INK)] if s.ladder_rank else []
     stats += [("승률", _pct(s.win_rate), WIN if s.win_rate >= 0.5 else INK)]
@@ -370,7 +370,7 @@ def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets, season
     y = HEAD_H
     c.rect((PAD, y, PAD + left_w, y + hero_h), PANEL, r=18)
     if s.ladder_rank:
-        _panel_title(c, PAD + 18, y + 16, "랭크 MMR")
+        _panel_title(c, PAD + 18, y + 16, "랭크 RP")
         c.text((PAD + 24, y + 84), f"{s.mmr:,}", 56, True, theme if s.tier_label else INK, "lm")
     else:
         _panel_title(c, PAD + 18, y + 16, f"{s.win}승 {s.play - s.win}패")
@@ -379,7 +379,7 @@ def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets, season
         up = s.mmr_series[-1] >= s.mmr_series[0]
         _sparkline(c, (PAD + 26, y + 124, PAD + left_w - 28, y + 168), s.mmr_series, WIN if up else LOSE)
         c.text((PAD + 24, y + 186), f"랭크 {len(s.mmr_series)}판", 15, False, MUTED, "lm")
-        c.text((PAD + left_w - 24, y + 186), f"{s.mmr_series[-1] - s.mmr_series[0]:+,} MMR", 17, True, WIN if up else LOSE, "rm")
+        c.text((PAD + left_w - 24, y + 186), f"{s.mmr_series[-1] - s.mmr_series[0]:+,} RP", 17, True, WIN if up else LOSE, "rm")
     gx = PAD + left_w + 14
     col_w = (width - PAD - gx - 2 * 14) / 3
     tiles = [("TOP3", _pct(s.top3_rate), INK), ("평균 순위", f"{s.avg_rank:.1f}등", INK),
