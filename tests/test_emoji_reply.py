@@ -105,7 +105,7 @@ def test_skull_is_still_sent_but_not_twice_in_a_row():
         assert r.respond(after_bot_said("💀")).messages == ["🦆"]   # it just sent 💀: the duck instead
 
 
-def test_a_repeat_falls_to_the_models_next_pick_and_never_to_the_same_emoji_in_words():
+def test_a_repeat_falls_to_the_models_next_pick_or_a_reaction_never_to_its_backup_line():
     picks = set()
     for seed in range(30):
         r = responder(LLMReply(True, ["💀"], None, reaction=IREM))
@@ -113,8 +113,9 @@ def test_a_repeat_falls_to_the_models_next_pick_and_never_to_the_same_emoji_in_w
         r._rng = random.Random(seed)
         picks.add(r.respond(after_bot_said("💀")).messages[0])
     assert picks == {IREM, "🦆"}
-    no_duck = responder(LLMReply(True, ["💀"], None, reaction="💀"))
-    assert no_duck.respond(after_bot_said("💀 🦆")).messages == []
+    no_duck = responder(LLMReply(True, ["뭐가 안 와닿음? ㅋㅋ 방금 성준이 얘기임"], None, reaction="🦆"))
+    out = no_duck.respond(after_bot_said("🦆", "<:Irem:1> [이미지: 머리 위 물음표 띄운 멍한 얼굴]"))
+    assert out.messages == [] and out.reaction == "🦆" and out.reply_to_id == 3
 
 
 def test_the_duck_takes_some_emoji_answers_but_the_models_pick_wins_most():

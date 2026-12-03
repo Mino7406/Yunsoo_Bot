@@ -630,9 +630,11 @@ class Responder:
             pick = self._fresh_emoji(picks, history)
             if pick:
                 return Outcome([pick], None, False, target, learn=r.learn)
+        if picks:
+            # every emoji it chose was just sent: put it on their message. Its backup line is no answer to an emoji (it once
+            # read a friend's "?" emote as "what do you mean" and re-explained an old joke).
+            return Outcome([], None, False, target, picks[0], r.learn)
         words, _ = self._clean_messages(r.messages)
-        if picks:  # every emoji it chose was just sent: its words without them
-            words = [w for w in (" ".join(_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_RE.sub(" ", m)).split()) for m in words) if w]
         return Outcome(words[:1] if r.reply else [], None, False, target, learn=r.learn)
 
     def _fresh_emoji(self, picks: list[str], history: list[ChatLine]) -> str | None:
