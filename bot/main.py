@@ -68,7 +68,7 @@ from bot.er.render import RenderError
 from bot.er.official import OfficialClient
 from bot.er.service import ErService
 from bot.er.watch import ErWatcher, POLL_S as ER_WATCH_POLL_S
-from bot.trigger import is_called, is_dismissal, mentions_bot, strip_invocation
+from bot.trigger import dismissal_is_clear, is_called, is_dismissal, mentions_bot, strip_invocation
 from bot import weather
 from config import load_config
 from persona.build import _slug as gif_slug, load_blocklist
@@ -1924,15 +1924,20 @@ class YunsooBot(discord.Client):
         question = self._info_question(" ".join(strip_invocation(t) for t in new_texts), before)
         # a message right after the bot spoke is said to the bot, even without its name
         after_bot = {history[i].msg_id for i in range(1, len(history)) if history[i - 1].kind == "bot"}
-        if any(is_dismissal(l.text, l.to_bot or l.msg_id in after_bot) for l in history if l.new and l.kind != "bot"):
-            # "이제 꺼져": say bye in 윤수's voice and leave the conversation
+        dismissing = [l for l in history if l.new and l.kind != "bot" and is_dismissal(l.text, l.to_bot or l.msg_id in after_bot)]
+        if dismissing:
+            # "이제 꺼져": say bye in 윤수's voice and leave the conversation. "꺼져" inside a longer sentence may only be talked
+            # about ("스티커에 꺼져 글자 인식되던거 고쳤음"): the model decides, and if it was not meant the turn goes on as chat
+            check = not any(dismissal_is_clear(l.text) for l in dismissing)
             async with channel.typing():
-                outcome = await asyncio.to_thread(self.responder.farewell, history)
-            await self._send(channel, outcome)
-            session.end()
-            self._remember(channel_id, history)
-            log.info("session ended (dismissed) in %s", channel_id)
-            return
+                outcome = await asyncio.to_thread(self.responder.farewell, history, check)
+            if outcome is not None:
+                await self._send(channel, outcome)
+                session.end()
+                self._remember(channel_id, history)
+                log.info("session ended (dismissed) in %s", channel_id)
+                return
+            log.info("not a dismissal after all: %s", [l.text for l in dismissing])
         off_line = self._feature_off_line(history)
         if off_line is not None:  # asked for something switched off in /설정: say so, look nothing up
             await self._send(channel, Outcome([off_line], None, False))

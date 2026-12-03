@@ -51,6 +51,20 @@ def is_dismissal(text: str, addressed: bool = False) -> bool:
     return bool(_DISMISS_BROAD_RE.search(text)) and (addressed or is_called(text))
 
 
+# what may stand around the order itself: the bot's name, "이제/좀/빨리", a swear, laughs, punctuation
+_DISMISS_FILLER_RE = re.compile(r"윤수봇|[엄우]?윤수(?:씨|야|아)?|이제|그냥|걍|좀|잠깐|제발|빨리|당장|얼른|진짜|너|넌|니|야|아|라|요|"
+                                r"[시씨]1?발|ㅅㅂ|ㅋ+|ㅎ+|ㅡ+|[\s.,!?~;]+")
+
+
+def dismissal_is_clear(text: str) -> bool:
+    """Nothing but the order to leave ("꺼져", "윤수봇 이제 꺼져 ㅋㅋ", "ㄲㅈ"). When the words sit in a longer sentence ("스티커에
+    꺼져 글자 인식되던거 고쳤음") they may only be talked about: the model decides then."""
+    rest = _MEDIA_TAG_RE.sub(" ", text or "")
+    for rx in (_DISMISS_RE, _DISMISS_BROAD_RE):
+        rest = rx.sub(" ", rest)
+    return len(_DISMISS_FILLER_RE.sub("", rest)) <= 1
+
+
 _REAL_REF_RE = re.compile(r"(?:진짜|찐|본체|원본)\s?(?:우\s?|엄\s?)?윤수|윤수\s?본체")
 def refers_to_real(text: str) -> bool:
     """"진짜 윤수씨", "본체 윤수": the real person, not the bot."""

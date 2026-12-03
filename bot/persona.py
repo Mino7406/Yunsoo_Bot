@@ -906,6 +906,8 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         if any(l.new and is_dismissal(l.text, l.to_bot) for l in history):
             ask = ("친구가 너한테 나가라고(꺼져, 나가 있어, 빠져 같은 말로) 했다. 똑같이 '꺼져'라고만 하지 말고, 윤수답게 투덜대거나 쿨하게 퇴장하는 "
                    "한마디를 매번 다르게 해라 (예: 갈 데 많음 ㅂㅂ 류, 한 줄, reply는 true).")
+        if ask_override:
+            ask = ask_override
     elif ask_override:
         ask = ask_override
     elif demeans_bot(history):

@@ -190,3 +190,11 @@ def test_a_sticker_or_picture_saying_get_lost_is_no_dismissal():
     assert not _dismissed("[스티커:루미아섬에서 꺼져라]", addressed=True)
     assert not _dismissed("[이미지: '꺼져라'라고 적힌 고양이 짤]", addressed=True)
     assert _dismissed("꺼져 [스티커:루미아섬에서 꺼져라]", addressed=True)                # typed words still count
+
+
+def test_only_a_bare_order_to_leave_is_clear_without_the_model():
+    from bot.trigger import dismissal_is_clear
+    for text in ("꺼져", "윤수봇 이제 꺼져 ㅋㅋ", "아 꺼져 시1발", "ㄲㅈ", "윤수씨 잠깐 나가있어", "저리 가"):
+        assert dismissal_is_clear(text), text
+    for text in ("스티커 이모지에 꺼져 글자 인식되던거 고쳣음", "꺼져라는 말 하지마", "윤수봇 할 말 없으면 꺼져"):
+        assert not dismissal_is_clear(text), text

@@ -34,6 +34,9 @@ ER_DENIAL_FALLBACK = ("안 하면서 전적은 왜 봄", "이리 안 하는 새�
 ER_DENIAL_ASK = ("방금 친구가 이터널 리턴 전적을 보고 싶다고 해서 닉네임을 물었는데, 이리 안 한다거나 계정이 없다는 식으로 답했다. "
                  "윤수답게 그 말에 맞춰 반박하거나 받아쳐라 (안 하면서 왜 전적을 물었냐고 따지기, 거짓말 같다고 의심하기, "
                  "안 하는 게 낫다고 비꼬기 등). 상대가 한 말 안에서만 받아쳐라. 한 줄, 짧게 (reply는 true).")
+DISMISSAL_CHECK_ASK = ("새 메시지에 '꺼져'·'나가'·'빠져' 같은 말이 들어 있다. 친구가 지금 진짜 너한테 나가라고 한 거면 윤수답게 투덜대거나 쿨하게 "
+                       "퇴장하는 한마디를 해라 (한 줄, 매번 다르게, reply는 true). 그 말을 얘기하거나 인용한 것(예: '꺼져 글자 인식되던거 고침'), "
+                       "다른 친구한테 한 말, 노래·게임·짤·스티커 이름이면 퇴장하지 말고 reply 를 false 로 해라.")
 log = logging.getLogger("yunsoo.responder")
 _URL_RE = re.compile(r"https?://\S+")
 
@@ -987,12 +990,16 @@ class Responder:
     def greet(self) -> Outcome:
         return Outcome([self._rng.choice(GREETINGS)], None, False)
 
-    def farewell(self, history: list[ChatLine]) -> Outcome:
+    def farewell(self, history: list[ChatLine], check: bool = False) -> Outcome | None:
+        """Say bye and leave. check: the "꺼져" sat in a longer sentence, so the model first decides whether the friend really
+        sent the bot away; None when it was only talked about (the turn is then answered as plain chat)."""
         try:
-            r = self._call(history, farewell=True)
+            r = self._call(history, farewell=True, ask=DISMISSAL_CHECK_ASK if check else None)
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)
+        if check and (r is None or not r.reply or not r.messages):
+            return None
         if r is None or not r.reply or not r.messages:
             self.stats["fallbacks"] += 1
             return Outcome([self._rng.choice(self._data.farewells)], None, True)

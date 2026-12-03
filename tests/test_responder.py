@@ -489,3 +489,11 @@ def test_not_knowing_means_searching_first_and_only_then_saying_so():
     r5 = responder(p5)
     r5.respond(hist)
     assert r5.search_instead(hist) is None and len(p5.search_calls) == 1
+
+
+def test_a_get_lost_only_talked_about_does_not_end_the_session():
+    fake = Fake(LLMReply(False, [], None))
+    assert responder(fake).farewell(HIST, check=True) is None                         # answered as plain chat instead
+    assert "인용" in fake.prompts[-1]                                                  # the model was asked whether it was meant
+    meant = responder(Fake(LLMReply(True, ["갈 데 많음 ㅂㅂ"], None))).farewell(HIST, check=True)
+    assert meant.messages == ["갈 데 많음 ㅂㅂ"] and meant.end_session
