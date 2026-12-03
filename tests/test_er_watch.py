@@ -211,7 +211,7 @@ def test_an_ordinary_game_is_not_news(tmp_path):
     assert w.check() == []
 
 
-def test_the_bold_tag_says_iteori_and_is_not_always_a_slave():
+def test_the_bold_tag_says_iteori_and_is_never_a_slave():
     from bot.llm import LLMReply
     from bot.persona import ExampleIndex
     from bot.responder import Responder
@@ -219,19 +219,26 @@ def test_the_bold_tag_says_iteori_and_is_not_always_a_slave():
 
     class Capture:
         calls = []
+        reply = ""
 
         def generate(self, system, prompt, images=None):
             Capture.calls.append(system)
-            return LLMReply(True, ["희건이 5연패 ㅋㅋ **이터 노예 대 희 건**"], None)
+            return LLMReply(True, [Capture.reply], None)
     d = data()
-    hints, outs = set(), []
-    for seed in range(40):
-        Capture.calls.clear()
-        out = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(seed)).watch_comment("이희건", "희건이", "loss_streak", "5연패")
-        system = Capture.calls[0]
-        if "볼드(**)" in system:
-            hints.add(system.split("이번 수식 느낌: '")[1].split("'")[0])
-            outs.append(out[0])
-    assert outs and all("**이터리 노예 대 희 건**" in o for o in outs)                    # a bare "이터" in the tag becomes 이터리
-    assert len(hints) >= 5 and not any(h.startswith("이터 ") for h in hints)                # varied, and never the bare 이터
-    assert sum("노예" in h for h in hints) <= 1
+
+    def run(reply):                                                                        # [(hint, remark)] for the runs that asked for a tag
+        Capture.reply, outs = reply, []
+        for seed in range(40):
+            Capture.calls.clear()
+            out = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(seed)).watch_comment("이희건", "희건이", "loss_streak", "5연패")
+            system = Capture.calls[0]
+            if "볼드(**)" in system:
+                outs.append((system.split("이번 수식 느낌: '")[1].split("'")[0], out[0]))
+        return outs
+    outs = run("희건이 5연패 ㅋㅋ **이터 중독자 대 희 건**")
+    assert outs and all("**이터리 중독자 대 희 건**" in o for _, o in outs)              # a bare "이터" in the tag becomes 이터리
+    hints = {h for h, _ in outs}
+    assert len(hints) >= 5 and not any(h.startswith("이터 ") or "노예" in h for h in hints)  # varied, never the bare 이터, never 노예
+    outs = run("희건이 5연패 ㅋㅋ **이터 노예 대 희 건**")                               # the model falls back to 노예 anyway
+    assert outs and not any("노예" in o for _, o in outs)
+    assert all((f"**{h} 대 희 건**" if h != "수식 없이" else "**대 희 건**") in o for h, o in outs)

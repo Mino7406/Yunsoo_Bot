@@ -786,8 +786,8 @@ class Responder:
         spaced = " ".join(given)
         use_tag = self._rng.random() < 0.7                         # the bold name tag is an occasional flourish, not every time
         lead = given + ("이" if "가" <= given[-1] <= "힣" and (ord(given[-1]) - 0xAC00) % 28 else "")   # 성준 -> 성준이, 지수 -> 지수
-        tag_hint = self._rng.choice(["이터리 종자", "이터리 지박령", "이터리 중독자", "이터리 노예", "이터리 폐인", "수식 없이", "이터리 장인",
-                                     "이터리 순례자", "이터리 시한폭탄", "이터리 고인물", "이터리 망령", "이터리 붙박이", "이터리 수감자", "이터리 원툴"])
+        tag_hint = self._rng.choice(["이터리 종자", "이터리 지박령", "이터리 중독자", "이터리 폐인", "수식 없이", "이터리 장인", "이터리 순례자",
+                                     "이터리 시한폭탄", "이터리 고인물", "이터리 망령", "이터리 붙박이", "이터리 수감자", "이터리 원툴"])
         if me:
             mood = {"loss_streak": "연패 중이다: 투덜대거나 변명해라", "mmr_down": "점수를 크게 날렸다: 투덜대거나 변명해라",
                     "tier_down": "높은 티어에서 떨어졌다: 투덜대거나 변명해라", "win_streak": "연승 중이다: 쑥스럽게 으스대라",
@@ -822,7 +822,7 @@ class Responder:
             + ("덧붙이는 말은" if me else "비꼬는 건") + " 그 뒤 한 번만. 사실 두세 개를 이어 붙이지 마라. 읽자마자 무슨 말인지 바로 이해돼야 한다." + NL
             + "- 채팅하듯 써라: 마침표 없이, 줄임말·ㅋㅋ·ㅇㅇ·ㄹㅇ을 섞고, 뚝 자르거나 반문으로 끝내라. 보고서·설명문 금지. "
               "코치·해설 말투, 존댓말, '~입니다' 금지. 같은 말버릇을 매번 쓰지 마라." + NL
-            + (f"- 문장 맨 끝에 {'네 이름을 스스로 띄우듯' if me else '그 친구 이름을 놀리듯'} 크게 부르는 구절을 볼드(**)로 반드시 하나 붙여라. 형태는 '**{{수식}} 대 {spaced}**' 또는 그냥 '**대 {spaced}**' 이다 (이름 글자를 띄어 쓰고 앞에 '대'를 붙이는 게 핵심). 수식은 이터널 리턴과 엮은 두 단어쯤의 별명이고 매번 다르게 만든다 (게임은 '이터'가 아니라 '이터리'라고 부른다). 이번 수식 느낌: '{tag_hint}' (그대로 써도 되고 비슷하게 바꿔도 된다). '이터리 {spaced}' 처럼 '이터리'만 붙이는 건 금지. 이 구절은 25자 계산에 넣지 않는다." + NL if use_tag else "")
+            + (f"- 문장 맨 끝에 {'네 이름을 스스로 띄우듯' if me else '그 친구 이름을 놀리듯'} 크게 부르는 구절을 볼드(**)로 반드시 하나 붙여라. 형태는 '**{{수식}} 대 {spaced}**' 또는 그냥 '**대 {spaced}**' 이다 (이름 글자를 띄어 쓰고 앞에 '대'를 붙이는 게 핵심). 수식은 이터널 리턴과 엮은 두 단어쯤의 별명이고 매번 다르게 만든다 (게임은 '이터'가 아니라 '이터리'라고 부른다). 이번 수식 느낌: '{tag_hint}' (그대로 써도 되고 비슷하게 바꿔도 된다). '이터리 {spaced}' 처럼 '이터리'만 붙이는 건 금지. '노예'는 이미 너무 많이 썼으니 쓰지 마라. 이 구절은 25자 계산에 넣지 않는다." + NL if use_tag else "")
             + "- 딱 한 문장, 볼드 구절을 뺀 본문은 20자 안팎으로 아주 짧게 (예: 판 하나에서 눈에 띄는 점 하나만). 이 친구 한 명 얘기만 해라 (다른 친구 이름 꺼내지 마라). 목록·마크다운 금지. 자료에 없는 건 지어내지 마라." + NL
             + '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         system = "\n\n".join([head, take_examples(self._rng), *voice_head(self._data, self._rng),
@@ -851,6 +851,12 @@ class Responder:
         if messages and use_tag and "**" not in messages[0]:                    # the bold name tag is part of the remark: bold it, or add it
             tag = re.search(r"((?:\S+\s+){0,2}대\s+" + r"\s*".join(map(re.escape, given)) + r")\s*$", messages[0])
             messages[0] = (messages[0][:tag.start()] + f"**{tag.group(1)}**") if tag else messages[0] + f" **대 {spaced}**"
+        if messages and use_tag:                                                # the model falls back to 노예 whatever the hint: the hint's epithet instead
+            parts = messages[0].split("**")
+            for i in range(1, len(parts), 2):
+                if "노예" in parts[i]:
+                    parts[i] = ("" if tag_hint == "수식 없이" else tag_hint + " ") + f"대 {spaced}"
+            messages[0] = "**".join(parts)
         return messages[:1]
 
     def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",
