@@ -898,6 +898,8 @@ class Responder:
                 if "노예" in parts[i]:
                     parts[i] = ("" if tag_hint == "수식 없이" else tag_hint + " ") + f"대 {spaced}"
             messages[0] = "**".join(parts)
+        if me:                                                                  # its own game: the name tag stays, but plain, not bold
+            messages = [m.replace("**", "") for m in messages]
         return messages[:1]
 
     def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",
