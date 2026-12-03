@@ -823,9 +823,9 @@ class Responder:
         me = name == "우윤수"
         angle = self._rng.choice(["당연하다는 듯 담담하게", "짧은 반문 하나로", "말끝을 흐리며 알아서 웃게", "혼잣말하듯"] if me else
                                  ["걱정해 주는 척", "대단하다고 치켜세우는 척(반어)", "당연하다는 듯 담담하게", "짧은 반문 하나로", "말끝을 흐리며 알아서 웃게"])
-        given = name[1:] if len(name) == 3 else name               # 우윤수 -> 윤수, so the bold tag still reads 대 윤 수
+        given = name[1:] if len(name) == 3 else name               # 이희건 -> 희건, so the bold tag reads 대 희 건
         spaced = " ".join(given)
-        use_tag = self._rng.random() < 0.7                         # the bold name tag is an occasional flourish, not every time
+        use_tag = self._rng.random() < 0.7 and not me              # the bold name tag is an occasional flourish, and only for friends
         lead = given + ("이" if "가" <= given[-1] <= "힣" and (ord(given[-1]) - 0xAC00) % 28 else "")   # 성준 -> 성준이, 지수 -> 지수
         tag_hint = self._rng.choice(["이터리 종자", "이터리 지박령", "이터리 중독자", "이터리 폐인", "수식 없이", "이터리 장인", "이터리 순례자",
                                      "이터리 시한폭탄", "이터리 고인물", "이터리 망령", "이터리 붙박이", "이터리 수감자", "이터리 원툴"])
@@ -898,8 +898,9 @@ class Responder:
                 if "노예" in parts[i]:
                     parts[i] = ("" if tag_hint == "수식 없이" else tag_hint + " ") + f"대 {spaced}"
             messages[0] = "**".join(parts)
-        if me:                                                                  # its own game: the name tag stays, but plain, not bold
-            messages = [m.replace("**", "") for m in messages]
+        if me:                                                                  # its own game: no "… 대 윤 수" tag at all, bold or plain
+            tag = r"\s*(?:\S+\s+){0,2}대\s+" + r"\s*".join(map(re.escape, given)) + r"\s*$"
+            messages = [m for m in (re.sub(tag, "", re.sub(r"\s*\*\*[^*]*\*\*\s*", " ", m)).strip() for m in messages) if m]
         return messages[:1]
 
     def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",

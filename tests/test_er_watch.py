@@ -171,9 +171,11 @@ def test_its_own_account_is_talked_about_in_the_first_person():
         assert out[0].startswith("나 방금 1등함")                                       # no name forced in front
         assert "1인칭" in system and "으스대" in system and "본체' ..." not in system and "놀려라" not in system
         assert "네 계정(땝쭁쭁)" in prompt and "우윤수(" not in prompt
-        assert "**" not in out[0]                                                       # its own game: never bold
-        if "볼드(**)" in system:
-            assert out[0].endswith("이터리 장인 대 윤 수")                                  # the tag stays, plain
+        assert out[0] == "나 방금 1등함 ㅋㅋ 손 좀 풀렸나"                               # its own game: the tag the model added anyway is cut
+        assert "볼드(**)" not in system                                                  # and it is never asked for one
+    Capture.generate = lambda self, s, p, images=None: LLMReply(True, ["나 방금 1등함 ㅋㅋ 이터리 원툴 대 윤수"], None)
+    out = Responder(d, ExampleIndex(d.examples), Capture(), rng=random.Random(0)).watch_comment("우윤수", "땝쭁쭁", "standout", "1등")
+    assert out == ["나 방금 1등함 ㅋㅋ"]                                                 # a plain tag goes too
 
 
 def test_after_one_remark_nobody_gets_another_for_an_hour(tmp_path):
