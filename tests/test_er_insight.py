@@ -88,3 +88,10 @@ def test_time_of_day_and_worst_game_are_judged_on_the_games_the_card_shows_not_o
     assert insight._night(games) is not None                                          # over everything fetched it is true, so a season view may say it
     dawn_shown = [game(hour=3) for _ in range(3)] + [game(hour=15)]
     assert any("새벽" in p.text and "3판" in p.text for p in insight.points(dawn_shown, shown=4))     # 3 of the 4 visible games at dawn
+
+
+def test_cobalt_places_are_wins_and_losses_not_top3():
+    cobalt = [game(rank=r, mode=6) for r in (2, 1, 2, 2, 1, 2, 2, 1, 2, 2)]       # two teams: every game is "TOP3"
+    assert not [p for p in insight.points(cobalt) if "3등 안" in p.text or "1등이 한 번도" in p.text]
+    mixed = cobalt + [game(rank=r) for r in (6, 7, 5, 8, 4)]                        # only the five ranked games are placed
+    assert [p.text for p in insight.points(mixed) if "3등 안" in p.text] == ["5판 중 3등 안에 든 건 0판뿐"]

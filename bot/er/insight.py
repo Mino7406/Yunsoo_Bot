@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from bot.er.stats import KST, Match
 
 MIN_GAMES = 3          # fewer games than this tell us nothing about a pattern
+COBALT = 6             # matchingMode of 코발트 프로토콜: two teams, so 1st = won and 2nd = lost
 TOP_POINTS = 4         # how many points go to the commentary
 
 
@@ -85,6 +86,8 @@ def _kda(matches: list[Match]) -> Point | None:
 
 
 def _placing(matches: list[Match]) -> Point | None:
+    """Places only mean something where many teams fight it out: cobalt is two teams, so its 1st/2nd is just a win or a loss."""
+    matches = [m for m in matches if m.mode != COBALT]
     n = len(matches)
     if n < 5:
         return None
