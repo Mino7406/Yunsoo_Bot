@@ -69,7 +69,7 @@ def test_settings_panel_shows_all_values():
     async def build(s):
         return SettingsView(s, save=None)
     t = _texts(asyncio.run(build({**DEFAULTS, "gif_probability": 0.25, "reaction_enabled": False})))
-    assert "확률 25%" in t and "BTN:꺼짐" in t and "자발적 발언" in t and "사실 학습" in t and "밈 학습" in t
+    assert "확률 25%" in t and "BTN:꺼짐" in t and "자발적 발언" in t and "게임 결과 알림" in t and "사실 학습" in t and "밈 학습" in t
 
 
 def test_apply_changes_new_switches_and_percents():
@@ -77,6 +77,8 @@ def test_apply_changes_new_switches_and_percents():
                       sticker_percent=40, gif_reply_percent=200, sticker_reply_percent=0)
     assert (s["unprompted_enabled"], s["fact_learning_enabled"], s["meme_learning_enabled"]) == (False, False, True)
     assert (s["sticker_probability"], s["gif_reply_probability"], s["sticker_reply_probability"]) == (0.4, 1.0, 0.0)
+    assert s["er_watch_enabled"] is True and s["unprompted_enabled"] is False  # separate switches
+    assert apply_changes(s, er_watch=False)["er_watch_enabled"] is False
 
 
 def test_parse_percent():

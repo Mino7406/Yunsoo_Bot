@@ -13,6 +13,7 @@ DEFAULTS = {
     "gif_reply_probability": 0.85,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
     "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
+    "er_watch_enabled": True,    # remark first (with the result card) when a friend's Eternal Return game is worth it
     "sticker_enabled": True,         # the server's own stickers, used now and then like emojis
     "sticker_probability": 0.15,     # chance a sticker the model picked is really sent
     "sticker_reply_probability": 0.5,  # ...and when a friend sent only a sticker
@@ -68,12 +69,13 @@ def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | 
                   sticker_percent: float | None = None, gif_reply_percent: float | None = None,
                   sticker_reply_percent: float | None = None, unprompted: bool | None = None,
                   fact_learning: bool | None = None, meme_learning: bool | None = None,
-                  news_paused: bool | None = None, news_toggle: str | None = None, stats: bool | None = None) -> dict:
+                  news_paused: bool | None = None, news_toggle: str | None = None, stats: bool | None = None,
+                  er_watch: bool | None = None) -> dict:
     s = dict(settings)
     for key, value in (("sticker_enabled", sticker), ("paused", paused), ("gif_enabled", gif),
                        ("reaction_enabled", reaction), ("emoji_enabled", emoji), ("unprompted_enabled", unprompted),
                        ("fact_learning_enabled", fact_learning), ("meme_learning_enabled", meme_learning),
-                       ("news_paused", news_paused), ("stats_enabled", stats)):
+                       ("news_paused", news_paused), ("stats_enabled", stats), ("er_watch_enabled", er_watch)):
         if value is not None:
             s[key] = value
     for key, value in (("gif_probability", gif_percent), ("reaction_probability", reaction_percent),

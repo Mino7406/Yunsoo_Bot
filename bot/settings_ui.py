@@ -40,6 +40,7 @@ SWITCHES = (
     ("emoji", "emoji_enabled", True, "답장에 이모지", lambda s: "답장에 🦆 같은 이모지를 씀"),
     ("sticker", "sticker_enabled", True, "스티커", lambda s: f"확률 {_pct(s, 'sticker_probability', 0.15)}% · 스티커에 스티커로 답 {_pct(s, 'sticker_reply_probability', 0.5)}%"),
     ("unprompted", "unprompted_enabled", True, "자발적 발언", lambda s: "봇이 심심할 때 가끔 아무 말이나 함"),
+    ("er_watch", "er_watch_enabled", True, "게임 결과 알림", lambda s: "친구가 이터널 리턴 판을 끝내면 연승·연패·눈에 띄는 판을 카드와 함께 먼저 말함"),
     ("fact_learning", "fact_learning_enabled", True, "사실 학습", lambda s: "몇 시간마다 대화를 읽고 이야기를 기억/학습"),
     ("meme_learning", "meme_learning_enabled", False, "밈 학습", lambda s: "매일 인터넷 밈을 훑고 기억/학습"),
     ("stats", "stats_enabled", True, "전적 검색", lambda s: "친구가 물어보면 게임 전적을 찾아서 카드로 보여줌"),
