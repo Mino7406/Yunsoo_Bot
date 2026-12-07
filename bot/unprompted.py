@@ -10,7 +10,7 @@ INTERVAL_S = (150 * 60, 270 * 60)   # 2.5~4.5 hours between posts: 3.5 hours on 
 RECENT_KEPT = 12                    # how many of its own unprompted posts it remembers (to not repeat them)
 # A channel nobody is talking in is left alone: the bot speaks up unprompted only when real chat has built up since it last said
 # anything there and is still going. One post into a silent channel is the most it ever makes; then it waits for people.
-MIN_HUMAN_SINCE = 8                 # people's messages since the bot's own last message in that channel
+MIN_HUMAN_SINCE = 5                 # people's messages since the bot's own last message in that channel
 ACTIVE_WITHIN_S = 2 * 3600          # and the newest of them is no older than this
 RETRY_S = (20 * 60, 40 * 60)        # when the moment is wrong (silent channel), look again in 20~40 minutes, not hours later
 
