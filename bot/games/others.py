@@ -1,9 +1,9 @@
-"""Overwatch (official Korean patch-note pages), Warframe (warframestat.us data + live world state + the forum's update
+"""Overwatch (the patch-note board on Nexon's Korean site), Warframe (warframestat.us data + live world state + the forum's update
 feed) and MapleStory (the official update list). Same shape as the Riot games: heroes(), facts(), patches(), patch_text()."""
 import html as htmllib
 import json
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from bot.er.news import KST
 from bot.games.common import Cache, PatchEntry, html_lines, http_text, kst_text, until_text
@@ -12,8 +12,16 @@ HOUR = 3600
 DAY = 24 * HOUR
 
 # ---------------------------------------------------------------------------------------------------------------- Overwatch
-OW_BASE = "https://overwatch.blizzard.com"
-_OW_HEADING = re.compile(r"오버워치 패치 노트\s*-\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
+# Overwatch patch notes go up on Nexon's (the Korean publisher's) board before Blizzard's own site, so that board is read.
+# Same source and parsing as Arcade_BOT's handlers/관리/패치노트.js: keep the two in step.
+OW_BASE = "https://overwatch.nexon.com"
+OW_LIST = f"{OW_BASE}/news/patchnotes"
+# a bot that says it is a bot, not a browser disguise (Blizzard's site once gave 'Mozilla/5.0' a 403)
+OW_HEADERS = {"User-Agent": "YunsooBot/1.0 (Discord bot; patch note watcher)"}
+_OW_TITLE = re.compile(r"패치 노트\s*[-–—]\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
+_OW_HEADING = re.compile(r"오버워치 패치 노트\s*[-–—]\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
+_OW_NUXT = re.compile(r'id="__NUXT_DATA__"[^>]*>(.*?)</script>', re.S)
+_OW_POSTED = re.compile(r"\d+\s*(?:초|분|시간|일)\s*전|방금\s*전|\d{4}[.\-]\s*\d{1,2}[.\-]\s*\d{1,2}\.?")
 _OW_NAME = re.compile(r'PatchNotesHeroUpdate-name[^>]*>\s*([^<]+?)\s*<')
 _OW_KNOWN = ("D.Va", "도미나", "라인하르트", "레킹볼", "로드호그", "마우가", "시그마", "오리사", "윈스턴", "자리야", "정커퀸", "해저드", "둠피스트",
              "애쉬", "바스티온", "캐서디", "에코", "겐지", "파라", "정크랫", "메이", "한조", "리퍼", "솔저: 76", "솜브라", "소전", "시메트라",
@@ -22,61 +30,74 @@ _OW_KNOWN = ("D.Va", "도미나", "라인하르트", "레킹볼", "로드호그"
 OW_ALIASES = {"디바": "D.Va", "솔져": "솔저: 76", "솔저": "솔저: 76", "솔저76": "솔저: 76", "정크퀸": "정커퀸", "위도우": "위도우메이커", "위도": "위도우메이커"}
 
 
+def parse_overwatch_patches(page: str, base: str = OW_BASE) -> list[PatchEntry]:
+    """The "패치 노트 – YYYY년 M월 D일" posts on Nexon's board page. The page embeds its posts in __NUXT_DATA__: one flat
+    JSON array where each field of a post object is the position of its value in that array, not the value itself.
+    The key is the date (ow-YYYY-MM-DD), as when Blizzard's site was read, so a patch already announced is not again."""
+    m = _OW_NUXT.search(page)
+    if not m:
+        return []
+    try:
+        arr = json.loads(m.group(1))
+    except ValueError:
+        return []
+    if not isinstance(arr, list):
+        return []
+    at = lambda i: arr[i] if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(arr) else None
+    found: dict[str, PatchEntry] = {}
+    for x in arr:
+        if not isinstance(x, dict) or "newsNo" not in x or "title" not in x:
+            continue
+        no, title = at(x["newsNo"]), at(x["title"])
+        if not isinstance(no, int) or isinstance(no, bool) or not isinstance(title, str):
+            continue
+        t = _OW_TITLE.search(title)
+        if not t:
+            continue
+        day = date(int(t.group(1)), int(t.group(2)), int(t.group(3)))
+        key = f"ow-{day.isoformat()}"
+        found.setdefault(key, PatchEntry(key, title.strip(), f"{base}/news/patchnotes/{no}", day))
+    return list(found.values())
+
+
 class Overwatch:
     key = "overwatch"
     label = "옵치"
     subject = "오버워치 영웅"
     aliases = OW_ALIASES
 
-    def __init__(self, get=http_text, today=lambda: datetime.now(KST).date()):
+    def __init__(self, get=lambda url: http_text(url, OW_HEADERS), today=lambda: datetime.now(KST).date()):
         self._get = get
         self._today = today
         self._cache = Cache()
 
-    def _month_urls(self) -> list[str]:
-        t = self._today()
-        prev = (t.replace(day=1) - timedelta(days=1))
-        return [f"{OW_BASE}/ko-kr/news/patch-notes/live/{d.year}/{d.month:02d}/" for d in (t, prev)]
+    def patches(self) -> list[PatchEntry]:
+        return sorted(self._cache.get("patches", 600, lambda: parse_overwatch_patches(self._get(OW_LIST))),
+                      key=lambda e: e.day or date.min, reverse=True)
 
-    def _pages(self) -> list[tuple[str, str]]:
-        def load():
-            out = []
-            for url in self._month_urls():
-                try:
-                    out.append((url, self._get(url)))
-                except Exception:
-                    continue
-            return out
-        return self._cache.get("pages", 600, load)
+    def _page(self, entry: PatchEntry) -> str:
+        return self._cache.get(f"page:{entry.url}", 6 * HOUR, lambda: self._get(entry.url))
 
     def heroes(self) -> list[str]:
         names = set(_OW_KNOWN)
-        for _, page in self._pages():
-            names |= {htmllib.unescape(n) for n in _OW_NAME.findall(page)}
+        try:
+            for entry in self.patches()[:2]:
+                names |= {htmllib.unescape(n) for n in _OW_NAME.findall(self._page(entry))}
+        except Exception:
+            pass
         return sorted(names)
 
-    def _sections(self) -> dict[str, tuple[PatchEntry, list[str]]]:
-        """Each dated patch (a month page holds several) with its own lines."""
-        def load():
-            out: dict[str, tuple[PatchEntry, list[str]]] = {}
-            for url, page in self._pages():
-                cur_key = None
-                for line in html_lines(page):
-                    m = _OW_HEADING.search(line)
-                    if m:
-                        day = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                        cur_key = f"ow-{day.isoformat()}"
-                        out.setdefault(cur_key, (PatchEntry(cur_key, f"오버워치 패치 노트 - {day.year}년 {day.month}월 {day.day}일", url, day), []))
-                    elif cur_key:
-                        out[cur_key][1].append(line)
-            return out
-        return self._cache.get("sections", 600, load)
-
-    def patches(self) -> list[PatchEntry]:
-        return sorted((e for e, _ in self._sections().values()), key=lambda e: e.day or date.min, reverse=True)
-
     def patch_text(self, entry: PatchEntry) -> list[str]:
-        return self._sections().get(entry.key, (entry, []))[1]
+        """The body of one patch post: from under its heading (the posted-when line dropped) to the share buttons."""
+        lines = html_lines(self._page(entry))
+        start = next((i for i, l in enumerate(lines) if _OW_HEADING.search(l) and "|" not in l), None)
+        if start is None:
+            return []
+        body = lines[start + 1:]
+        if body and _OW_POSTED.fullmatch(body[0]):
+            body = body[1:]
+        end = next((i for i, l in enumerate(body) if l.startswith("URL 공유하기")), len(body))
+        return body[:end]
 
     def facts(self, name: str) -> str:
         return f"[{name}]\n(공식 영웅 정보 자료는 없고, 아래 패치노트 변경 내용만 근거다)"

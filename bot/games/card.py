@@ -172,7 +172,7 @@ def is_reshow(text: str) -> bool:
 
 
 # the plain "**제목**\n링크" messages the bot posted before there were cards: still in the chat, still worth showing again
-_GAME_OF_HOST = (("overwatch.blizzard.com", "오버워치"), ("leagueoflegends.com", "롤"), ("playvalorant.com", "발로란트"),
+_GAME_OF_HOST = (("overwatch.blizzard.com", "오버워치"), ("overwatch.nexon.com", "오버워치"), ("leagueoflegends.com", "롤"), ("playvalorant.com", "발로란트"),
                  ("warframe.com", "워프레임"), ("maplestory.nexon.com", "메이플스토리"), ("hoyoverse.com", "젠레스 존 제로"),
                  ("kurogames.com", "명조"), ("playeternalreturn.com", "이터널 리턴"))
 _LEGACY_RE = re.compile(r"\*\*(.+?)\*\*\s*(https?://\S+)")

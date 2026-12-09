@@ -152,16 +152,24 @@ def test_valorant_agent_facts():
     assert v.heroes() == ["브림스톤"] and "역할 전략가" in v.facts("브림스톤") and "자극제 신호기" in v.facts("브림스톤")
 
 
-def test_overwatch_sections_and_heroes():
-    page = ('<h1>패치 노트</h1><h2>오버워치 패치 노트 - 2026년 10월 21일</h2><p>버그 수정</p>'
+def test_overwatch_nexon_list_and_post():
+    # Nuxt's flat array: a post's fields hold positions in the array; the event post is not a patch note
+    listing = ('<script type="application/json" data-nuxt-data="nuxt-app" id="__NUXT_DATA__">'
+               '[{"newsNo":1,"title":2},880,"오버워치 패치 노트 – 2026년 10월 21일",{"newsNo":4,"title":5},875,"겨울 이벤트",'
+               '{"newsNo":7,"title":8},874,"오버워치 패치 노트 - 2026년 10월 14일"]</script>')
+    post = ('<title>오버워치 패치 노트 – 2026년 10월 21일 | 오버워치(Overwatch)</title><p>PATCHNOTE</p>'
+            '<p>오버워치 패치 노트 – 2026년 10월 21일</p><span>9시간 전</span><h3>버그 수정</h3>'
             '<h5 class="PatchNotesHeroUpdate-name">키리코</h5><p>기본 생명력이 225에서 250으로 증가했습니다.</p>'
-            '<h2>오버워치 패치 노트 - 2026년 10월 14일</h2><p>다른 날</p>')
-    ow = Overwatch(lambda url: page, today=lambda: date(2026, 11, 9))
+            '<p>URL 공유하기목록 이동</p><p>(주)넥슨코리아</p>')
+    pages = {"https://overwatch.nexon.com/news/patchnotes": listing, "https://overwatch.nexon.com/news/patchnotes/880": post}
+    ow = Overwatch(lambda url: pages[url], today=lambda: date(2026, 11, 9))
+    first, second = ow.patches()
+    assert first.day == date(2026, 10, 21) and first.key == "ow-2026-10-21" and first.url.endswith("/news/patchnotes/880") and first.title == "오버워치 패치 노트 – 2026년 10월 21일"
+    assert second.day == date(2026, 10, 14)
+    text = ow.patch_text(first)
+    assert text[0] == "버그 수정" and any("225에서 250" in l for l in text) and "넥슨코리아" not in "\n".join(text)
+    pages["https://overwatch.nexon.com/news/patchnotes/874"] = "<p>없음</p>"
     assert "키리코" in ow.heroes() and "라인하르트" in ow.heroes()
-    first = ow.patches()[0]
-    assert first.day == date(2026, 10, 21) and first.key == "ow-2026-10-21"
-    assert any("225에서 250" in l for l in ow.patch_text(first))
-    assert "다른 날" not in "\n".join(ow.patch_text(first))
 
 
 def test_warframe_world_state():
