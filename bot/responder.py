@@ -985,7 +985,10 @@ class Responder:
                     break
                 messages, _ = self._clean_messages(r.messages)
                 if messages and not self._repeats(messages, recent):
-                    return Outcome(messages[:2], None, False)
+                    # a jab at one friend's line goes in as a reply to it, so it doesn't read like it came out of nowhere
+                    target = (history[r.reply_to - 1] if r.reply_to and 1 <= r.reply_to <= len(history) else None)
+                    reply_id = target.msg_id if target is not None and target.kind != "bot" and target.msg_id else None
+                    return Outcome(messages[:2], None, False, reply_to_id=reply_id)
                 log.info("unprompted line repeats an earlier one, trying again: %s", messages)
             if s.get("emoji_enabled", True) and not self._repeats([_DUCK], recent[-1:]):
                 return Outcome([_DUCK], None, False)

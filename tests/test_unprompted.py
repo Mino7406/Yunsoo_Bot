@@ -88,6 +88,14 @@ def test_line_uses_model_and_sees_unprompted_instruction():
     assert "아무도 너를 부르지 않았다" in p.prompts[0]
 
 
+def test_a_jab_at_one_message_is_a_reply_to_it_and_a_musing_is_not():
+    hist = [ChatLine("mino", "오버워치 매칭 진짜 좆같음", "human", msg_id=55), ChatLine("윤수봇", "ㅋㅋ", "bot", msg_id=56)]
+    assert responder(Fake(LLMReply(True, ["본인 픽부터 봐라"], None, 1))).unprompted("line", hist).reply_to_id == 55
+    assert responder(Fake(LLMReply(True, ["배고픔"], None, 0))).unprompted("line", hist).reply_to_id is None
+    assert responder(Fake(LLMReply(True, ["배고픔"], None))).unprompted("line", hist).reply_to_id is None   # never guesses the latest
+    assert responder(Fake(LLMReply(True, ["ㅋ"], None, 2))).unprompted("line", hist).reply_to_id is None    # not its own message
+
+
 def test_line_falls_back_to_duck_on_failure_or_silence():
     assert responder(Fake(LLMUnavailable("x"))).unprompted("line", HIST).messages == ["🦆"]
     assert responder(Fake(LLMReply(False, [], None))).unprompted("line", HIST).messages == ["🦆"]
