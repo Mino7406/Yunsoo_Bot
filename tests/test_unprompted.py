@@ -174,3 +174,18 @@ def test_a_gif_is_not_sent_again_while_others_are_left():
     rep = Responder(d, ExampleIndex(d.examples), Fake(), random.Random(0))
     for _ in range(40):
         assert rep.unprompted("gif", [], avoid_gifs={"https://tenor.com/view/duck-1"}).gif == "https://tenor.com/view/other-2"
+
+
+def test_ambient_reaction_only_returns_an_emoji_the_bot_may_use():
+    from bot.responder import AMBIENT_REACTION_ASK
+    hist = [ChatLine("mino", "오버워치 매칭 진짜 좆같음", "human", msg_id=55, new=True)]
+
+    def rep(provider):
+        r = responder(provider)
+        r._data.emojis = [{"emoji": "💀", "count": 5}, {"emoji": "🦆", "count": 9}]
+        return r
+    p = Fake(LLMReply(False, [], None, 1, "💀"))
+    assert rep(p).ambient_reaction(hist) == "💀" and AMBIENT_REACTION_ASK in p.prompts[0]
+    assert rep(Fake(LLMReply(False, [], None, 1, "🍆"))).ambient_reaction(hist) is None     # not one of his
+    assert rep(Fake(LLMReply(False, [], None, 1, None))).ambient_reaction(hist) is None     # nothing worth it
+    assert rep(Fake(LLMUnavailable("x"))).ambient_reaction(hist) is None

@@ -36,7 +36,7 @@ def _pct(s: dict, key: str, default: float) -> int:
 # (apply_changes keyword, settings key, default, title, how the row reads given the settings)
 SWITCHES = (
     ("gif", "gif_enabled", True, "GIF", lambda s: f"확률 {_pct(s, 'gif_probability', 0.15)}% · GIF에 GIF로 답 {_pct(s, 'gif_reply_probability', 0.85)}%"),
-    ("reaction", "reaction_enabled", True, "이모지 반응", lambda s: f"확률 {_pct(s, 'reaction_probability', 0.15)}%"),
+    ("reaction", "reaction_enabled", True, "이모지 반응", lambda s: f"호출 시 {_pct(s, 'reaction_probability', 0.15)}% · 호출 없을 때 {_pct(s, 'ambient_reaction_probability', 0.05)}%"),
     ("emoji", "emoji_enabled", True, "답장에 이모지", lambda s: "답장에 🦆 같은 이모지를 씀"),
     ("sticker", "sticker_enabled", True, "스티커", lambda s: f"확률 {_pct(s, 'sticker_probability', 0.15)}% · 스티커에 스티커로 답 {_pct(s, 'sticker_reply_probability', 0.5)}%"),
     ("unprompted", "unprompted_enabled", True, "자발적 발언", lambda s: "봇이 심심할 때 가끔 아무 말이나 함"),
@@ -47,16 +47,21 @@ SWITCHES = (
 )
 
 
+# a Discord modal holds at most 5 inputs, so the probabilities are split over two modals (two buttons)
+PERCENT_FIELDS = (("gif_percent", "gif_probability", 0.15, "GIF 확률 (0~100)"),
+                  ("reaction_percent", "reaction_probability", 0.15, "이모지 반응 확률: 호출 시 (0~100)"),
+                  ("ambient_reaction_percent", "ambient_reaction_probability", 0.05, "이모지 반응 확률: 호출 없을 때 (0~100)"),
+                  ("sticker_percent", "sticker_probability", 0.15, "스티커 확률 (0~100)"))
+REPLY_PERCENT_FIELDS = (("gif_reply_percent", "gif_reply_probability", 0.85, "GIF에 GIF로 답할 확률 (0~100)"),
+                        ("sticker_reply_percent", "sticker_reply_probability", 0.5, "스티커에 스티커로 답할 확률 (0~100)"))
+
+
 class PercentModal(discord.ui.Modal, title="확률 바꾸기"):
-    def __init__(self, settings: dict, save: Save, ctx=None):
-        super().__init__()
+    def __init__(self, settings: dict, save: Save, ctx=None, fields=PERCENT_FIELDS, title: str | None = None):
+        super().__init__(**({"title": title} if title else {}))
         self._settings, self._save, self._ctx = settings, save, ctx
         self._inputs: dict[str, discord.ui.TextInput] = {}
-        for kw, key, default, label in (("gif_percent", "gif_probability", 0.15, "GIF 확률 (0~100)"),
-                                        ("reaction_percent", "reaction_probability", 0.15, "이모지 반응 확률 (0~100)"),
-                                        ("sticker_percent", "sticker_probability", 0.15, "스티커 확률 (0~100)"),
-                                        ("gif_reply_percent", "gif_reply_probability", 0.85, "GIF에 GIF로 답할 확률 (0~100)"),
-                                        ("sticker_reply_percent", "sticker_reply_probability", 0.5, "스티커에 스티커로 답할 확률 (0~100)")):
+        for kw, key, default, label in fields:
             box = discord.ui.TextInput(label=label, default=str(_pct(settings, key, default)), max_length=3, required=False)
             self._inputs[kw] = box
             self.add_item(box)
@@ -85,12 +90,14 @@ class SettingsView(discord.ui.LayoutView):
         box.add_item(discord.ui.Separator())
         self.percent_btn = discord.ui.Button(label="확률 바꾸기", emoji="🎲", style=discord.ButtonStyle.primary)
         self.percent_btn.callback = self._percent
+        self.reply_percent_btn = discord.ui.Button(label="받아치기 확률", emoji="🔁", style=discord.ButtonStyle.primary)
+        self.reply_percent_btn.callback = self._reply_percent
         self.pause_btn = discord.ui.Button(label="윤수봇 재개" if paused else "윤수봇 중지", emoji="▶️" if paused else "⏹️",
                                            style=discord.ButtonStyle.success if paused else discord.ButtonStyle.danger)  # danger = red
         self.pause_btn.callback = self._pause
         back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
         back.callback = _go_home(settings, save, ctx)
-        box.add_item(discord.ui.ActionRow(self.percent_btn, self.pause_btn, back))
+        box.add_item(discord.ui.ActionRow(self.percent_btn, self.reply_percent_btn, self.pause_btn, back))
         self.add_item(box)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -111,6 +118,10 @@ class SettingsView(discord.ui.LayoutView):
 
     async def _percent(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_modal(PercentModal(_current(self._ctx, self._settings), self._save, self._ctx))
+
+    async def _reply_percent(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(PercentModal(_current(self._ctx, self._settings), self._save, self._ctx,
+                                                           fields=REPLY_PERCENT_FIELDS, title="받아치기 확률"))
 
     async def _pause(self, interaction: discord.Interaction) -> None:
         await self._apply(interaction, paused=not _current(self._ctx, self._settings).get("paused", False))

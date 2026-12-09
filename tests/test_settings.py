@@ -230,3 +230,19 @@ def test_two_admins_with_the_panel_open_do_not_undo_each_other():
         await b._toggler("sticker", "sticker_enabled", True)(click)   # ... the other turns stickers off from the old card
     asyncio.run(run())
     assert live["gif_enabled"] is False and live["sticker_enabled"] is False
+
+
+def test_reaction_chance_is_set_apart_for_called_and_uncalled():
+    import asyncio
+    from bot.settings_ui import PERCENT_FIELDS, REPLY_PERCENT_FIELDS, SettingsView
+    s = apply_changes(dict(DEFAULTS), reaction_percent=30, ambient_reaction_percent=7)
+    assert (s["reaction_probability"], s["ambient_reaction_probability"]) == (0.3, 0.07)
+
+    async def build(st):
+        return SettingsView(st, save=None)
+    t = _texts(asyncio.run(build(s)))
+    assert "호출 시 30%" in t and "호출 없을 때 7%" in t and "BTN:받아치기 확률" in t
+    for fields in (PERCENT_FIELDS, REPLY_PERCENT_FIELDS):   # Discord: at most 5 inputs a modal, labels up to 45 characters
+        assert len(fields) <= 5 and all(len(f[3]) <= 45 for f in fields)
+    assert {f[0] for f in PERCENT_FIELDS + REPLY_PERCENT_FIELDS} >= {"gif_percent", "reaction_percent", "ambient_reaction_percent",
+                                                                    "sticker_percent", "gif_reply_percent", "sticker_reply_percent"}

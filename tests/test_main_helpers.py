@@ -747,3 +747,32 @@ def test_answered_author_is_whom_the_reply_went_to_else_the_latest_new_speaker()
     assert answered_author(hist, 1) == 11                      # the Discord reply's target
     assert answered_author(hist, None) == 22                   # no reply link: the last new speaker
     assert answered_author([ChatLine("윤수봇", "왜", "bot")], None) is None
+
+
+def test_uncalled_reaction_is_gated_by_its_own_chance_a_cooldown_and_quiet_channels():
+    from types import SimpleNamespace as NS
+    bot, sent, asyncio = _unprompted_bot(last_author_id=2)
+    asked = []
+
+    async def fake_react(message):
+        asked.append(message.id)
+    bot._ambient_react = fake_react
+    msg = lambda i, ch=5: NS(id=i, channel=NS(id=ch))
+
+    async def run(*msgs):
+        for m in msgs:
+            bot._maybe_ambient_react(m, None)
+        await asyncio.sleep(0)
+
+    bot.data.settings.update(reaction_enabled=True, ambient_reaction_probability=1.0, reaction_probability=0.0)
+    asyncio.run(run(msg(1), msg(2)))
+    assert asked == [1]                                   # its own chance (not the called one), then the 10-minute gap
+    bot._ambient_react_at.clear()
+    asyncio.run(run(msg(3, ch=99)))                       # not a channel the bot may speak up in
+    assert asked == [1]
+    bot.data.settings.update(ambient_reaction_probability=0.0)
+    asyncio.run(run(msg(4)))
+    assert asked == [1]
+    bot.data.settings.update(ambient_reaction_probability=1.0, reaction_enabled=False)
+    asyncio.run(run(msg(5)))
+    assert asked == [1]

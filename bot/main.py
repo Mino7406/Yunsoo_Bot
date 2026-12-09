@@ -76,6 +76,7 @@ from persona.sources import TENOR_RE
 
 HISTORY_LIMIT = 40  # how far back the bot reads the chat: enough to keep the thread of a real conversation
 TICK_S = 0.25  # how often sessions are checked
+AMBIENT_REACTION_GAP_S = 600  # an emoji on a message nobody called the bot for: at most this often per channel
 GREET_TYPING_S = 0.6  # '입력 중...' shown before the instant greeting
 TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
 MAX_CAPTIONS = 3  # images described per message
@@ -300,6 +301,7 @@ class YunsooBot(discord.Client):
         self._synced = False
         self._unprompted: UnpromptedSchedule | None = None
         self._recent_unprompted: RecentUnprompted | None = None  # what it dropped in lately, so it never repeats itself
+        self._ambient_react_at: dict[int, float] = {}  # channel -> when it last asked the model about an uncalled reaction
         self.er_players: ErPlayers | None = None   # who is who in Eternal Return (None = feature off)
         self.er_watch: ErWatcher | None = None     # speaks up first about friends' streaks and swings (None = off)
         self.er_service: ErService | None = None
@@ -989,6 +991,8 @@ class YunsooBot(discord.Client):
         session = self.sessions.get(message.channel.id)
         invoked = (is_called(message.content, real_active=self._real_yunsoo_active(message.channel.id))
                    or answers_bot(message, self.user))
+        if not invoked and (session is None or not session.active):
+            self._maybe_ambient_react(message, guild_id)
         if session is None:
             if not invoked:
                 return
@@ -998,6 +1002,30 @@ class YunsooBot(discord.Client):
         if not was_active and invoked and is_bare_invocation([message.content]):
             session.take_batch()  # answered right here, not by the tick loop
             asyncio.create_task(self._greet(message))
+
+    def _maybe_ambient_react(self, message, guild_id: int | None) -> None:
+        """A message nobody called the bot for: now and then (ambient_reaction_probability, at most once per
+        AMBIENT_REACTION_GAP_S in a channel) ask the model whether 윤수 would put an emoji on it."""
+        s = self.data.settings
+        if not s.get("reaction_enabled", True) or not is_allowed(message.channel.id, guild_id, self._speak_up_ids()):
+            return
+        now = time.time()
+        if now - self._ambient_react_at.get(message.channel.id, 0.0) < AMBIENT_REACTION_GAP_S:
+            return
+        if self._rng.random() >= float(s.get("ambient_reaction_probability", 0.05)):
+            return
+        self._ambient_react_at[message.channel.id] = now
+        asyncio.create_task(self._ambient_react(message))
+
+    async def _ambient_react(self, message) -> None:
+        try:
+            history = await self._history(message.channel, new_ids=frozenset({message.id}))
+            emoji = await asyncio.to_thread(self.responder.ambient_reaction, history)
+            if emoji and not self.paused and strip_unusable_emojis(emoji, self._usable_emoji_ids()):
+                await message.add_reaction(emoji)
+                log.info("ambient reaction %s on %s in %s", emoji, message.id, message.channel.id)
+        except Exception:
+            log.warning("ambient reaction failed", exc_info=True)
 
     async def _greet(self, message) -> None:
         """Bare '하이 윤수': show '입력 중...' for a moment, then a canned 윤수 reaction. No history fetch, no LLM."""

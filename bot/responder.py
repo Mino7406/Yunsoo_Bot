@@ -37,6 +37,10 @@ ER_DENIAL_ASK = ("방금 친구가 이터널 리턴 전적을 보고 싶다고 �
 DISMISSAL_CHECK_ASK = ("새 메시지에 '꺼져'·'나가'·'빠져' 같은 말이 들어 있다. 친구가 지금 진짜 너한테 나가라고 한 거면 윤수답게 투덜대거나 쿨하게 "
                        "퇴장하는 한마디를 해라 (한 줄, 매번 다르게, reply는 true). 그 말을 얘기하거나 인용한 것(예: '꺼져 글자 인식되던거 고침'), "
                        "다른 친구한테 한 말, 노래·게임·짤·스티커 이름이면 퇴장하지 말고 reply 를 false 로 해라.")
+AMBIENT_REACTION_ASK = ("아무도 너를 부르지 않았다. 친구들끼리 하는 말이니 말로 끼어들지 마라 (reply는 false, messages는 비워라). "
+                        "대신 ▶ 메시지에 윤수가 이모지 반응을 하나 달 만한지만 정해라: 웃기거나, 어이없거나, 짜증·한탄·자랑처럼 감정이 뚜렷하면 "
+                        "그 감정에 맞는 이모지를 reaction 에 넣고, 밋밋한 말(일정·질문·정보·짧은 대답)이면 reaction 을 비워라. "
+                        "애매하면 비워라. 매번 🦆 만 고르지 마라.")
 log = logging.getLogger("yunsoo.responder")
 _URL_RE = re.compile(r"https?://\S+")
 
@@ -360,6 +364,19 @@ class Responder:
         if _DUCK in his and (valid is None or self._rng.random() < DUCK_REACTION_SHARE):
             return _DUCK
         return valid
+
+    def ambient_reaction(self, history: list[ChatLine]) -> str | None:
+        """A friend's message nobody called the bot for: ask the model whether 윤수 would put an emoji on it, and which.
+        (The chance of asking at all is ambient_reaction_probability, gated by the caller; this never says anything.)"""
+        try:
+            r = self._call(history, farewell=False, ask=AMBIENT_REACTION_ASK)
+        except LLMRateLimited:
+            self.stats["rate_limited"] += 1
+            return None
+        if r is None or not r.reaction:
+            return None
+        emoji = house_style(r.reaction.strip())
+        return emoji if emoji in allowed_emojis(self._data) else None
 
     def _friend_words(self) -> frozenset:
         """The roster's names (and the given-name part), which the fixation check must never count as a topic the bot made up."""

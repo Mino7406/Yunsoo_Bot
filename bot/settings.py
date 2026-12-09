@@ -9,7 +9,8 @@ DEFAULTS = {
     "gif_probability": 0.15,
     "emoji_enabled": True,
     "reaction_enabled": True,
-    "reaction_probability": 0.15,
+    "reaction_probability": 0.15,          # while the bot is in a conversation (called)
+    "ambient_reaction_probability": 0.05,  # a message nobody called the bot for: chance it asks the model whether to react
     "gif_reply_probability": 0.85,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
     "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
@@ -70,7 +71,7 @@ def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | 
                   sticker_reply_percent: float | None = None, unprompted: bool | None = None,
                   fact_learning: bool | None = None, meme_learning: bool | None = None,
                   news_paused: bool | None = None, news_toggle: str | None = None, stats: bool | None = None,
-                  er_watch: bool | None = None) -> dict:
+                  er_watch: bool | None = None, ambient_reaction_percent: float | None = None) -> dict:
     s = dict(settings)
     for key, value in (("sticker_enabled", sticker), ("paused", paused), ("gif_enabled", gif),
                        ("reaction_enabled", reaction), ("emoji_enabled", emoji), ("unprompted_enabled", unprompted),
@@ -79,6 +80,7 @@ def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | 
         if value is not None:
             s[key] = value
     for key, value in (("gif_probability", gif_percent), ("reaction_probability", reaction_percent),
+                       ("ambient_reaction_probability", ambient_reaction_percent),
                        ("sticker_probability", sticker_percent), ("gif_reply_probability", gif_reply_percent),
                        ("sticker_reply_probability", sticker_reply_percent)):
         if value is not None:
