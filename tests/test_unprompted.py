@@ -57,6 +57,21 @@ def test_choose_kind_respects_settings():
     assert "gif" not in {choose_kind(rng, {"emoji_enabled": True, "gif_enabled": True}, False) for _ in range(300)}
 
 
+def test_choose_kind_follows_the_shares_set_in_settings():
+    on = {"emoji_enabled": True, "gif_enabled": True, "sticker_enabled": True}
+    only_emoji_and_line = {**on, "unprompted_emoji_share": 0.7, "unprompted_line_share": 0.3, "unprompted_gif_share": 0.0,
+                           "unprompted_sticker_share": 0.0, "unprompted_eom_share": 0.0}
+    picks = [choose_kind(random.Random(i), only_emoji_and_line, True, has_stickers=True) for i in range(400)]
+    assert set(picks) == {"duck", "line"} and 0.6 < picks.count("duck") / len(picks) < 0.8
+    # a kind left alone at a share still is not picked twice running, unless it is the only one left with a share
+    assert choose_kind(random.Random(0), only_emoji_and_line, True, avoid_kind="duck") == "line"
+    only_line = {**only_emoji_and_line, "unprompted_emoji_share": 0.0}
+    assert all(choose_kind(random.Random(i), only_line, True, avoid_kind="line") == "line" for i in range(20))
+    nothing = {**only_line, "unprompted_line_share": 0.0}
+    assert choose_kind(random.Random(0), nothing, True, has_stickers=True) is None           # all 0%: says nothing
+    assert choose_kind(random.Random(0), {**only_line, "gif_enabled": False}, True) == "line"
+
+
 def responder(provider=None):
     d = data()
     return Responder(d, ExampleIndex(d.examples), provider or Fake(), rng=random.Random(0))

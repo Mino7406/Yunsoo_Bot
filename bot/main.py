@@ -1231,6 +1231,9 @@ class YunsooBot(discord.Client):
         kind = choose_kind(self._rng, self.data.settings, bool(self.data.gifs), avoid_kind=recent.last_kind(),
                            has_stickers=bool(self._stickers.get(channel.guild.id))
                            if getattr(channel, "guild", None) is not None else False)  # not the same kind twice running
+        if kind is None:
+            log.info("unprompted: every kind it could use is set to 0%% in /설정, saying nothing")
+            return
         history = await self._history(channel)
         self._recall(channel.id)
         outcome = await asyncio.to_thread(self.responder.unprompted, kind, history, recent.texts(), recent.gifs())

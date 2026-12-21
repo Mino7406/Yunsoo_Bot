@@ -246,3 +246,26 @@ def test_reaction_chance_is_set_apart_for_called_and_uncalled():
         assert len(fields) <= 5 and all(len(f[3]) <= 45 for f in fields)
     assert {f[0] for f in PERCENT_FIELDS + REPLY_PERCENT_FIELDS} >= {"gif_percent", "reaction_percent", "ambient_reaction_percent",
                                                                     "sticker_percent", "gif_reply_percent", "sticker_reply_percent"}
+
+
+def test_unprompted_kinds_get_their_own_shares_in_settings():
+    import asyncio
+    import inspect
+    from bot.settings_ui import UNPROMPTED_PERCENT_FIELDS, SettingsView
+    from bot.unprompted import KIND_WEIGHTS
+    assert sum(KIND_WEIGHTS.values()) == 1.0     # the defaults read as plain percentages
+    s = apply_changes(dict(DEFAULTS), unprompted_emoji_percent=50, unprompted_sticker_percent=0, unprompted_gif_percent=10,
+                      unprompted_line_percent=30, unprompted_eom_percent=10)
+    assert (s["unprompted_emoji_share"], s["unprompted_sticker_share"], s["unprompted_line_share"]) == (0.5, 0.0, 0.3)
+    assert apply_changes(s)["unprompted_emoji_share"] == 0.5                     # untouched when not asked
+
+    async def build(st):
+        return SettingsView(st, save=None)
+    t = _texts(asyncio.run(build(dict(DEFAULTS))))
+    assert "이모지 32% · 스티커 4% · GIF 20% · 한마디 20% · 엄 24%" in t and "BTN:자발적 발언 비율" in t
+    t = _texts(asyncio.run(build(apply_changes(dict(DEFAULTS), unprompted_emoji_percent=100, unprompted_sticker_percent=0,
+                                               unprompted_gif_percent=0, unprompted_line_percent=100, unprompted_eom_percent=0))))
+    assert "이모지 50% · 스티커 0% · GIF 0% · 한마디 50% · 엄 0%" in t               # relative shares: the real chance is shown
+    params = inspect.signature(apply_changes).parameters
+    assert len(UNPROMPTED_PERCENT_FIELDS) <= 5 and all(len(f[3]) <= 45 and f[0] in params for f in UNPROMPTED_PERCENT_FIELDS)
+    assert len("자발적 발언 비율 (합이 100이 아니면 비율대로)") <= 45                 # Discord's modal title limit

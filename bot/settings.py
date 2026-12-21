@@ -4,6 +4,8 @@ import random
 import re
 from pathlib import Path
 
+from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS
+
 DEFAULTS = {
     "gif_enabled": True,
     "gif_probability": 0.15,
@@ -24,6 +26,8 @@ DEFAULTS = {
     "news_paused": False,  # /설정 > 소식 설정: no notices are posted at all (they are skipped, not held back)
     "news_off": [],        # game keys (NEWS_GAMES) whose notices are switched off
     "paused": False,  # the red button in /설정: everything stops (replies, learning, unprompted posts, coupon alerts)
+    # /설정 > 자발적 발언 비율: how its unprompted posts split over emoji / sticker / GIF / one-liner / 엄 (relative shares)
+    **{KIND_SETTINGS[k]: w for k, w in KIND_WEIGHTS.items()},
 }
 # games whose official notices the bot posts: (key used by the watchers, name, what it announces)
 NEWS_GAMES = (
@@ -71,7 +75,10 @@ def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | 
                   sticker_reply_percent: float | None = None, unprompted: bool | None = None,
                   fact_learning: bool | None = None, meme_learning: bool | None = None,
                   news_paused: bool | None = None, news_toggle: str | None = None, stats: bool | None = None,
-                  er_watch: bool | None = None, ambient_reaction_percent: float | None = None) -> dict:
+                  er_watch: bool | None = None, ambient_reaction_percent: float | None = None,
+                  unprompted_emoji_percent: float | None = None, unprompted_sticker_percent: float | None = None,
+                  unprompted_gif_percent: float | None = None, unprompted_line_percent: float | None = None,
+                  unprompted_eom_percent: float | None = None) -> dict:
     s = dict(settings)
     for key, value in (("sticker_enabled", sticker), ("paused", paused), ("gif_enabled", gif),
                        ("reaction_enabled", reaction), ("emoji_enabled", emoji), ("unprompted_enabled", unprompted),
@@ -82,7 +89,10 @@ def apply_changes(settings: dict, gif: bool | None = None, gif_percent: float | 
     for key, value in (("gif_probability", gif_percent), ("reaction_probability", reaction_percent),
                        ("ambient_reaction_probability", ambient_reaction_percent),
                        ("sticker_probability", sticker_percent), ("gif_reply_probability", gif_reply_percent),
-                       ("sticker_reply_probability", sticker_reply_percent)):
+                       ("sticker_reply_probability", sticker_reply_percent),
+                       (KIND_SETTINGS["duck"], unprompted_emoji_percent), (KIND_SETTINGS["sticker"], unprompted_sticker_percent),
+                       (KIND_SETTINGS["gif"], unprompted_gif_percent), (KIND_SETTINGS["line"], unprompted_line_percent),
+                       (KIND_SETTINGS["eom"], unprompted_eom_percent)):
         if value is not None:
             s[key] = _pct(value)
     if news_toggle is not None:  # flip one game in news_off

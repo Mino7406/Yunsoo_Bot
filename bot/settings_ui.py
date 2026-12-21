@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 import discord
 
 from bot.settings import NEWS_GAMES, apply_changes, is_admin
+from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS, kind_weights
 
 _NUM_RE = re.compile(r"-?\d+")
 Save = Callable[[dict], Awaitable[None]]
@@ -33,13 +34,25 @@ def _pct(s: dict, key: str, default: float) -> int:
     return round(float(s.get(key, default)) * 100)
 
 
+_KIND_NAMES = (("duck", "이모지"), ("sticker", "스티커"), ("gif", "GIF"), ("line", "한마디"), ("eom", "엄"))
+
+
+def unprompted_mix(s: dict) -> str:
+    """The 자발적 발언 row: how its posts split, as the real chance of each (the shares are relative)."""
+    w = kind_weights(s)
+    total = sum(w.values())
+    if total <= 0:
+        return "비율이 모두 0%라 아무것도 안 함"
+    return " · ".join(f"{name} {round(w[k] / total * 100)}%" for k, name in _KIND_NAMES)
+
+
 # (apply_changes keyword, settings key, default, title, how the row reads given the settings)
 SWITCHES = (
     ("gif", "gif_enabled", True, "GIF", lambda s: f"확률 {_pct(s, 'gif_probability', 0.15)}% · GIF에 GIF로 답 {_pct(s, 'gif_reply_probability', 0.85)}%"),
     ("reaction", "reaction_enabled", True, "이모지 반응", lambda s: f"호출 시 {_pct(s, 'reaction_probability', 0.15)}% · 호출 없을 때 {_pct(s, 'ambient_reaction_probability', 0.05)}%"),
     ("emoji", "emoji_enabled", True, "답장에 이모지", lambda s: "답장에 🦆 같은 이모지를 씀"),
     ("sticker", "sticker_enabled", True, "스티커", lambda s: f"확률 {_pct(s, 'sticker_probability', 0.15)}% · 스티커에 스티커로 답 {_pct(s, 'sticker_reply_probability', 0.5)}%"),
-    ("unprompted", "unprompted_enabled", True, "자발적 발언", lambda s: "봇이 심심할 때 가끔 아무 말이나 함"),
+    ("unprompted", "unprompted_enabled", True, "자발적 발언", lambda s: f"봇이 심심할 때 가끔 아무 말이나 함 · {unprompted_mix(s)}"),
     ("er_watch", "er_watch_enabled", True, "게임 결과 알림", lambda s: "친구가 이터널 리턴 판을 끝내면 연승·연패·눈에 띄는 판을 카드와 함께 먼저 말함"),
     ("fact_learning", "fact_learning_enabled", True, "사실 학습", lambda s: "몇 시간마다 대화를 읽고 이야기를 기억/학습"),
     ("meme_learning", "meme_learning_enabled", False, "밈 학습", lambda s: "매일 인터넷 밈을 훑고 기억/학습"),
@@ -54,6 +67,13 @@ PERCENT_FIELDS = (("gif_percent", "gif_probability", 0.15, "GIF 확률 (0~100)")
                   ("sticker_percent", "sticker_probability", 0.15, "스티커 확률 (0~100)"))
 REPLY_PERCENT_FIELDS = (("gif_reply_percent", "gif_reply_probability", 0.85, "GIF에 GIF로 답할 확률 (0~100)"),
                         ("sticker_reply_percent", "sticker_reply_probability", 0.5, "스티커에 스티커로 답할 확률 (0~100)"))
+# what an unprompted post is: relative shares, so they need not add up to 100 (each one's real chance shows on the card)
+UNPROMPTED_PERCENT_FIELDS = tuple((f"unprompted_{name}_percent", KIND_SETTINGS[kind], KIND_WEIGHTS[kind], label) for name, kind, label in (
+    ("emoji", "duck", "이모지 (물음표 이렘·🦆) 비율 (0~100)"),
+    ("sticker", "sticker", "스티커 비율 (0~100)"),
+    ("gif", "gif", "GIF 비율 (0~100)"),
+    ("line", "line", "상황 보고 한마디 비율 (0~100)"),
+    ("eom", "eom", "엄·엄준 같은 짧은 밈 비율 (0~100)")))
 
 
 class PercentModal(discord.ui.Modal, title="확률 바꾸기"):
@@ -92,12 +112,14 @@ class SettingsView(discord.ui.LayoutView):
         self.percent_btn.callback = self._percent
         self.reply_percent_btn = discord.ui.Button(label="받아치기 확률", emoji="🔁", style=discord.ButtonStyle.primary)
         self.reply_percent_btn.callback = self._reply_percent
+        self.unprompted_percent_btn = discord.ui.Button(label="자발적 발언 비율", emoji="💬", style=discord.ButtonStyle.primary)
+        self.unprompted_percent_btn.callback = self._unprompted_percent
         self.pause_btn = discord.ui.Button(label="윤수봇 재개" if paused else "윤수봇 중지", emoji="▶️" if paused else "⏹️",
                                            style=discord.ButtonStyle.success if paused else discord.ButtonStyle.danger)  # danger = red
         self.pause_btn.callback = self._pause
         back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
         back.callback = _go_home(settings, save, ctx)
-        box.add_item(discord.ui.ActionRow(self.percent_btn, self.reply_percent_btn, self.pause_btn, back))
+        box.add_item(discord.ui.ActionRow(self.percent_btn, self.reply_percent_btn, self.unprompted_percent_btn, self.pause_btn, back))
         self.add_item(box)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -122,6 +144,10 @@ class SettingsView(discord.ui.LayoutView):
     async def _reply_percent(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_modal(PercentModal(_current(self._ctx, self._settings), self._save, self._ctx,
                                                            fields=REPLY_PERCENT_FIELDS, title="받아치기 확률"))
+
+    async def _unprompted_percent(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(PercentModal(_current(self._ctx, self._settings), self._save, self._ctx,
+                                                           fields=UNPROMPTED_PERCENT_FIELDS, title="자발적 발언 비율 (합이 100이 아니면 비율대로)"))
 
     async def _pause(self, interaction: discord.Interaction) -> None:
         await self._apply(interaction, paused=not _current(self._ctx, self._settings).get("paused", False))
