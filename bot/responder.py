@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from bot.gameinfo import InfoQuestion
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
-                         retrieval_query, voice_head, voice_tail, is_flowing)
+                         retrieval_query, voice_head, voice_tail, is_flowing, QUESTION_EMOJI)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
 
@@ -242,9 +242,12 @@ MAX_IMAGES = 3  # images per LLM call (cost)
 GIF_COOLDOWN_LINES = 8  # no new GIF if the bot sent one within the last few lines
 DROP_TRAILING_KK = 0.8  # how often a "... ㅋㅋ" tail is cut, so it doesn't sound flippant every line
 MIN_GIF_OVERLAP = 2
-DUCK_REACTION_SHARE = 0.25  # 🦆 is 윤수's top emoji, but a pick that fits the moment should usually win
+# 윤수's go-to lone emoji ("signature"): for years the 🦆, these days mostly the 물음표 이렘. Wherever the bot falls back on
+# it, the 이렘 comes out this share of the time and the 🦆 the rest (only the 🦆 where the 이렘 can't be sent).
+IREM_SHARE = 0.65
+DUCK_REACTION_SHARE = 0.25  # the signature emoji as a reaction anyway, but a pick that fits the moment should usually win
 EMOJI_REPEAT_LINES = 10  # an emoji answer never repeats an emoji the bot sent within the last few lines (4× 💀 in a row)
-EMOJI_DUCK_SHARE = 0.2   # an emoji answer is 윤수's own 🦆 now and then, whatever the model picked
+EMOJI_DUCK_SHARE = 0.2   # an emoji answer is 윤수's own signature emoji now and then, whatever the model picked
 
 
 @dataclass
@@ -353,16 +356,25 @@ class Responder:
         # as "this bot doesn't get the context".)
         return pick_gif(self._data.gifs, retrieval_query(history), self._rng)
 
+    def _signature_emoji(self, avoid=(), duck_ok: bool = True) -> str | None:
+        """윤수's go-to lone emoji: the 물음표 이렘 IREM_SHARE of the time, else the 🦆; the other one when this one is in `avoid`
+        (just sent). The 🦆 alone where the 이렘 can't be sent; None if duck_ok is off and the 이렘 can't be sent either."""
+        options = [e for e, ok in ((QUESTION_EMOJI, QUESTION_EMOJI in allowed_emojis(self._data)), (_DUCK, duck_ok)) if ok]
+        if len(options) < 2:
+            return options[0] if options else None
+        pick, other = options if self._rng.random() < IREM_SHARE else options[::-1]
+        return other if pick in avoid and other not in avoid else pick
+
     def _reaction(self, emoji: str | None) -> str | None:
-        """Probability-gated reaction; mostly 🦆 (his top emoji), otherwise the model's pick if it is one of his."""
+        """Probability-gated reaction: the model's pick if it is one of his, sometimes (or when it has none) his signature emoji."""
         s = self._data.settings
         his = allowed_emojis(self._data)
         if not s.get("reaction_enabled") or self._rng.random() >= float(s.get("reaction_probability", 0)):
             return None
         emoji = house_style(emoji) if emoji else emoji   # ❓ goes out as the 물음표 이렘
         valid = emoji if emoji in his else None
-        if _DUCK in his and (valid is None or self._rng.random() < DUCK_REACTION_SHARE):
-            return _DUCK
+        if (_DUCK in his or QUESTION_EMOJI in his) and (valid is None or self._rng.random() < DUCK_REACTION_SHARE):
+            return self._signature_emoji(duck_ok=_DUCK in his)
         return valid
 
     def ambient_reaction(self, history: list[ChatLine]) -> str | None:
@@ -423,7 +435,9 @@ class Responder:
                 found_url = found_url or url
             m = _URL_RE.sub("", m).strip()
             m = m.replace("진짜윤수", "본체")  # the history's label for the real one; friends call him 본체 (우윤수 is the bot's name too)
-            if m != _DUCK:
+            if m == _DUCK:  # the model's "nothing to say" duck: 윤수's signature emoji, so mostly the 물음표 이렘 now
+                m = self._signature_emoji()
+            else:
                 m = " ".join(m.replace(_DUCK, " ").split())
             if not emoji_on:
                 m = " ".join(_EMOJI_RE.sub(" ", _CUSTOM_EMOJI_RE.sub(" ", m)).split())
@@ -485,8 +499,9 @@ class Responder:
                     return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
             aimed = any(l.new and l.kind != "bot" and (l.to_bot or line_called(l)) for l in history)  # called by name counts too
             if aimed and self._data.settings.get("emoji_enabled", True):
-                # said to the bot but nothing worth saying back: 윤수's lone 🦆 instead of silence
-                return Outcome([_DUCK], None, False, self._reply_target(r, history), None, r.learn)
+                # said to the bot but nothing worth saying back: 윤수's lone signature emoji instead of silence
+                return Outcome([self._signature_emoji(self._recent_bot_emojis(history))], None, False,
+                               self._reply_target(r, history), None, r.learn)
             sticker = self._sticker(r.sticker, history)
             if sticker:
                 return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
@@ -598,7 +613,8 @@ class Responder:
             if pool:
                 return self._rng.choices([t for t, _ in pool], weights=[c for _, c in pool])[0]
         pool = [(t, w) for t, w in SHORT_REACTIONS if emoji_ok or t != _DUCK]
-        return self._rng.choices([t for t, _ in pool], weights=[w for _, w in pool])[0]
+        pick = self._rng.choices([t for t, _ in pool], weights=[w for _, w in pool])[0]
+        return self._signature_emoji(self._recent_bot_emojis(history or [])) if pick == _DUCK else pick
 
     def _reaction_outcome(self, pick: str, r: LLMReply, history: list[ChatLine]) -> Outcome:
         """Send the reaction as a message, or (for an emoji, about half the time) put it on their message instead."""
@@ -672,17 +688,25 @@ class Responder:
         words, _ = self._clean_messages(r.messages)
         return Outcome(words[:1] if r.reply else [], None, False, target, learn=r.learn)
 
+    @staticmethod
+    def _recent_bot_emojis(history: list[ChatLine]) -> set[str]:
+        return {t for l in history[-EMOJI_REPEAT_LINES:] if l.kind == "bot" for t in _emoji_tokens(l.text)}
+
+    def _fresh_signature(self, recent: set[str]) -> str | None:
+        """The signature emoji (물음표 이렘 or 🦆), but only one the bot did not just send."""
+        pick = self._signature_emoji(recent, duck_ok=_DUCK in allowed_emojis(self._data))
+        return pick if pick not in recent else None
+
     def _fresh_emoji(self, picks: list[str], history: list[ChatLine]) -> str | None:
         """The model's first pick, unless the bot just sent it (the same emoji over and over reads as a stuck bot): then its
-        next pick, or 🦆. Now and then 🦆 anyway, 윤수's own favourite."""
+        next pick, or the signature emoji. Now and then the signature emoji anyway, 윤수's own favourite."""
         if not picks:
             return None
-        recent = {t for l in history[-EMOJI_REPEAT_LINES:] if l.kind == "bot" for t in _emoji_tokens(l.text)}
-        duck_ok = _DUCK in allowed_emojis(self._data) and _DUCK not in recent
+        recent = self._recent_bot_emojis(history)
         fresh = [t for t in picks if t not in recent]
-        if fresh and fresh[0] != _DUCK and duck_ok and self._rng.random() < EMOJI_DUCK_SHARE:
-            return _DUCK
-        return fresh[0] if fresh else (_DUCK if duck_ok else None)
+        if fresh and fresh[0] != _DUCK and self._rng.random() < EMOJI_DUCK_SHARE:
+            return self._fresh_signature(recent) or fresh[0]
+        return fresh[0] if fresh else self._fresh_signature(recent)
 
     def search_instead(self, history: list[ChatLine]) -> Outcome | None:
         """The chat model did not know (or asked what the friend meant): look it up on the web and answer from that. Returns
@@ -979,11 +1003,11 @@ class Responder:
     def unprompted(self, kind: str, history: list[ChatLine], avoid_texts: list[str] | None = None,
                    avoid_gifs: set[str] | None = None) -> Outcome:
         """Something to drop into the channel unasked, never what it said (or sent) in its last few unprompted posts.
-        Anything that can't be done falls back to a duck or an 엄."""
+        Anything that can't be done falls back to an emoji (물음표 이렘 or 🦆) or an 엄."""
         s = self._data.settings
         recent = list(avoid_texts or [])
         if kind == "duck" and s.get("emoji_enabled", True):
-            return Outcome([_DUCK], None, False)
+            return Outcome([self._unprompted_emoji(recent)], None, False)
         if kind == "sticker" and s.get("sticker_enabled", True) and getattr(self._data, "sticker_names", None):
             names = [n for n in self._data.sticker_names if f"sticker:{n}" not in (avoid_gifs or set())] or list(self._data.sticker_names)
             return Outcome([], None, False, sticker=self._rng.choice(names))
@@ -1007,10 +1031,15 @@ class Responder:
                     reply_id = target.msg_id if target is not None and target.kind != "bot" and target.msg_id else None
                     return Outcome(messages[:2], None, False, reply_to_id=reply_id)
                 log.info("unprompted line repeats an earlier one, trying again: %s", messages)
-            if s.get("emoji_enabled", True) and not self._repeats([_DUCK], recent[-1:]):
-                return Outcome([_DUCK], None, False)
+            emoji = self._unprompted_emoji(recent)
+            if s.get("emoji_enabled", True) and not self._repeats([emoji], recent[-1:]):
+                return Outcome([emoji], None, False)
         fresh = [e for e in EOM_LINES if not self._repeats([e], recent)] or list(EOM_LINES)
         return Outcome([self._rng.choice(fresh)], None, False)
+
+    def _unprompted_emoji(self, recent: list[str]) -> str:
+        """The lone emoji it drops unasked: the signature emoji, but not the one that was its last unprompted post."""
+        return self._signature_emoji({e for e in (QUESTION_EMOJI, _DUCK) if self._repeats([e], recent[-1:])})
 
     def greet(self) -> Outcome:
         return Outcome([self._rng.choice(GREETINGS)], None, False)

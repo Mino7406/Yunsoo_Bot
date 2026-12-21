@@ -271,6 +271,27 @@ def test_reactions_are_mostly_duck():
     assert set(picks(None)) == {"🦆"}   # no (valid) pick from the model: the duck
 
 
+IREM = "<:Irem:1502738258197610587>"
+
+
+def _with_irem(reply, seed):
+    r = responder(Fake(reply))
+    r._rng = random.Random(seed)
+    r._data.emojis = [{"emoji": "🦆", "count": 740}, {"emoji": "💀", "count": 87}, {"emoji": "❓", "count": 68}]  # ❓ = 물음표 이렘
+    r._data.settings.update(reaction_enabled=True, reaction_probability=1.0)
+    return r
+
+
+def _mostly_irem(got):
+    assert set(got) == {IREM, "🦆"} and 0.5 < got.count(IREM) / len(got) < 0.8
+
+
+def test_where_the_duck_used_to_go_it_is_mostly_the_question_irem_now_but_still_a_duck_sometimes():
+    _mostly_irem([_with_irem(LLMReply(False, [], None, reply_to=2), s).respond(_hist()).messages[0] for s in range(300)])
+    _mostly_irem([_with_irem(LLMReply(True, ["ㅇㅇ"], None, reaction=None), s).respond(_hist()).reaction for s in range(300)])
+    _mostly_irem([_with_irem(LLMReply(True, ["🦆"], None), s).respond(_hist()).messages[0] for s in range(300)])
+
+
 def test_learned_fact_passed_through():
     out = responder(Fake(LLMReply(True, ["아 그거 시렌이구나"], None, learn="시렌 = 이터널 리턴 실험체"))).respond(_hist())
     assert out.learn == "시렌 = 이터널 리턴 실험체"

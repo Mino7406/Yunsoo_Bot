@@ -73,6 +73,29 @@ def test_duck_eom_and_gif_outcomes():
     assert g.messages == [] and g.gif in r._data.gifs
 
 
+IREM = "<:Irem:1502738258197610587>"
+
+
+def with_irem(seed=0, provider=None):
+    r = responder(provider)
+    r._rng = random.Random(seed)
+    r._data.server_emojis = [{"emoji": IREM, "caption": "머리 위 물음표 띄운 멍한 얼굴"}]
+    return r
+
+
+def test_unprompted_emoji_is_mostly_the_question_irem_but_still_a_duck_sometimes():
+    picks = [with_irem(i).unprompted("duck", HIST).messages[0] for i in range(300)]
+    assert set(picks) == {IREM, "🦆"}
+    assert 0.5 < picks.count(IREM) / len(picks) < 0.8
+
+
+def test_unprompted_emoji_is_not_the_one_it_dropped_last_time():
+    for i in range(30):
+        assert with_irem(i).unprompted("duck", HIST, [IREM]).messages == ["🦆"]
+        assert with_irem(i).unprompted("duck", HIST, ["🦆"]).messages == [IREM]
+        assert with_irem(i, Fake(LLMUnavailable("x"))).unprompted("line", HIST, [IREM]).messages == ["🦆"]
+
+
 def test_duck_falls_back_when_emoji_off_and_gif_when_disabled():
     r = responder()
     r._data.settings["emoji_enabled"] = False

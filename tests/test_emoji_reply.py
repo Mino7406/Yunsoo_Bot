@@ -139,7 +139,7 @@ def test_server_irem_emojis_are_listed_with_captions_and_may_be_sent_or_reacted(
         r._data.server_emojis = d.server_emojis
         r._rng = random.Random(seed)
         sent.add(r.respond(hist(IREM + " [이미지: 웃는 이렘]")).messages[0])
-    assert sent == {IREM_GIF, "🦆"}
+    assert IREM_GIF in sent and sent - {IREM_GIF} and sent <= {IREM_GIF, IREM, "🦆"}   # now and then the signature emoji instead
     assert any(r._reaction(IREM) == IREM for _ in range(20))
 
 
