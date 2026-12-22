@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from bot.er.community import DcGallery, extract_codes, is_coupon_title
+from bot.er.community import DcGallery, _STOP, _URL, extract_codes, is_coupon_title
 from bot.er.intent import _GAME_RE
 from bot.er.news import KST, NewsError, OfficialNews, Post
 from bot.er.patchnote import _OTHER_GAME_RE, parse_day
@@ -23,7 +23,8 @@ RECHECK_S = 12 * 3600  # a coupon post younger than this is re-read every round,
 NOTICE_RECHECK_S = 300
 DONE_RECHECK_EVERY = 20  # ...but once its code has been announced, only every 20th round (~10 minutes)
 _MENTION = re.compile(r"쿠폰")
-_CODE = re.compile(r"(?:쿠폰\s*)?(?:코드|번호)\s*(?:는|은|:|：)\s*[`'\"“‘]?\s*([A-Za-z0-9][A-Za-z0-9\-]{3,39})(?![A-Za-z0-9\-])")
+# "코드" has to be its own word (or glued to "쿠폰"): "디스코드 : ..." and "전화번호 : ..." are not coupon codes
+_CODE = re.compile(r"(?:쿠폰\s*|(?<![가-힣A-Za-z]))(?:코드|번호)\s*(?:는|은|:|：)\s*[`'\"“‘]?\s*([A-Za-z0-9][A-Za-z0-9\-]{3,39})(?![A-Za-z0-9\-])")
 _REWARD = re.compile(r"(?:쿠폰\s*)?(?:리워드|보상)\s*(?:은|는|:|：)\s*(.+)")
 _EXPIRY = re.compile(r"(?:쿠폰\s*)?(?:유효\s*기간|사용\s*기간|기간)\s*(?:은|는|:|：)\s*(.+)")
 
@@ -42,8 +43,11 @@ class Coupon:
 
 
 def parse_coupons(text: str, post: Post, images: list[str] | None = None) -> list[Coupon]:
-    """Every coupon code in an article body, each with the reward and validity listed around it."""
-    lines = text.split("\n")
+    """Every coupon code in an article body, each with the reward and validity listed around it. A post that never
+    says "쿠폰" has none, and a link is never a code."""
+    if not _MENTION.search(f"{post.title}\n{post.summary}\n{text}"):
+        return []
+    lines = _URL.sub(" ", text).split("\n")
     hits = [(i, m.group(1)) for i, l in enumerate(lines) for m in [_CODE.search(l)] if m]
     def heading(l: str) -> bool:  # "미스틱 퓨어 바니 수아의 선물 쿠폰": names a coupon; a whole sentence does not
         return l.rstrip().endswith("쿠폰") and len(l) <= 60 and ":" not in l and "：" not in l
@@ -180,10 +184,12 @@ class CouponWatcher:
         out = []
         for h in self._state["history"]:
             try:
+                if h["code"].lower() in _STOP:  # a link that was once mistaken for a coupon
+                    continue
                 posted = date.fromisoformat(h["posted"]) if h.get("posted") else None
                 out.append(Coupon(h["code"], h.get("reward"), h.get("expires"), h.get("name") or "", h.get("url") or "",
                                   int(h.get("post_id") or 0), h.get("image"), bool(h.get("verified", True)), posted))
-            except (KeyError, ValueError, TypeError):
+            except (KeyError, ValueError, TypeError, AttributeError):
                 continue
         return out
 

@@ -75,6 +75,35 @@ def test_two_coupons_in_one_post_keep_their_own_rewards():
     assert (b.code, b.reward, b.name) == ("BBBB2222", "둘째", "B 쿠폰")
 
 
+def codes_in(body: str, title: str = "제목") -> list[str]:
+    text, _ = parse_article(article_html(body))
+    return [c.code for c in parse_coupons(text, parse_posts(json.loads(listing((7, title, ""))), "news")[0])]
+
+
+FAN_GAME_BODY = ("<p>게임 바로가기 : https://game.example.app/</p><p>디스코드 : https://discord.gg/s8abcdef</p>"
+                 "<p>이터널 리턴 인게임 보상은 지급되지 않습니다.</p>")
+
+
+def test_a_post_about_something_else_is_not_a_coupon():
+    assert codes_in(FAN_GAME_BODY, "팬메이드 게임 '블토체스' 오픈 안내") == []   # "디스코드 : https" once went out as a coupon
+    assert codes_in("<p>입장 코드 : ROOM1234</p>", "커스텀 대회 안내") == []     # a code, but nobody says coupon
+
+
+def test_in_a_coupon_post_only_the_coupon_code_counts():
+    body = ("<p>디스코드 : yunsoo1234</p><p>QR코드 : SCANME12</p><p>전화번호 : 02-1234-5678</p>"
+            "<p>쿠폰 코드 : https://example.com/coupon</p>{}")
+    assert codes_in(body.format(""), "쿠폰 안내") == []
+    for line in ("쿠폰 코드 : REAL2026", "쿠폰코드: REAL2026", "- 쿠폰 번호: REAL2026", "코드 : REAL2026"):
+        assert codes_in(body.format(f"<p>{line}</p>"), "쿠폰 안내") == ["REAL2026"], line
+
+
+def test_a_link_recorded_as_a_coupon_is_dropped_from_the_history(site, tmp_path):
+    rows = [{"code": c, "name": "x", "url": "https://x/1", "post_id": 1, "posted": "2026-11-27"} for c in ("https", "REAL2026")]
+    (tmp_path / "coupons.json").write_text(json.dumps({"seeded": True, "history": rows}), encoding="utf-8")
+    w, _ = watcher(site, tmp_path)
+    assert [c.code for c in w.history()] == ["REAL2026"]
+
+
 def test_announcement_puts_the_code_alone_in_a_copyable_block():
     msg = announcement(Coupon("ABC12345", None, None, "이름", "https://x/1", 1, IMG))
     assert msg == "🎁 **이리 쿠폰 떴음**\n```\nABC12345\n```"   # with the picture, only the copyable code is text
@@ -183,6 +212,7 @@ def test_gallery_row_and_code_extraction():
     assert extract_codes(text) == [("ER2026HOT", None, None)]
     assert "NOTTHIS9" not in text
     assert extract_codes("쿠폰 어디서 받음?\n코드 있음?") == []   # no code-like token: nothing
+    assert extract_codes("쿠폰 떴음?\n디스코드 abcdef123 들어오셈") == []   # "코드" inside "디스코드"
 
 
 def test_gallery_tip_is_unverified_and_first_round_is_silent(site, tmp_path):
