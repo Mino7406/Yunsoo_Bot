@@ -100,8 +100,12 @@ def steam_get(url, headers=None):
     if "GetOwnedGames" in url:
         if q["steamid"] == "76561197960287931":
             return json.dumps({"response": {}})                                     # a private profile answers with nothing
+        if q["steamid"] == "76561197960287932":
+            return json.dumps({"response": {"game_count": 2, "games": [{"appid": n, "name": f"Game {n}", "playtime_forever": 0} for n in (1, 2)]}})
         return json.dumps({"response": {"game_count": 3, "games": [{"appid": 1, "name": "Dota 2", "playtime_forever": 120000, "playtime_2weeks": 600},
                                                                      {"appid": 2, "name": "CS2", "playtime_forever": 6000}, {"appid": 3, "name": "Never", "playtime_forever": 0}]}})
+    if q["steamid"] == "76561197960287932":
+        return json.dumps({"response": {"total_count": 0}})
     return json.dumps({"response": {"games": [{"name": "Dota 2", "playtime_2weeks": 600}]}})
 
 
@@ -120,6 +124,16 @@ def test_steam_playtime_card_and_its_failures(monkeypatch):
     assert e.value.kind == "private"
     lines, files = gameprofiles.show("종률", "steam", "gaben", get=steam_get, steam_key="")
     assert files == [] and "준비 중" in lines[0]
+
+
+def test_hidden_hours_are_not_zero_hours():
+    """The library is public but not how long each game was played: Steam gives 0 for all of them."""
+    from bot.games import steam
+    steam._cache._data.clear()
+    with pytest.raises(ProfileError) as e:
+        steam.card_for("76561197960287932", "K", steam_get)
+    assert e.value.kind == "no_hours" and "숨겨" in gameprofiles.ERRORS["no_hours"]
+    assert not gameprofiles.refused([gameprofiles.ERRORS["no_hours"]])                          # the account itself is right: it stays on file
 
 
 def test_a_steam_profile_in_the_request_and_a_taught_steam_id():

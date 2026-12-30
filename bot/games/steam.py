@@ -1,5 +1,5 @@
 """Steam playtime from Valve's Web API (needs STEAM_API_KEY): total hours, the games played most, what was played in the last two
-weeks, drawn as one card. Only works for profiles whose game details are public. Every failure is a ProfileError."""
+weeks, drawn as one card. Only works for profiles whose game details and hours are public. Every failure is a ProfileError."""
 import json
 import re
 import urllib.parse
@@ -53,6 +53,8 @@ def fetch(ref: str, key: str, get=http_text) -> dict:
         if "games" not in owned:
             raise ProfileError("private", ref)   # game details are not public (or the account owns nothing)
         recent = _get("IPlayerService/GetRecentlyPlayedGames/v1/", key, get, steamid=sid, count=5).get("games", [])
+        if owned["games"] and not any(g.get("playtime_forever") for g in owned["games"]):
+            raise ProfileError("no_hours", ref)  # the games are public, the hours are not: Steam then says 0 for every one of them
         return {"id": sid, "name": who.get("personaname") or clean_ref(ref), "avatar": who.get("avatarfull"), "since": who.get("timecreated"),
                 "games": owned["games"], "count": owned.get("game_count", len(owned["games"])), "recent": recent}
     return _cache.get("steam:" + clean_ref(ref).lower(), 300, load)

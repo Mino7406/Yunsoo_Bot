@@ -77,7 +77,7 @@ def main_steam_text(record):
 
 def test_his_own_card_is_his_own_and_a_failure_costs_only_the_comparison(bot):
     assert bot.draw_account("우윤수", "steam", "2")[1][0] == versus.HIS_OWN and versus.HIS_OWN in bot.draw_account("nick2", "steam", "2")[1]
-    del bot.stage.people["2"]
+    del bot.stage.people["2"]                                                                  # down, or his hours are hidden
     out, facts = bot.draw_account("김지우", "steam", "1")
     assert out[1] and facts == ["1의 카드"]
 
