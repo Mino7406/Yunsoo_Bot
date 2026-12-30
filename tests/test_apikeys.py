@@ -1,5 +1,6 @@
 """The API keys typed into /설정: asked about first, then kept in .env and used at once. (Every key in here is made up.)"""
 import dataclasses
+import io
 import logging
 import stat
 import urllib.error
@@ -15,14 +16,14 @@ RIOT, NEXON, STEAM, HENRIK = (apikeys.find(f"{who}_api_key") for who in ("riot",
 NEW = "RGAPI-new-0000-1111"
 
 
-def service(status: int = 200, asked: list | None = None):
+def service(status: int = 200, asked: list | None = None, body: str = ""):
     """What http_text does with a service that answers this (0: it does not answer)."""
     def get(url, headers=None):
         if asked is not None:
             asked.append((url, headers or {}))
         if status == 200:
             return "{}"
-        cause = urllib.error.HTTPError(url, status, "no", {}, None) if status else TimeoutError("timed out")
+        cause = urllib.error.HTTPError(url, status, "no", {}, io.BytesIO(body.encode())) if status else TimeoutError("timed out")
         raise NewsError(f"{url}: {cause}") from cause
     return get
 
@@ -33,9 +34,14 @@ def a_bot(folder, monkeypatch, env="DISCORD_TOKEN=d\n# 롤\nRIOT_API_KEY=RGAPI-o
     return SimpleNamespace(cfg=dataclasses.replace(load_config({}), riot_api_key="RGAPI-old-0000"))
 
 
-@pytest.mark.parametrize("status, state", [(200, "ok"), (401, "denied"), (403, "denied"), (400, "denied"), (429, "rate"), (500, "unavailable"), (0, "unavailable")])
+@pytest.mark.parametrize("status, state", [(200, "ok"), (401, "denied"), (403, "denied"), (429, "rate"), (500, "unavailable"), (0, "unavailable")])
 def test_what_a_service_answers_says_whether_the_key_works(status, state):
     assert [apikeys.check(key, NEW, service(status)) for key in apikeys.KEYS] == [state] * 4
+
+
+def test_nexon_says_400_to_a_wrong_key_and_while_the_game_is_down():
+    said = {code: apikeys.check(NEXON, NEW, service(400, body='{"error":{"name":"%s"}}' % code)) for code in ("OPENAPI00005", "OPENAPI00010", "")}
+    assert said == {"OPENAPI00005": "denied", "OPENAPI00010": "unavailable", "": "unavailable"}
 
 
 def test_every_key_goes_where_its_service_wants_it():

@@ -8,6 +8,7 @@ import bot.main as main
 from bot.games import steam, steambook
 from bot.games.steambook import SteamBook, parse_ask, parse_register
 from bot.people import People, Person
+from tests.stage import server_says
 from tests.test_main_games import flow, make_bot
 
 ME, JR, SEA = "76561190000000001", "76561190000000002", "76561190000000003"
@@ -96,3 +97,13 @@ def test_a_private_friends_list_still_knows_its_owner(monkeypatch):
             raise RuntimeError("HTTP Error 401: Unauthorized")
         return steam_api(url)
     assert steam.circle(ME, "K", private) == {ME: "Jiwoo"}
+
+
+def test_the_steam_key_stays_out_of_the_log(bot, monkeypatch, caplog):
+    monkeypatch.setattr(steam, "_cache", steam.Cache())
+    object.__setattr__(bot.cfg, "steam_api_key", "SECRET403")
+    monkeypatch.setattr(bot, "real_person", lambda: (1, "윤수"))
+    monkeypatch.setattr(bot, "_steam_find", lambda name, person: (ME, name))
+    server_says(monkeypatch, lambda url: (500, "down"))
+    assert bot._own_steam() is None
+    assert "his own Steam profile" in caplog.text and "SECRET403" not in caplog.text

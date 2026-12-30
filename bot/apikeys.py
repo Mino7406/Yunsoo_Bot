@@ -9,7 +9,7 @@ from dotenv import set_key
 
 import config
 from bot.er.news import NewsError
-from bot.games.common import http_status, http_text
+from bot.games.common import http_error_text, http_status, http_text
 
 log = logging.getLogger(__name__)
 _SHAPE = re.compile(r"[A-Za-z0-9_-]{8,200}")
@@ -56,7 +56,9 @@ def check(key: Key, value: str, get=http_text) -> str:
     try:
         get(key.url if key.header else key.url + value, {key.header: value} if key.header else {})
     except NewsError as e:
-        return {400: "denied", 401: "denied", 403: "denied", 429: "rate"}.get(http_status(e), "unavailable")     # (400 is Nexon's no)
+        if "OPENAPI00005" in http_error_text(e):                             # Nexon's no to a key, which comes as a 400 like much else
+            return "denied"
+        return {401: "denied", 403: "denied", 429: "rate"}.get(http_status(e), "unavailable")
     return "ok"
 
 

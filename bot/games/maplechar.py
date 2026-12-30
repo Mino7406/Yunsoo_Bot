@@ -6,7 +6,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 from bot.games import cards, maplecard
-from bot.games.common import Cache, http_text
+from bot.games.common import Cache, http_error_text, http_status, http_text
 from bot.games.maplecard import short_ability, short_set
 from bot.games.wfprofile import ProfileError
 
@@ -34,6 +34,11 @@ def _num(value, default: float = 0) -> float:
         return default
 
 
+# Nexon says 400 to a name nobody has, and to all of this too (openapi.nexon.com/ko/guide/request-api)
+_NOT_THE_NAME = {"OPENAPI00005": "denied",                                                          # the key is wrong
+                 "OPENAPI00006": "unavailable", "OPENAPI00009": "unavailable", "OPENAPI00010": "unavailable"}   # path, data not ready, game down
+
+
 def _call(path: str, key: str, get, **query) -> dict:
     url = f"{BASE}/{path}?{urllib.parse.urlencode(query)}"
     try:
@@ -41,12 +46,11 @@ def _call(path: str, key: str, get, **query) -> dict:
     except ProfileError:
         raise
     except Exception as e:
-        text = str(e)
-        if "400" in text and path == "id":
-            raise ProfileError("not_found", query.get("character_name", "")) from e
-        if "403" in text or "401" in text:
-            raise ProfileError("denied", text) from e
-        raise ProfileError("unavailable", text) from e
+        status, said = http_status(e), http_error_text(e)
+        kind = {401: "denied", 403: "denied", 400: "not_found" if path == "id" else "unavailable"}.get(status, "unavailable")
+        if status == 400:
+            kind = next((k for code, k in _NOT_THE_NAME.items() if code in said), kind)
+        raise ProfileError(kind, f"{e} {said[:200]}".strip()) from e
 
 
 def fetch(name: str, key: str, get=http_text) -> dict:

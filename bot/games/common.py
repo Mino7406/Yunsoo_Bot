@@ -62,6 +62,17 @@ def http_status(e: BaseException) -> int:
     return int(m.group(1)) if m else 0
 
 
+def http_error_text(e: BaseException) -> str:
+    """What the server wrote with the refusal behind a NewsError of http_text ("" when there is nothing to read). It can be read once."""
+    if not isinstance(e.__cause__, urllib.error.HTTPError):
+        return ""
+    try:
+        raw = e.__cause__.read()
+        return (gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw).decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
 class Cache:
     """A small time-limited cache of loaded values (page text, parsed lists), oldest dropped first."""
 

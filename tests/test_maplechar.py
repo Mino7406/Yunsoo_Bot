@@ -7,6 +7,7 @@ from PIL import Image
 
 from bot.games import cardkit, cards, gameprofiles, maplecard, maplechar
 from bot.games.wfprofile import ProfileError
+from tests.stage import server_says
 
 BASIC = {"character_name": "정기검진", "world_name": "오로라", "character_class": "라라", "character_level": 284, "character_exp_rate": "64.424",
          "character_guild_name": None, "character_image": None}
@@ -141,6 +142,46 @@ def test_show_uses_the_api_and_falls_back_to_the_ranking_card_when_it_is_down(mo
     assert files == [] and lines                                                         # API down and not on the ranking: the old text, no crash
 
 
+def nexon_error(code, status=400):
+    return status, json.dumps({"error": {"name": code, "message": "no"}})
+
+
+@pytest.mark.parametrize("said, kind", [
+    (nexon_error("OPENAPI00004"), "not_found"), (nexon_error("OPENAPI00003"), "not_found"), ((400, "?"), "not_found"),
+    (nexon_error("OPENAPI00005"), "denied"), (nexon_error("OPENAPI00002", 403), "denied"),
+    (nexon_error("OPENAPI00009"), "unavailable"), (nexon_error("OPENAPI00010"), "unavailable"), (nexon_error("OPENAPI00011", 503), "unavailable"),
+    (TimeoutError("timed out"), "unavailable")])
+def test_only_nexons_no_to_the_name_means_that_there_is_no_such_character(monkeypatch, said, kind):
+    """Nexon answers 400 to a wrong key and while the game is down, too. (The name has a 400 in it: the address says nothing about the answer.)"""
+    server_says(monkeypatch, lambda url: said)
+    with pytest.raises(ProfileError) as e:
+        maplechar.fetch("검사400", "K")
+    assert e.value.kind == kind
+    if kind == "not_found":
+        assert maplechar.exists("검사400", "K") is False
+    else:
+        with pytest.raises(ProfileError):
+            maplechar.exists("검사400", "K")
+
+
+def test_a_refused_key_still_gives_what_is_known_without_one(monkeypatch):
+    monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [None] * len(urls))
+    refused = True
+
+    def answer(url):
+        if "/maplestory/v1/" not in url:
+            return RANKING
+        if refused:
+            return nexon_error("OPENAPI00005")
+        return json.dumps({"ocid": "abc"} if "/id?" in url else {"union_champion": [{"champion_name": "불꽃머리"}]})
+    server_says(monkeypatch, answer)
+    lines, files = gameprofiles.show("종률", "maple", "도토리", nexon_key="K")
+    assert lines == [] and [n for n, _ in files] == ["maple.png"]
+    assert [p["job"] for p in maplechar.lineup(["도토리"], "K")] == ["아델"] and maplechar.others("도토리", "K") == []
+    refused = False
+    assert maplechar.others("도토리", "K") == ["불꽃머리"]                                    # a new key is in: the refusal has not been kept
+
+
 # --- Steam and link reading -------------------------------------------------------------------------------------------------------
 def steam_get(url, headers=None):
     q = dict(p.split("=", 1) for p in url.split("?")[1].split("&"))
@@ -175,6 +216,23 @@ def test_steam_playtime_card_and_its_failures(monkeypatch):
     assert e.value.kind == "private"
     lines, files = gameprofiles.show("종률", "steam", "gaben", get=steam_get, steam_key="")
     assert files == [] and "준비 중" in lines[0]
+
+
+@pytest.mark.parametrize("said, kind", [((403, "Forbidden"), "denied"), ((401, "Unauthorized"), "denied"), ((500, "?"), "unavailable"),
+                                        (TimeoutError("timed out"), "unavailable"), ("no json", "unavailable")])
+def test_the_steam_key_is_in_no_error(monkeypatch, said, kind):
+    """The key stands in the address (this one has a 403 in it, which says nothing about the answer), and errors end up in the log."""
+    import traceback
+
+    from bot.games import steam
+    steam._cache._data.clear()
+    server_says(monkeypatch, lambda url: said)
+    key = "SECRET403"                                        # (a traceback quotes the line of the call)
+    for ask in (steam.fetch, steam.circle):
+        with pytest.raises(ProfileError) as e:
+            ask("76561197960287930", key)
+        assert e.value.kind == kind and "steam" in str(e.value)
+        assert key not in "".join(traceback.format_exception(e.value))
 
 
 def test_hidden_hours_are_not_zero_hours():

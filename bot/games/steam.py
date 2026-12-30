@@ -5,7 +5,7 @@ import re
 import urllib.parse
 
 from bot.games import cards
-from bot.games.common import Cache, http_text
+from bot.games.common import Cache, http_status, http_text
 from bot.games.wfprofile import ProfileError
 
 API = "https://api.steampowered.com"
@@ -23,16 +23,15 @@ def clean_ref(ref: str) -> str:
 
 
 def _get(path: str, key: str, get, inside: str = "response", **query) -> dict:
+    """One call. The key stands in the address and so in the text of what goes wrong: nothing of that goes on into the ProfileError."""
     url = f"{API}/{path}?{urllib.parse.urlencode({'key': key, 'format': 'json', **query})}"
     try:
         return json.loads(get(url)).get(inside, {})
     except ProfileError:
         raise
     except Exception as e:
-        text = str(e)
-        if "403" in text or "401" in text:
-            raise ProfileError("denied", text) from e
-        raise ProfileError("unavailable", text) from e
+        status = http_status(e)
+        raise ProfileError("denied" if status in (401, 403) else "unavailable", f"steam {status or type(e.__cause__ or e).__name__}") from None
 
 
 def resolve(ref: str, key: str, get=http_text) -> str:

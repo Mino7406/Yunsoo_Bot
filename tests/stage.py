@@ -113,6 +113,26 @@ class ErService:
         return ErResult(view, nick, [(f"{view}.png", f"er {view} {nick}".encode())], "")
 
 
+def server_says(monkeypatch, answer) -> None:
+    """The web answers http_text like this: answer(url) -> the text, or (status, text) for a refusal (packed, as http_text asks for it), or
+    an exception when there is no answer."""
+    import gzip
+    import io
+    import urllib.error
+    import urllib.request
+
+    def urlopen(req, timeout=None):
+        said = answer(req.full_url)
+        if isinstance(said, Exception):
+            raise said
+        if isinstance(said, tuple):
+            raise urllib.error.HTTPError(req.full_url, said[0], "no", {"Content-Encoding": "gzip"}, io.BytesIO(gzip.compress(said[1].encode())))
+        reply = io.BytesIO(said.encode())
+        reply.headers = {}
+        return reply
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
 class Stage:
     """`missing`: accounts that do not exist. turn(...) -> what the bot posted: texts, and "game: account (tab)" for every record."""
 
