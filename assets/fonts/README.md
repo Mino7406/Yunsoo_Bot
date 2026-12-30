@@ -1,0 +1,11 @@
+# Fonts
+
+- `Pretendard-*.otf`: Pretendard, SIL Open Font License 1.1 (https://github.com/orioncactus/pretendard).
+- `Maplestory-*.ttf`: 메이플스토리 서체, used on the MapleStory card only. The files are the ones Nexon hands out (only the file names were
+  changed), from https://maplestory.nexon.com/Media/Font, whose notice says:
+
+  > 메이플스토리 서체의 지적 재산권을 포함한 모든 권리는 ㈜넥슨코리아에 있습니다.
+  > 메이플스토리 서체는 개인 및 기업 사용자를 포함한 모든 사용자에게 무료로 제공되며 자유롭게 사용 및 배포하실 수 있습니다.
+  > 단, 임의로 수정, 편집 등을 할 수 없으며 배포되는 형태 그대로 사용해야 합니다.
+  > 메이플스토리 서체의 본 저작권 안내를 포함해서 다른 소프트웨어와 번들하거나 임베디드 폰트로 사용하실 수 있습니다.
+  > 메이플스토리 서체의 출처 표기를 권장합니다.

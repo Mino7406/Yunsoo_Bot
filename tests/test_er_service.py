@@ -75,9 +75,19 @@ def test_the_facts_say_what_the_card_shows_so_the_comment_matches_it():
     games = [game(9, 10, rank=2), game(8, 22, rank=3), game(8, 21, rank=7), game(8, 9, rank=2), game(7, 20, rank=5), game(7, 19, rank=1),
              game(6, 20, rank=1), game(6, 19, rank=4)]
     r = svc(games).lookup("recent", "좝살떡")
-    assert "카드에는 최근 4판만 보임" in r.facts and "0승 4패" in r.facts and "나머지 4판에 2승" in r.facts
+    assert "카드에는 최근 5판만 보임" in r.facts and "0승 5패" in r.facts and "나머지 3판에 2승" in r.facts
     short = svc(games[:3]).lookup("recent", "좝살떡")
     assert "카드에는" not in short.facts                                                 # nothing hidden: nothing to explain
+
+
+def test_twenty_games_are_counted_when_the_api_hands_out_ten_a_page():
+    class Paged(FakeClient):
+        def matches(self, nick, page=1):
+            rows = self.games[(page - 1) * 10:page * 10]
+            return {"matches": rows, "next": 5 if page * 10 < len(self.games) else None}
+    games = [dict(game(9 - i // 12, 23 - i % 12, rank=1 + i % 3), gameId=i) for i in range(25)]
+    assert "최근 20판" in ErService(Paged(games), now=lambda: NOW).lookup("recent", "좝살떡").facts
+    assert "최근 7판" in ErService(Paged(games[:7]), now=lambda: NOW).lookup("recent", "좝살떡").facts
 
 
 def test_the_comment_is_told_to_talk_about_what_the_card_shows():

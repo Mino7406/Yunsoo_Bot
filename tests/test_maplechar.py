@@ -1,9 +1,11 @@
-"""Nexon Open API characters: parsing, the three cards, the fallbacks (fake responses, no network)."""
+"""Nexon Open API characters: parsing, the card, the fallbacks (fake responses, no network)."""
+import io
 import json
 
 import pytest
+from PIL import Image
 
-from bot.games import cards, gameprofiles, maplechar
+from bot.games import cardkit, cards, gameprofiles, maplecard, maplechar
 from bot.games.wfprofile import ProfileError
 
 BASIC = {"character_name": "정기검진", "world_name": "오로라", "character_class": "라라", "character_level": 284, "character_exp_rate": "64.424",
@@ -40,13 +42,33 @@ def test_combat_power_reads_like_a_korean_player_says_it():
     assert maplechar.kr_num(65122157) == "6,512만" and maplechar.kr_num(123456789) == "1억 2,345만" and maplechar.kr_num(9000) == "9,000"
 
 
-def test_a_character_becomes_three_png_cards(monkeypatch):
+def test_a_character_becomes_one_card(monkeypatch):
     monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [None] * len(urls))
     cards.take_facts()
-    out = maplechar.cards_for("정기검진", "K", "월드 랭킹 1위", fake_get)
-    assert [n for n, _ in out] == ["maple_1.png", "maple_2.png", "maple_3.png"] and all(b[:4] == b"\x89PNG" for _, b in out)
+    img = Image.open(io.BytesIO(maplechar.card_for("정기검진", "K", "1위", fake_get)))
+    assert img.format == "PNG" and img.size == (1120, 712)                                # all of what Discord shows without a click
     facts = " ".join(cards.take_facts())
     assert "전투력 6,512만" in facts and "월드 랭킹 1위" in facts and "제네시스 완드" in facts
+
+
+def test_the_card_shows_the_numbers_of_the_game():
+    v = maplechar.view(maplechar.fetch("정기검진", "K", fake_get), "2,938위")
+    assert (v["name"], v["world"], v["job"], v["power"]) == ("정기검진", "오로라", "라라", "6,512만")
+    assert v["stats"][0] == ("INT", "46,884") and ("보스 데미지", "412%") in v["stats"]             # the main stat is the biggest one
+    assert v["gear"]["무기"]["stars"] == 22 and v["gear"]["무기"]["grade"] == "레전드리" and v["cores"][0]["level"] == 9
+    assert dict(v["records"]) == {"월드 랭킹": "2,938위", "유니온": "Lv.9,019", "무릉도장": "기록 없음", "인기도": "67"}
+
+
+def test_no_text_on_the_maple_cards_is_too_small_to_read(monkeypatch):
+    small, write = [], cardkit.Canvas._write
+    monkeypatch.setattr(cardkit.Canvas, "_write", lambda self, xy, s, size, *a: (small.append((s, size)) if size < cardkit.MIN_TEXT else None, write(self, xy, s, size, *a))[1])
+    v = maplechar.view(maplechar.fetch("정기검진", "K", fake_get))
+    long = "아주 긴 이름 " * 6
+    for ch in (v, {**v, "name": long, "world": long, "guild": long, "sets": long * 3, "ability": [(long, "레전드리")] * 3,
+                   "cores": [{"name": long, "type": "스킬 코어", "level": 30, "icon": None}] * 12, "gear": {}}):
+        maplecard.draw(ch, None, {}, {})
+    maplecard.draw_ranking({"name": long, "rank": "1", "job": long, "level": "300"}, None)
+    assert not small
 
 
 def test_an_unknown_name_is_not_found_and_a_missing_part_is_just_empty(monkeypatch):
@@ -60,10 +82,10 @@ def test_an_unknown_name_is_not_found_and_a_missing_part_is_just_empty(monkeypat
 def test_show_uses_the_api_and_falls_back_to_the_ranking_card_when_it_is_down(monkeypatch):
     monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [None] * len(urls))
     lines, files = gameprofiles.show("종률", "maple", "정기검진", get=fake_get, nexon_key="K")
-    assert lines == ["종률 메이플: 정기검진"] and len(files) == 3
+    assert lines == ["종률 메이플: 정기검진"] and [n for n, _ in files] == ["maple.png"]
     lines, files = gameprofiles.show("종률", "maple", "없음", get=fake_get, nexon_key="K")
     assert files == [] and "전적이 안 나옴" in lines[0]                                    # no such character: said so, no fallback
-    monkeypatch.setattr(maplechar, "cards_for", lambda *a, **k: (_ for _ in ()).throw(ProfileError("unavailable")))
+    monkeypatch.setattr(maplechar, "card_for", lambda *a, **k: (_ for _ in ()).throw(ProfileError("unavailable")))
     lines, files = gameprofiles.show("종률", "maple", "정기검진", get=lambda u, h=None: "<html></html>", nexon_key="K")
     assert files == [] and lines                                                         # API down and not on the ranking: the old text, no crash
 

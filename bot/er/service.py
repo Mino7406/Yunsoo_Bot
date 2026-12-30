@@ -140,10 +140,12 @@ class ErService:
                        if m.started is not None and m.started.astimezone(KST).date() == target]
             if not matches:
                 return ErResult("recent", nick, [], f"{nick}: {label}는 한 판도 안 했음 (기록 없음)")
-            period, limit = label, 4
+            period, limit = label, render.SHOWN
         else:
-            matches = [parse_match(m) for m in self._c.matches(nick, 1).get("matches", [])]
-            period, limit = "최근", 4
+            first = self._c.matches(nick, 1)                                          # 10 games a page: two make the 20 the card counts
+            more = self._c.matches(nick, 2) if first.get("next") else {}
+            matches = [parse_match(m) for m in [*first.get("matches", []), *more.get("matches", [])]]
+            period, limit = "최근", render.SHOWN
         summary = match_summary(matches)
         lines = [f"{nick} {period} {summary.n}판: 승률 {summary.win_rate * 100:.0f}% ({summary.wins}승), 평균 {summary.avg_rank:.1f}등, "
                  f"평균 KDA {summary.avg_kda:.2f}, 평균 딜량 {summary.avg_damage:,.0f}"]
@@ -186,7 +188,11 @@ class ErService:
     def _standing(self, nick: str) -> dict:
         """The rank part of a card's header."""
         ladder = self._ladder(nick)
-        return {"mmr": ladder["mmr"], "ladder_rank": ladder["rank"], "tier_label": tier_label(ladder["mmr"], ladder["rank"]),
+        try:
+            season = self._c.current_season()[0]
+        except ErError:
+            season = ""
+        return {"season": season, "mmr": ladder["mmr"], "ladder_rank": ladder["rank"], "tier_label": tier_label(ladder["mmr"], ladder["rank"]),
                 "tier_text": tier_text(ladder["mmr"], ladder["rank"])}
 
     def _who(self, nick: str, matches: list[Match]) -> dict:

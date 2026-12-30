@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
 from bot.er.stats import CharRow, DuoRow, Match, MatchSummary, PlaytimeReport, SeasonSummary
-from bot.games.cardkit import (ACCENT, BODY, BOTTOM, DEFEAT, DEFEAT_TEXT, DOWN, GAP, GOLD, HOLE, INK, MUTED, PANEL, RX, SIDE, VACANT, WIDTH,
-                               WIN, WIN_TEXT, X, Canvas, RenderError, font, mix, pct, rate_color, tint_of)  # noqa: F401  (RenderError, font: re-exported)
+from bot.games import cardkit
+from bot.games.cardkit import (ACCENT, BODY, BOTTOM, DOWN, GAP, GOLD, HOLE, INK, MUTED, PANEL, RX, SIDE, VACANT, WIDTH, WIN_TEXT, X, Canvas,
+                               RenderError, font, mix, pct, rate_color, result_color, tint_of)  # noqa: F401  (RenderError, font: re-exported)
 
 KST = timezone(timedelta(hours=9))
 GRADE_FILL = {1: "#6b7280", 2: "#3f9a55", 3: "#2f7fd9", 4: "#8f4fd8", 5: "#dd9e14", 6: "#e5484d"}  # tile colours behind item icons
@@ -13,7 +14,8 @@ TIER_THEME = {"이터니티": "#ff6b9a", "데미갓": "#fbbf24"}  # the only tie
 WEEKDAYS = "월화수목금토일"
 RANKED, COBALT = 3, 6
 FACE = (0.5, 0.36)          # where the face is in the half-length character pictures
-SEASON_CHARS, CHAR_ROWS, DUO_ROWS = 3, 7, 8
+SHOWN, SEASON_CHARS, CHAR_ROWS, DUO_ROWS = 5, 3, 7, 8
+FOOTER = "Nimble Neuron이 보증하지 않음 · 데이터: 이터널 리턴 공식 API · 그림: dak.gg"
 
 
 class Assets(Protocol):
@@ -38,16 +40,7 @@ def fmt_duration(seconds: int) -> str:
 
 
 def ago(started: datetime | None, now: datetime) -> str:
-    if started is None:
-        return ""
-    secs = (now - started).total_seconds()
-    if secs < 60:
-        return "방금"
-    if secs < 3600:
-        return f"{int(secs // 60)}분 전"
-    if secs < 86400:
-        return f"{int(secs // 3600)}시간 전"
-    return f"{int(secs // 86400)}일 전"
+    return cardkit.ago((now - started).total_seconds()) if started else ""
 
 
 def recent_header(period: str, summary: MatchSummary) -> str:
@@ -78,7 +71,11 @@ def _header(c: Canvas, assets: Assets, name: str, level: int = 0, tier_text: str
     emblem = getattr(assets, "tier_image", lambda _: None)(tier_text) if tier_text else None
     detail = [note, f"{mmr:,} RP" if mmr else "", f"전체 {ladder_rank:,}위" if ladder_rank else ""]
     c.header(name, f"Lv.{level}" if level else "", tier_text, " · ".join(d for d in detail if d) or "이터널 리턴", emblem,
-             art=_art(assets, *hero), art_w=310, size=320, focus=FACE, line_color=TIER_THEME.get(tier_label))
+             art=_art(assets, *hero), art_w=270, size=270, focus=FACE, line_color=TIER_THEME.get(tier_label))
+
+
+def _done(c: Canvas, bottom: float = BOTTOM) -> bytes:
+    return c.png(c.footer(FOOTER, bottom))
 
 
 def _row_art(c: Canvas, assets: Assets, cid: int, skin: int, box, size: float, x: float) -> None:
@@ -96,58 +93,45 @@ def _sign_color(n: int) -> str:
 
 
 # --- the last games ---------------------------------------------------------------------------------------------------
-def _game_row(c: Canvas, m: Match, x: float, y: float, w: float, h: float, assets: Assets, now: datetime) -> None:
-    cy, color, text = y + h / 2, *((WIN, WIN_TEXT) if m.win else (DEFEAT, DEFEAT_TEXT))
-    box = (x, y, x + w, y + h)
-    c.panel(box, color, 0.34, 1.25, edge=color)
-    _row_art(c, assets, m.character_id, m.skin_code, box, 178, x + 6)
-    tx, room = x + 146, 226
+def _game_row(c: Canvas, m: Match, y: float, h: float, assets: Assets, now: datetime, x: float = RX) -> None:
+    cy, (color, text), art = y + h / 2, result_color("win" if m.win else "loss"), _art(assets, m.character_id, m.skin_code)
+    if not c.game_row(y, h, color, art, x=x, size=165, focus=FACE):
+        c.face(assets.portrait(m.character_id, m.skin_code), x + 62, cy, 72)
+    tx, room = x + 132, 194
     result = ("승리" if m.win else "패배") if m.mode == COBALT else f"{m.rank}등"   # cobalt is team against team: it has no places
-    used = c.text((tx, cy - 34), result, 32, True, text)
-    if m.mode == RANKED and m.mmr_gain:
-        c.text((tx + used + 12, cy - 33), f"{_signed(m.mmr_gain)} RP", 24, True, _sign_color(m.mmr_gain))
-    c.text((tx, cy + 1), assets.char_name(m.character_id), 26, True, max_w=room)
-    c.muted((tx, cy + 34), " · ".join(p for p in (m.mode_name, f"{round(m.seconds / 60)}분", ago(m.started, now)) if p), max_w=room)
-    c.stack(x + 429, cy, f"{m.tk} / {m.k} / {m.a}", f"KDA {m.kda:.2f}", 30, max_w=130)
-    c.stack(x + 556, cy, f"{m.damage:,}", "딜량", 28, max_w=98)
-    tile, step = 46, 51                                                            # two rows of items, 3 + 2
-    x0, y0 = x + w - 14 - (2 * step + tile), cy - (step + tile) / 2
-    for j, (iid, grade) in enumerate(m.items[:5]):
-        col, row = (j, 0) if j < 3 else (j - 2.5, 1)
-        c.tile(assets.item(iid), x0 + col * step + tile / 2, y0 + row * step + tile / 2, tile, GRADE_FILL.get(grade, "#6b7280"))
+    used = c.text((tx, cy - 28), result, 30, True, text)
+    c.text((tx + used + 12, cy - 27), assets.char_name(m.character_id), 24, True, max_w=room - used - 12)
+    c.text((tx, cy + 4), f"{m.mode_name} · {round(m.seconds / 60)}분", 22, max_w=room)
+    c.muted((tx, cy + 32), ago(m.started, now), max_w=room)
+    c.stack(x + 400, cy, f"{m.tk} / {m.k} / {m.a}", f"KDA {m.kda:.2f}", 30, max_w=140)
+    c.stack(x + 522, cy, f"{m.damage:,}", "딜량", 26, max_w=88)
+    ranked = m.mode == RANKED
+    for i in range(5):
+        iid, grade = m.items[i] if i < len(m.items) else (0, 0)
+        c.tile(assets.item(iid) if iid else None, x + 592 + i * 38, cy - 17 if ranked else cy, 36, GRADE_FILL.get(grade, "#6b7280") if iid else HOLE, 33)
+    if ranked:
+        c.text((x + 762, cy + 27), f"{_signed(m.mmr_gain)} RP", 26, True, _sign_color(m.mmr_gain), "rm")
 
 
 def _side_summary(c: Canvas, period: str, summary: MatchSummary, matches: list[Match], assets: Assets) -> None:
     """The left column: win-rate ring with the run of results, the characters played most, three averages."""
     n, wins = summary.n, summary.wins
-    c.panel((X, BODY, X + SIDE, BODY + 186), WIN if wins * 2 >= n else DEFEAT, 0.24)
-    c.ring(X + 68, BODY + 76, 54, wins, n - wins)
-    tx, room = X + 138, SIDE - 138 - 12
-    c.muted((tx, BODY + 30), f"{period} {n}판", max_w=room)
-    c.text((tx, BODY + 62), f"{wins}승 {n - wins}패", 28, True, max_w=room)
-    c.text((tx, BODY + 95), f"KDA {summary.avg_kda:.2f}", 24, True, ACCENT, max_w=room)
-    c.muted((tx, BODY + 125), f"평균 TK {_mean([m.tk for m in matches]):.1f}", max_w=room)
-    form = matches[:20][::-1]                                                      # the newest game is at the right end
-    cell = (SIDE - 28) / max(10, len(form))
-    for i, m in enumerate(form):
-        c.rect((X + 14 + i * cell, BODY + 152, X + 14 + (i + 1) * cell - 3, BODY + 172), WIN if m.win else DEFEAT, 4)
-    y = BODY + 194
-    c.panel((X, y, X + SIDE, y + 208))
+    c.record(f"{'전체 최근' if period == '최근' else period} {n}판", wins, n - wins, f"KDA {summary.avg_kda:.2f}", f"평균 TK {_mean([m.tk for m in matches]):.1f}",
+             ["win" if m.win else "loss" for m in matches])
     groups: dict[int, list[Match]] = {}
     for m in matches:
         groups.setdefault(m.character_id, []).append(m)
-    for i, (cid, g) in enumerate(sorted(groups.items(), key=lambda kv: -len(kv[1]))[:3]):
-        cy, rate = y + 38 + i * 66, sum(m.win for m in g) / len(g)
-        _face(c, assets, cid, g[0].skin_code, X + 42, cy, 56)
-        c.text((X + 80, cy - 14), assets.char_name(cid), 24, True, max_w=138)
-        c.text((X + SIDE - 14, cy - 14), pct(rate), 26, True, rate_color(rate), "rm")
+    rows = []
+    for cid, g in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:3]:
+        big = _art(assets, cid, g[0].skin_code)
         kda = sum(m.k + m.a for m in g) / max(1, sum(m.deaths for m in g))
-        c.muted((X + 80, cy + 16), f"{len(g)}판 · KDA {kda:.2f}", max_w=212)
-    y = BODY + 410
-    c.panel((X, y, X + SIDE, BOTTOM))
-    facts = [("TOP 3", pct(sum(m.rank <= 3 for m in matches) / n)), ("평균 순위", f"{summary.avg_rank:.1f}등"), ("평균 딜량", f"{summary.avg_damage:,.0f}")]
-    for i, (label, value) in enumerate(facts):
-        c.stack(X + SIDE * (i + 0.5) / 3, (y + BOTTOM) / 2, value, label, 29, max_w=SIDE / 3 - 8)
+        rows.append((big or assets.portrait(cid, g[0].skin_code), assets.char_name(cid), len(g), f"KDA {kda:.2f}", sum(m.win for m in g) / len(g),
+                     {"size": 104, "focus": FACE} if big else {}))
+    c.most(rows)
+    placed = [m for m in matches if m.mode != COBALT]                              # only cobalt: no places to average
+    c.facts([("TOP 3", pct(sum(m.rank <= 3 for m in placed) / len(placed))) if placed else ("평균 킬", f"{_mean([m.k for m in matches]):.1f}"),
+             ("평균 순위", f"{_mean([m.rank for m in placed]):.1f}등") if placed else ("평균 어시", f"{_mean([m.a for m in matches]):.1f}"),
+             ("평균 딜량", f"{summary.avg_damage:,.0f}")])
 
 
 def _mean(values: list[float]) -> float:
@@ -155,28 +139,24 @@ def _mean(values: list[float]) -> float:
 
 
 def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets: Assets, now: datetime,
-                  period: str = "최근", limit: int = 4, level: int = 0, mmr: int = 0, ladder_rank: int = 0,
-                  tier_label: str = "", compact: bool = False, tier_text: str = "") -> bytes:
+                  period: str = "최근", limit: int = SHOWN, level: int = 0, mmr: int = 0, ladder_rank: int = 0,
+                  tier_label: str = "", compact: bool = False, tier_text: str = "", season: str = "") -> bytes:
     """compact: just the game rows (no header, no side column) - for a remark about one game."""
     rows = matches[:limit]
-    list_w = WIDTH - X - RX
-    pitch = (BOTTOM + GAP - BODY) / 4
     if compact:
-        c = Canvas(list_w + 2 * X, round(2 * X + max(1, len(rows)) * pitch - GAP))
+        pitch = 112
+        c = Canvas(WIDTH - RX + X, round(2 * X + max(1, len(rows)) * pitch - GAP))
         for i, m in enumerate(rows):
-            _game_row(c, m, X, X + i * pitch, list_w, pitch - GAP, assets, now)
+            _game_row(c, m, X + i * pitch, pitch - GAP, assets, now, X)
         return c.png()
     c = Canvas(WIDTH if summary.n else 900)
     hero = (matches[0].character_id, matches[0].skin_code) if matches else (0, 0)
-    _header(c, assets, name, level or (matches[0].account_level if matches else 0), tier_text or tier_label, tier_label, mmr, ladder_rank, hero)
+    _header(c, assets, name, level or (matches[0].account_level if matches else 0), tier_text or tier_label, tier_label, mmr, ladder_rank, hero, season)
     if not summary.n:
-        return c.png(c.empty("기록 없음", "표시할 판이 없음"))
+        return _done(c, c.empty("기록 없음", "표시할 판이 없음") - X)
     _side_summary(c, period, summary, matches, assets)
-    for i, m in enumerate(rows):
-        _game_row(c, m, RX, BODY + i * pitch, list_w, pitch - GAP, assets, now)
-    if len(rows) < 4:
-        c.panel((RX, BODY + len(rows) * pitch, WIDTH - X, BOTTOM), base=VACANT)
-    return c.png(BOTTOM + X)
+    c.games(rows, SHOWN, lambda m, y, h: _game_row(c, m, y, h, assets, now))
+    return _done(c)
 
 
 # --- the season --------------------------------------------------------------------------------------------------------
@@ -241,17 +221,17 @@ def render_season(s: SeasonSummary, chars: list[CharRow], assets: Assets, season
         c.text((x + cw - 18, y2 + 219), f"{r.play}판", 24, False, INK, "rm")
         c.muted((x + 18, y2 + 256), f"KDA {r.kda:.2f}", max_w=108)
         c.muted((x + cw - 18, y2 + 256), f"{r.avg_rank:.1f}등", anchor="rm", max_w=70)
-    return c.png(BOTTOM + X)
+    return _done(c)
 
 
 # --- most-played characters ---------------------------------------------------------------------------------------------
 def render_characters(name: str, chars: list[CharRow], assets: Assets, n_games: int = 0, level: int = 0, mmr: int = 0, ladder_rank: int = 0,
-                      tier_label: str = "", tier_text: str = "") -> bytes:
+                      tier_label: str = "", tier_text: str = "", season: str = "") -> bytes:
     rows = chars[:CHAR_ROWS]
     c = Canvas(WIDTH if rows else 900)
-    _header(c, assets, name, level, tier_text, tier_label, mmr, ladder_rank, (rows[0].character_id, rows[0].skin_code) if rows else (0, 0))
+    _header(c, assets, name, level, tier_text, tier_label, mmr, ladder_rank, (rows[0].character_id, rows[0].skin_code) if rows else (0, 0), season)
     if not rows:
-        return c.png(c.empty("기록 없음", "이번 시즌에 한 실험체가 없음"))
+        return _done(c, c.empty("기록 없음", "이번 시즌에 한 실험체가 없음") - X)
     right = WIDTH - X
     columns = [("승률", 560, lambda r: pct(r.win_rate)), ("평균 순위", 694, lambda r: f"{r.avg_rank:.1f}등"), ("KDA", 822, lambda r: f"{r.kda:.2f}"),
                ("평균 딜량", 974, lambda r: f"{r.avg_damage:,.0f}")]
@@ -268,17 +248,17 @@ def render_characters(name: str, chars: list[CharRow], assets: Assets, n_games: 
         c.text((456, cy), f"{r.play}판", 24, False, INK, "rm")
         for label, x, value in columns:
             c.text((x, cy), value(r), 28, True, rate_color(r.win_rate) if label == "승률" else INK, "mm", 120)
-    return c.png(round(top + len(rows) * pitch - GAP + X))
+    return _done(c, top + len(rows) * pitch - GAP)
 
 
 # --- duo partners ---------------------------------------------------------------------------------------------------------
 def render_duo(name: str, duo: list[DuoRow], n_games: int = 0, assets: Assets | None = None, hero: tuple[int, int] = (0, 0), level: int = 0,
-               mmr: int = 0, ladder_rank: int = 0, tier_label: str = "", tier_text: str = "") -> bytes:
+               mmr: int = 0, ladder_rank: int = 0, tier_label: str = "", tier_text: str = "", season: str = "") -> bytes:
     rows = duo[:DUO_ROWS]
     c = Canvas(980 if rows else 900)
-    _header(c, assets, name, level, tier_text, tier_label, mmr, ladder_rank, hero)
+    _header(c, assets, name, level, tier_text, tier_label, mmr, ladder_rank, hero, season)
     if not rows:
-        return c.png(c.empty("기록 없음", "같이 한 기록이 없음"))
+        return _done(c, c.empty("기록 없음", "같이 한 기록이 없음") - X)
     right = c.w - X
     c.muted((X + 6, BODY + 16), f"최근 {n_games}판에서 같은 팀이었던 사람" if n_games else "최근에 같은 팀이었던 사람")
     for label, x in (("승률", 730), ("평균 순위", 874)):
@@ -294,18 +274,18 @@ def render_duo(name: str, duo: list[DuoRow], n_games: int = 0, assets: Assets | 
         c.text((X + 600, cy), f"{r.play}판", 24, False, INK, "rm")
         c.text((730, cy), pct(r.win_rate), 28, True, rate_color(r.win_rate), "mm")
         c.text((874, cy), f"{r.avg_rank:.1f}등", 27, True, INK, "mm")
-    return c.png(round(top + len(rows) * pitch - GAP + X))
+    return _done(c, top + len(rows) * pitch - GAP)
 
 
 # --- play time --------------------------------------------------------------------------------------------------------------
 def render_playtime(name: str, r: PlaytimeReport, assets: Assets | None = None, hero: tuple[int, int] = (0, 0), level: int = 0,
-                    mmr: int = 0, ladder_rank: int = 0, tier_label: str = "", tier_text: str = "") -> bytes:
+                    mmr: int = 0, ladder_rank: int = 0, tier_label: str = "", tier_text: str = "", season: str = "") -> bytes:
     """Four numbers on the left; on the right a day x hour grid, brighter where more was played."""
     c = Canvas(WIDTH if r.games else 900)
-    _header(c, assets, name, level, tier_text, tier_label, mmr, ladder_rank, hero)
+    _header(c, assets, name, level, tier_text, tier_label, mmr, ladder_rank, hero, season)
     n = len(r.days)
     if not r.games:
-        return c.png(c.empty("기록 없음", f"최근 {n}일 동안 한 판이 없음"))
+        return _done(c, c.empty("기록 없음", f"최근 {n}일 동안 한 판이 없음") - X)
     right, th = WIDTH - X, (BOTTOM - BODY - 3 * GAP) / 4
     longest = f" · {r.longest_session_day.month}/{r.longest_session_day.day}" if r.longest_session_day else ""
     facts = [(f"최근 {n}일 · {r.games}판", r.total), ("하루 평균", r.avg_per_day), ("한 판 평균", r.avg_per_game), (f"가장 오래 이어서{longest}", r.longest_session)]
@@ -330,4 +310,4 @@ def render_playtime(name: str, r: PlaytimeReport, assets: Assets | None = None, 
     c.muted((RX + 16, BOTTOM - 26), "밝을수록 오래 함 · 한국 시간", 21)
     c.text((right - 12, BOTTOM - 26), f"이전 {n}일보다 {fmt_minutes(abs(diff))} {'많음' if diff > 0 else '적음'}" if round(diff) else f"이전 {n}일과 똑같음",
            22, False, INK, "rm", 380)
-    return c.png(BOTTOM + X)
+    return _done(c)

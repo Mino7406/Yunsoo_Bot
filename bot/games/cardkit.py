@@ -15,12 +15,15 @@ _REGULAR = [_FONT_DIR / "Pretendard-Regular.otf", _FONT_DIR / "NanumGothic.ttf",
 _BOLD = [_FONT_DIR / "Pretendard-Bold.otf", _FONT_DIR / "NanumGothicBold.ttf", Path("/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"),
          Path("C:/Windows/Fonts/malgunbd.ttf"), Path("/System/Library/Fonts/AppleSDGothicNeo.ttc")]
 
+_FAMILIES = {"maple": ([_FONT_DIR / "Maplestory-Light.ttf"], [_FONT_DIR / "Maplestory-Bold.ttf"])}   # a game's own typeface, before the usual one
+
 BG, PANEL, HOLE, VACANT = "#0b0c10", "#14161c", "#2a2d38", "#0f1015"
 INK, SUB, MUTED = "#f4f5f9", "#d5d9e4", "#a3a9bb"
 ACCENT, GOLD = "#6c8cff", "#fbbf24"
 WIN, WIN_TEXT = "#34d399", "#6ee7b7"
 DEFEAT, DEFEAT_TEXT = "#5b9bff", "#93bdff"   # a lost game is blue (not red) so a row of losses doesn't read as an error
 DOWN = "#fb7185"                              # numbers that went down (points lost)
+EVEN = "#7c8596"                              # a game nobody won
 
 S = 2                                         # supersampling factor
 WIDTH, HEIGHT = 1120, 712
@@ -37,8 +40,8 @@ class RenderError(Exception):
 
 
 @functools.lru_cache(maxsize=48)
-def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    for path in (_BOLD if bold else _REGULAR):
+def font(size: int, bold: bool = False, family: str = "") -> ImageFont.FreeTypeFont:
+    for path in [*(_FAMILIES[family][bold] if family else []), *(_BOLD if bold else _REGULAR)]:
         if path.exists():
             return ImageFont.truetype(str(path), size)
     raise RenderError("no Korean font found (install fonts-nanum)")
@@ -100,18 +103,47 @@ def bright(color: str | None) -> str | None:
 
 
 def pct(x: float | None) -> str:
-    return "-" if x is None else f"{x * 100:.0f}%"
+    return "-" if x is None else f"{int(x * 100 + 0.5)}%"
 
 
 def rate_color(x: float | None) -> str:
     return WIN_TEXT if x is not None and x >= 0.5 else INK
 
 
+def ago(seconds: float) -> str:
+    """How long ago something was: "5분 전", "3시간 전", "2일 전"."""
+    if seconds < 60:
+        return "방금"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}분 전"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)}시간 전"
+    return f"{int(seconds // 86400)}일 전" if seconds < 86400 * 60 else f"{int(seconds // (86400 * 30))}달 전"
+
+
+def result_color(result: str) -> tuple[str, str]:
+    """(panel colour, text colour) of a game that ended "win", "loss" or otherwise (a draw, or a mode without teams)."""
+    return {"win": (WIN, WIN_TEXT), "loss": (DEFEAT, DEFEAT_TEXT)}.get(result, (EVEN, MUTED))
+
+
+def head_of(data: bytes | None) -> tuple[float, float]:
+    """Where the head is in a full-length picture of someone standing (0..1), for art()'s focus."""
+    img = open_image(data)
+    if img is None:
+        return 0.5, 0.2
+    alpha = img.getchannel("A").resize((64, max(1, round(64 * img.height / img.width)))).point(lambda a: 255 if a > 128 else 0)
+    box = alpha.getbbox()
+    if not box:
+        return 0.5, 0.2
+    neck = alpha.crop((0, box[1], 64, min(alpha.height, box[1] + max(1, round(alpha.height * 0.12))))).getbbox() or box
+    return (neck[0] + neck[2]) / 128, box[1] / alpha.height + 0.13
+
+
 class Canvas:
     """Draws in logical pixels; the backing image is S times larger and scaled down at the end (smooth edges)."""
 
-    def __init__(self, w: int = WIDTH, h: int = HEIGHT, bg: str = BG):
-        self.w, self.h = w, h
+    def __init__(self, w: int = WIDTH, h: int = HEIGHT, bg: str = BG, family: str = ""):
+        self.w, self.h, self.family = w, h, family
         self.img = Image.new("RGB", (w * S, h * S), bg)
         self.d = ImageDraw.Draw(self.img)
 
@@ -162,9 +194,11 @@ class Canvas:
 
     # --- pictures -----------------------------------------------------------------------------------------------
     def art(self, data: bytes | None, clip, x: float, w: float, size: float | None = None, focus: tuple[float, float] = (0.5, 0.4),
-            fade: tuple[float, float] = (0.0, 0.5), below: float = 0.0, r: float = RADIUS, circle: bool = False, trimmed: bool = False) -> bool:
+            fade: tuple[float, float] = (0.0, 0.5), below: float = 0.0, r: float = RADIUS, circle: bool = False, trimmed: bool = False,
+            strength: float = 1.0) -> bool:
         """Lay a picture into the panel `clip`, between x and x + w, its sides (and with `below` its foot) fading into the panel.
-        size: how wide the whole picture would be; focus: the point of it (0..1) that goes in the middle. False if there is no picture."""
+        size: how wide the whole picture would be; focus: the point of it (0..1) that goes in the middle; strength: how solid it is.
+        False if there is no picture."""
         src = open_image(data)
         if src is None:
             return False
@@ -190,6 +224,8 @@ class Canvas:
         if below:
             veil = bytes(round(255 * _smooth((1 - j / ph) / below)) for j in range(ph))
             alpha = ImageChops.multiply(alpha, Image.frombytes("L", (1, ph), veil).resize((pw, ph), Image.NEAREST))
+        if strength < 1:
+            alpha = alpha.point(lambda a: round(a * strength))
         shape = Image.new("L", (pw, ph), 0)
         shape.paste(self._mask(cx1 - cx0, ph, r, circle), (cx0 - px, 0))
         self.img.paste(layer.convert("RGB"), (px, cy0), ImageChops.multiply(alpha, shape))
@@ -213,15 +249,21 @@ class Canvas:
         self.img.paste(img, (round(cx * S - w / 2), round(cy * S - h / 2)), img)
         return True
 
-    def tile(self, data: bytes | None, cx: float, cy: float, size: float, fill: str = HOLE) -> None:
-        """An item in its slot."""
-        h = size / 2
-        self.rect((cx - h, cy - h, cx + h, cy + h), fill, 7)
-        self.icon(data, cx, cy, size - 5)
+    def tile(self, data: bytes | None, cx: float, cy: float, size: float, fill: str = HOLE, inner: float | None = None, circle: bool = False) -> None:
+        """An item in its slot. circle: a round slot, the picture cut to it."""
+        h, inner = size / 2, inner or size - 5
+        if circle:
+            self.circle(cx, cy, h, fill)
+            if inner >= size - 5:
+                self.art(data, (cx - h, cy - h, cx + h, cy + h), cx - h, size, fade=(0, 0), focus=(0.5, 0.5), circle=True)
+                return
+        else:
+            self.rect((cx - h, cy - h, cx + h, cy + h), fill, 7)
+        self.icon(data, cx, cy, inner)
 
     # --- text ---------------------------------------------------------------------------------------------------
     def width(self, s: str, size: float, bold: bool = False) -> float:
-        return font(round(size * S), bold).getlength(s) / S
+        return font(round(size * S), bold, self.family).getlength(s) / S
 
     def fit(self, s: str, size: float, bold: bool, max_w: float) -> str:
         if self.width(s, size, bold) <= max_w:
@@ -242,7 +284,7 @@ class Canvas:
         return self.width(s, size, bold)
 
     def _write(self, xy, s: str, size: float, bold: bool, fill: str, anchor: str) -> None:
-        self.d.text((xy[0] * S, xy[1] * S), s, font=font(round(size * S), bold), fill=fill, anchor=anchor)
+        self.d.text((xy[0] * S, xy[1] * S), s, font=font(round(size * S), bold, self.family), fill=fill, anchor=anchor)
 
     def muted(self, xy, s, size: float = 22, anchor: str = "lm", max_w: float | None = None) -> float:
         return self.text(xy, s, size, False, MUTED, anchor, max_w)
@@ -258,60 +300,120 @@ class Canvas:
         if frac > 0:
             self.rect((x, y, x + max(h, w * min(1.0, frac)), y + h), color, h / 2)
 
-    def split_bar(self, x: float, y: float, w: float, wins: int, losses: int, h: float = 12) -> None:
-        """Wins and losses as one bar, cut where they meet."""
-        parts = [(n, color) for n, color in ((wins, WIN), (losses, DEFEAT)) if n > 0]
+    def split_bar(self, x: float, y: float, w: float, wins: int, losses: int, h: float = 12, draws: int = 0) -> None:
+        """Wins, draws and losses as one bar, cut where they meet."""
+        parts = [(n, color) for n, color in ((wins, WIN), (draws, EVEN), (losses, DEFEAT)) if n > 0]
         total, room, left = sum(n for n, _ in parts), w - 2 * (len(parts) - 1), x
-        for n, color in parts:
-            size = max(4, room * n / total)
+        sizes = [max(4, room * n / total) for n, _ in parts]
+        for (_, color), size in zip(parts, sizes):
+            size *= room / sum(sizes)                                  # a sliver is widened to be seen: the others give way
             self.rect((left, y, left + size, y + h), color, 4)
             left += size + 2
 
-    def ring(self, cx: float, cy: float, rad: float, wins: int, losses: int, thick: float = 16, size: float = 28) -> None:
-        """The win rate as a ring, the number in the middle."""
+    def ring(self, cx: float, cy: float, rad: float, wins: int, losses: int, thick: float = 16, size: float = 28, games: int = 0) -> None:
+        """The win rate as a ring, the number in the middle. games: with draws (or games without a winner), whose part stays empty."""
         box = tuple(v * S for v in (cx - rad, cy - rad, cx + rad, cy + rad))
-        total = wins + losses
+        decided, total = wins + losses, max(games, wins + losses)
         self.d.ellipse(box, fill=HOLE)
-        if total:
-            cut = -90 + 360 * wins / total
+        if decided:
+            turn = -90 + 360 * wins / total
             if losses:
-                self.d.pieslice(box, cut, 270, fill=DEFEAT)
+                self.d.pieslice(box, turn, -90 + 360 * decided / total, fill=DEFEAT)
             if wins:
-                self.d.pieslice(box, -90, cut, fill=WIN)
-        self.circle(cx, cy, rad - thick, mix(PANEL, WIN if wins >= losses else DEFEAT, 0.12) if total else PANEL)
-        self.text((cx, cy), pct(wins / total if total else None), size, True, INK, "mm")
+                self.d.pieslice(box, -90, turn, fill=WIN)
+        self.circle(cx, cy, rad - thick, mix(PANEL, WIN if wins >= losses else DEFEAT, 0.12) if decided else PANEL)
+        self.text((cx, cy), pct(wins / decided if decided else None), size, True, INK, "mm")
 
     # --- the parts every page is made of ---------------------------------------------------------------------------
     def header(self, name: str, corner: str = "", line: str = "", detail: str = "", emblem: bytes | None = None, circle: bool = False,
                art: bytes | None = None, art_w: float = 340, card: bytes | None = None, accent: str = ACCENT, line_color: str | None = None,
-               tint: str | None = None, **crop) -> None:
+               tint: str | None = None, w: float | None = None, card_w: float = 600, badge: bytes | None = None, note: str = "", **crop) -> None:
         """The page's top panel: emblem, name (with `corner` beside it), the tier line and the small line, and at the right end a picture.
-        card: a wide player card instead of `art`. circle: the emblem is a photo, not a badge."""
-        w, right, cy = self.w - 2 * X, self.w - X, X + 60
+        card: a wide player card (card_w: how wide the whole of it is drawn) instead of `art`. circle: the emblem is a photo, not a
+        badge. w: a panel that leaves room beside it. badge: a small picture after the name. note: a warning in the corner."""
+        w = w or self.w - 2 * X
+        right, cy = X + w, X + 60
         box = (X, X, right, X + 120)
         picture = card or art
         self.panel(box, tint or tint_of(picture) or accent, 0.5, 0.95, from_right=True, edge=accent)
         if card:
-            art_w = min(600, w - 330)
-            shown = self.art(card, box, right - art_w, art_w, size=600, focus=(1 - art_w / 1200, 0.5), fade=(0.55, 0))
+            art_w = min(card_w, w - 330)
+            shown = self.art(card, box, right - art_w, art_w, size=card_w, focus=(1 - art_w / card_w / 2, 0.5), fade=(0.55, 0))
         else:
             shown = self.art(art, box, right - art_w, art_w, **{"size": 300, "focus": (0.5, 0.36), "fade": (0.5, 0), **crop})
         tx = X + 128
         if circle and emblem:
-            self.circle(X + 68, cy, 48, accent)
-            self.face(emblem, X + 68, cy, 90)
-        elif not self.icon(emblem, X + 68, cy, 104):
+            self.circle(X + 66, cy, 49, accent)
+            self.face(emblem, X + 66, cy, 92)
+        elif not self.icon(emblem, X + 66, cy, 106):
             tx = X + 30
-        room = right - tx - (art_w * (0.62 if card else 0.72) if shown else 20)
+        room = right - tx - ((art_w * 0.68 if card else min(240, w * 0.25)) if shown else 20) - (92 if badge else 0)
         corner_w = self.width(corner, 24) + 14 if corner else 0
         low = 0 if line and detail else (13 if line or detail else 31)       # fewer lines sit closer to the middle
-        shown_w = self.text((tx, cy - 31 + low), name, 40, True, INK, "lm", room - corner_w)
+        used = self.text((tx, cy - 31 + low), name, 40, True, INK, "lm", room - corner_w)
         if corner:
-            self.muted((tx + shown_w + 14, cy - 27 + low), corner, 24)
+            self.muted((tx + used + 14, cy - 27 + low), corner, 24)
         if line:
-            self.text((tx, cy + 10 + low), line, 28, True, line_color or (not circle and bright(tint_of(emblem))) or accent, "lm", room)
+            self.text((tx, cy + 11 + low), line, 28, True, line_color or (not circle and bright(tint_of(emblem))) or accent, "lm", room)
         if detail:
             self.muted((tx, cy + (43 if line else 10 + low)), detail, max_w=room)
+        if badge:
+            self.icon(badge, tx + min(room, max(used + corner_w, self.width(detail, 22))) + 52, cy, 80)
+        if note:
+            nw = self.width(note, 22, True) + 28
+            self.rect((right - nw - 12, cy + 18, right - 12, cy + 52), "#05080e", 8)
+            self.text((right - 12 - nw / 2, cy + 35), note, 22, True, GOLD, "mm")
+
+    def record(self, title: str, wins: int, losses: int, big: str, small: str, results: list[str] | None = None, games: int = 0,
+               main: str = "", note: str = "", accent: str = ACCENT) -> float:
+        """Left column, first panel: the win-rate ring, the record and two more numbers, then the run of results (given newest first,
+        drawn with the newest at the right end) or, for a game without them, a line of text. Returns where the next panel goes."""
+        self.panel((X, BODY, X + SIDE, BODY + 186), WIN if wins >= losses else DEFEAT, 0.24 if wins + losses else 0)
+        self.ring(X + 68, BODY + 76, 54, wins, losses, games=games)
+        self.muted((X + 136, BODY + 28), title, max_w=160)
+        self.text((X + 136, BODY + 62), main or f"{wins:,}승 {losses:,}패", 27, True, max_w=160)
+        self.text((X + 136, BODY + 95), big, 24, True, accent, max_w=160)
+        self.muted((X + 136, BODY + 125), small, max_w=160)
+        if note:
+            self.muted((X + SIDE / 2, BODY + 158), note, anchor="mm", max_w=SIDE - 28)
+        run, cell = (results or [])[:20][::-1], (SIDE - 28) / 20
+        for i, r in enumerate(run):
+            x = X + 14 + (20 - len(run) + i) * cell
+            self.rect((x, BODY + 152, x + cell - 3, BODY + 172), result_color(r)[0] if r in ("win", "loss") else HOLE, 3)
+        return BODY + 186 + GAP
+
+    def most(self, rows: list[tuple]) -> None:
+        """Left column, second panel: the three characters played most, as (picture, name, games, small text, win rate, crop)."""
+        y = BODY + 194
+        self.panel((X, y, X + SIDE, y + 208))
+        for i, (data, name, games, sub, rate, crop) in enumerate(rows[:3]):
+            cy = y + 38 + i * 66
+            self.face(data, X + 42, cy, 54, **crop)
+            self.text((X + 80, cy - 14), name, 24, True, max_w=138)
+            self.text((X + SIDE - 14, cy - 14), pct(rate), 26, True, rate_color(rate), "rm")
+            self.muted((X + 80, cy + 16), f"{games}판 · {sub}", max_w=212)
+
+    def facts(self, pairs: list[tuple[str, str]]) -> None:
+        """Left column, third panel: three numbers side by side, as (name, value)."""
+        y, w = BODY + 410, SIDE / len(pairs)
+        self.panel((X, y, X + SIDE, y + 120))
+        for i, (label, value) in enumerate(pairs):
+            self.stack(X + w * (i + 0.5), y + 60, value, label, 30, max_w=w - 10)
+
+    def games(self, items: list, count: int, each, top: float = BODY) -> None:
+        """The list on the right: the height is shared by `count` rows whatever there is to show; each(item, y, height) draws one."""
+        pitch = (BOTTOM + GAP - top) / count
+        for i, item in enumerate(items[:count]):
+            each(item, top + i * pitch, pitch - GAP)
+        if len(items) < count:
+            self.panel((RX, top + len(items) * pitch, self.w - X, BOTTOM), base=VACANT)
+
+    def game_row(self, y: float, h: float, color: str, art: bytes | None = None, edge: bool = True, strength: float = 0.42, x: float = RX, **crop) -> bool:
+        """The ground of a row: the colour of the result (or of the picture) spreads from the left, the character fades into it.
+        False when there is no picture."""
+        box = (x, y, self.w - X, y + h)
+        self.panel(box, color, strength, 1.25, edge=color if edge else None)
+        return self.art(art, box, x + (6 if edge else 0), 126, **{"size": 136, "fade": (0, 0.45), **crop})
 
     def footer(self, s: str, bottom: float = BOTTOM) -> int:
         """The source line under the content; returns the page height."""

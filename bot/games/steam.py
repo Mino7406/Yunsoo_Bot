@@ -22,10 +22,10 @@ def clean_ref(ref: str) -> str:
     return (m.group(2) if m else ref).strip().strip("/")
 
 
-def _get(path: str, key: str, get, **query) -> dict:
+def _get(path: str, key: str, get, inside: str = "response", **query) -> dict:
     url = f"{API}/{path}?{urllib.parse.urlencode({'key': key, 'format': 'json', **query})}"
     try:
-        return json.loads(get(url)).get("response", {})
+        return json.loads(get(url)).get(inside, {})
     except ProfileError:
         raise
     except Exception as e:
@@ -56,6 +56,24 @@ def fetch(ref: str, key: str, get=http_text) -> dict:
         return {"name": who.get("personaname") or clean_ref(ref), "avatar": who.get("avatarfull"), "since": who.get("timecreated"),
                 "games": owned["games"], "count": owned.get("game_count", len(owned["games"])), "recent": recent}
     return _cache.get("steam:" + clean_ref(ref).lower(), 300, load)
+
+
+def circle(ref: str, key: str, get=http_text) -> dict[str, str]:
+    """{profile id: Steam nickname} of this person and everyone on their friends list (just themselves if the list is not public)."""
+    def load():
+        sid = resolve(ref, key, get)
+        try:
+            friends = _get("ISteamUser/GetFriendList/v1/", key, get, "friendslist", steamid=sid, relationship="friend").get("friends") or []
+        except ProfileError as e:
+            if e.kind != "denied":
+                raise
+            friends = []
+        ids, out = [sid, *(f["steamid"] for f in friends if f.get("steamid"))], {}
+        for i in range(0, len(ids), 100):                              # the most the API takes at once
+            for p in _get("ISteamUser/GetPlayerSummaries/v2/", key, get, steamids=",".join(ids[i:i + 100])).get("players") or []:
+                out[p["steamid"]] = p.get("personaname") or ""
+        return out
+    return _cache.get("steam-circle:" + clean_ref(ref).lower(), 6 * 3600, load)
 
 
 def hours(minutes) -> float:

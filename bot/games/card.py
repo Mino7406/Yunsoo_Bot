@@ -17,6 +17,8 @@ COLORS = {
 }
 # game name -> image URL for the right-side thumbnail; filled in by hand (empty = no thumbnail)
 THUMBNAILS: dict[str, str] = {}
+# game name -> the bot's own emoji for it, as it is written in a message ("<:er:123>"); filled in at startup
+EMOJIS: dict[str, str] = {}
 
 # words an emoji's name may contain for each game (lowercase); the first game whose word is in the name gets it
 EMOJI_WORDS = {
@@ -25,20 +27,24 @@ EMOJI_WORDS = {
     "메이플스토리": ("메이플", "maple"), "젠레스 존 제로": ("젠존제", "젠레스", "zzz", "zenless"), "명조": ("명조", "wuwa", "wuthering"),
     "던전앤파이터": ("던파", "dnf"), "사이퍼즈": ("사이퍼즈", "cyphers"), "우마무스메": ("말딸", "우마", "uma", "umamusume"),
     "림버스 컴퍼니": ("림버스", "limbus"), "몬스터 헌터 와일즈": ("몬헌", "와일즈", "mhwilds", "wilds"),
-    "명일방주: 엔드필드": ("엔드필드", "endfield"),
+    "명일방주: 엔드필드": ("엔드필드", "endfield"), "스팀": ("스팀", "steam"),
 }
 
 
-def thumbnails_from_emojis(emojis) -> dict[str, str]:
-    """Match the bot's own (application) emojis to games by name -> {game: image url}. Games with no emoji are left out."""
-    out: dict[str, str] = {}
+def emojis_by_game(emojis) -> dict:
+    """Match the bot's own (application) emojis to games by name -> {game: emoji}. Games with no emoji are left out."""
+    out: dict = {}
     for e in emojis:
         name = e.name.lower()
         for game, words in EMOJI_WORDS.items():
             if game not in out and any(w == name or (len(w) > 2 and w in name) or name.startswith(w) for w in words):
-                out[game] = e.url
+                out[game] = e
                 break
     return out
+
+
+def thumbnails_from_emojis(emojis) -> dict[str, str]:
+    return {game: e.url for game, e in emojis_by_game(emojis).items()}
 
 
 _HEAD = {PATCH: "📢 **{game}** · 새 패치노트", MAINTENANCE: "🛠️ **{game}** · 점검 공지", EVENT: "🎁 **{game}** · 새 이벤트"}

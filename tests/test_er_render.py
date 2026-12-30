@@ -115,12 +115,12 @@ def test_the_header_names_wins_and_losses_not_just_a_percentage():
     assert render.recent_header("최근", match_summary([])) == "최근 전적이 없음"
 
 
-def test_the_card_has_a_fixed_height_for_up_to_four_games_and_no_footer():
+def test_the_card_has_a_fixed_height_however_many_games_there_are():
     few = _games([2, 7, 2])
     many = _games([2, 7, 2, 2, 8] + [1, 5, 1, 4])
     h_few = Image.open(io.BytesIO(render.render_recent("x", few, match_summary(few), Assets(), NOW))).height
     h_many = Image.open(io.BytesIO(render.render_recent("x", many, match_summary(many), Assets(), NOW))).height
-    assert h_few == h_many                                                             # 3 or 9 games: 4 cards at most, no extra line
+    assert h_few == h_many                                                             # 3 or 9 games: five rows at most
 
 
 def test_cards_draw_the_tier_emblem_beside_the_rp():

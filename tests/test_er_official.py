@@ -77,6 +77,13 @@ def test_rank_uses_the_current_season(tmp_path):
     assert c.current_season() == ("Season22", 43) and c.rank("a") == {"mmr": 6306, "rank": 18152}
 
 
+def test_the_season_is_called_what_players_call_it(tmp_path):
+    from bot.er.official import SEASON_LIST_URL
+    c, _ = client({"/v2/data/Season": SEASONS}, tmp_path)
+    c._text = lambda url: {SEASON_LIST_URL: '{"seasons": [{"id": 43, "name": "시즌 13"}]}'}[url]
+    assert c.current_season() == ("시즌 13", 43)
+
+
 def test_names_come_from_the_korean_localisation_file_and_are_kept_on_disk(tmp_path):
     routes = {"/v1/l10n/Korean": {"code": 200, "data": {"l10Path": "ko"}}}
     c, _ = client(routes, tmp_path)

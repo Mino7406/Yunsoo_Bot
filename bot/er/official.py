@@ -42,6 +42,7 @@ TIER_IMAGE_IDS = {"아이언": 1, "브론즈": 2, "실버": 3, "골드": 4, "플
 TIER_IMAGE_URL = "https://cdn.dak.gg/assets/er/images/rank/full/{}.png"
 # the half-length pictures (336 x 266) of every skin: dak.gg's character list says where each one is
 ART_LIST_URL = "https://er.dakgg.io/api/v1/data/characters?hl=ko"
+SEASON_LIST_URL = "https://er.dakgg.io/api/v1/data/seasons?hl=ko"
 ARMOR_GROUPS = {"Head": "head", "Chest": "chest", "Arm": "arm-accessory", "Leg": "leg"}
 WEAPON_GROUPS = {"OneHandSword": "dagger", "TwoHandSword": "two-handed-sword", "DirectFire": "shuriken",   # the site names these folders
                  "HighAngleFire": "throw", "VFArm": "vf-prosthetic", "CrossBow": "crossbow"}                                       # after the in-game weapon class
@@ -138,7 +139,16 @@ class OfficialClient:
         cur = next((s for s in seasons if s.get("isCurrent")), None) or (seasons[-1] if seasons else None)
         if cur is None:
             raise ErError("unavailable", "no seasons")
-        return cur.get("seasonName", ""), cur["seasonID"]
+        return self._season_names().get(cur["seasonID"]) or cur.get("seasonName", ""), cur["seasonID"]
+
+    def _season_names(self) -> dict[int, str]:
+        """{season id: "시즌 13"}: the official list only has "Season22". {} if it can't be had (asked again after a while)."""
+        if "seasons" not in self._static and self._clock() - self._missing.get(SEASON_LIST_URL, -MISSING_TTL_S) >= MISSING_TTL_S:
+            try:
+                self._static["seasons"] = {int(x["id"]): x["name"] for x in json.loads(self._text(SEASON_LIST_URL))["seasons"]}
+            except Exception:
+                self._missing[SEASON_LIST_URL] = self._clock()
+        return self._static.get("seasons", {})
 
     def season_start(self) -> datetime | None:
         """When the current season began (KST), or None if the list doesn't say."""

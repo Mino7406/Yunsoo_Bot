@@ -1,22 +1,17 @@
 """MapleStory characters from Nexon's Open API (needs NEXON_API_KEY): level, combat power, stats, union, Mu Lung, popularity,
-ability, equipment with star force and potential, set effects, HEXA cores. Three stat cards. Every failure is a ProfileError."""
+ability, equipment with star force and potential, set effects, HEXA cores. One card (maplecard.py). Every failure is a ProfileError."""
 import json
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from bot.games import cards
+from bot.games import cards, maplecard
 from bot.games.common import Cache, http_text
+from bot.games.maplecard import short_ability, short_set
 from bot.games.wfprofile import ProfileError
 
 BASE = "https://open.api.nexon.com/maplestory/v1"
 _cache = Cache()
-FOOTER = "출처: 넥슨 오픈 API (게임 반영까지 약 15분 지연)"
-# the slots worth a row, best first (a card shows at most MAX_GEAR of them)
-GEAR_ORDER = ("무기", "보조무기", "엠블렘", "모자", "상의", "하의", "장갑", "신발", "망토", "어깨장식", "벨트", "펜던트", "얼굴장식", "눈장식", "귀고리",
-              "반지1", "반지2", "반지3", "반지4", "기계 심장", "포켓 아이템", "뱃지", "훈장")
-MAX_GEAR = 14
-GRADE_TINT = {"레전드리": "#7ec850", "유니크": "#f5b731", "에픽": "#9a6cf0", "레어": "#45b8e8"}   # the game's own potential colours
-_PART_CALLS = ("basic", "stat", "popularity", "dojang", "ability", "item-equipment", "set-effect", "hexamatrix")
+_PART_CALLS = ("basic", "stat", "popularity", "dojang", "ability", "item-equipment", "set-effect", "hexamatrix", "skill")
 
 
 def kr_num(n: int | float) -> str:
@@ -62,7 +57,8 @@ def fetch(name: str, key: str, get=http_text) -> dict:
 
         def part(p):
             try:
-                return p, _call(f"character/{p}", key, get, ocid=ocid)
+                more = {"character_skill_grade": "6"} if p == "skill" else {}          # the HEXA skills, for their pictures
+                return p, _call(f"character/{p}", key, get, ocid=ocid, **more)
             except ProfileError:
                 return p, {}
         with ThreadPoolExecutor(max_workers=len(_PART_CALLS) + 1) as pool:
@@ -79,67 +75,47 @@ def fetch(name: str, key: str, get=http_text) -> dict:
     return _cache.get("maplechar:" + name, 300, load)
 
 
-def _grade(g: str | None) -> str:
-    return {"레전드리": "레전", "유니크": "유니", "에픽": "에픽", "레어": "레어"}.get(g or "", "")
+def _int(value) -> int:
+    return int(_num(value))
 
 
-def _gear(parts: dict) -> list[dict]:
-    items = {i["item_equipment_slot"]: i for i in parts.get("item-equipment", {}).get("item_equipment", [])}
-    out = [items[s] for s in GEAR_ORDER if s in items and (_num(items[s].get("starforce")) > 0 or items[s].get("potential_option_grade"))]
-    return out[:MAX_GEAR]
-
-
-def card_summary(parts: dict, avatar: bytes | None, ranking: str = "") -> bytes:
-    b, st, un, dj = parts["basic"], parts["stat"], parts.get("union", {}), parts.get("dojang", {})
-    power = _num(st.get("전투력"))
-    guild = b.get("character_guild_name")
-    sub = f"{b.get('character_class', '?')} · {b.get('world_name', '?')}" + (f" · {guild}" if guild else "")
-    head = f"Lv.{b.get('character_level', '?')} ({_num(b.get('character_exp_rate')):.2f}%)" + (f" · 전투력 {kr_num(power)}" if power else "") + (f" · {ranking}" if ranking else "")
-    floor = int(_num(dj.get("dojang_best_floor")))
-    union_lv = int(_num(un.get("union_level")))
-    stats = [("전투력", kr_num(power) if power else "-"),
-             ("유니온", f"Lv.{union_lv:,}" if union_lv else "-"),
-             ("무릉도장", f"{floor}층" if floor else "기록 없음"),
-             ("인기도", f"{int(_num(parts.get('popularity', {}).get('popularity'))):,}"),
-             ("보스 데미지", f"{_num(st.get('보스 몬스터 데미지')):g}%"),
-             ("방어율 무시", f"{_num(st.get('방어율 무시')):g}%"),
-             ("최종 데미지", f"{_num(st.get('최종 데미지')):g}%"),
-             ("스타포스", f"{int(_num(st.get('스타포스')))}")]
-    rows = [cards.Row(a.get("ability_value", ""), f"{a.get('ability_grade', '')} 어빌리티", tint=GRADE_TINT.get(a.get("ability_grade"))) for a in parts.get("ability", {}).get("ability_info", [])[:3]]
-    return cards.render_card("maple", b.get("character_name", "?"), sub, head, avatar, stats, rows, FOOTER, "어빌리티")
-
-
-def card_gear(parts: dict, icons: list[bytes | None], avatar: bytes | None = None) -> bytes:
+def view(parts: dict, ranking: str = "") -> dict:
+    """What maplecard.draw() shows of the replies. ranking: the place on the official ranking ("2,938위"), when it is known."""
     b, st = parts["basic"], parts["stat"]
-    gear = _gear(parts)
-    rows = []
-    for item, icon in zip(gear, icons):
-        stars = int(_num(item.get("starforce")))
-        pots = " / ".join(x for x in (_grade(item.get("potential_option_grade")), _grade(item.get("additional_potential_option_grade"))) if x)
-        sub = f"{item.get('item_equipment_slot', '')} · {pots or '잠재 없음'}"
-        rows.append(cards.Row(item.get("item_name", "?"), sub, stars / 30 if stars else None, f"{stars}성" if stars else "", icon, tint=GRADE_TINT.get(item.get("potential_option_grade"))))
-    stats = [("스타포스 합계", f"{int(_num(st.get('스타포스')))}"), ("아케인포스", f"{int(_num(st.get('아케인포스'))):,}"),
-             ("어센틱포스", f"{int(_num(st.get('어센틱포스'))):,}"), ("공격력/마력", f"{int(_num(st.get('공격력'))):,} / {int(_num(st.get('마력'))):,}")]
-    return cards.render_card("maple", b.get("character_name", "?"), "장비", f"{b.get('character_class', '')} Lv.{b.get('character_level', '?')}", avatar, stats, rows,
-                             FOOTER, "착용 장비", max_rows=MAX_GEAR)
+    items = [i for i in parts.get("item-equipment", {}).get("item_equipment") or [] if i.get("item_equipment_slot")]
+    gear = {i["item_equipment_slot"]: {"name": i.get("item_name") or "?", "icon": i.get("item_icon"), "stars": _int(i.get("starforce")),
+                                       "grade": i.get("potential_option_grade"), "more": i.get("additional_potential_option_grade")} for i in items}
+    main = max(("STR", "DEX", "INT", "LUK"), key=lambda k: _num(st.get(k)))
+    attack = max(("공격력", "마력"), key=lambda k: _num(st.get(k)))
+    floor, union, power = _int(parts.get("dojang", {}).get("dojang_best_floor")), _int(parts.get("union", {}).get("union_level")), _num(st.get("전투력"))
+    percent = [("보스 데미지", "보스 몬스터 데미지"), ("방어율 무시", "방어율 무시"), ("최종 데미지", "최종 데미지"), ("크리티컬 데미지", "크리티컬 데미지")]
+    sets = [f"{short_set(s.get('set_name') or '?')} {s.get('total_set_count') or 0}" for s in parts.get("set-effect", {}).get("set_effect") or []]
+    icons = {s.get("skill_name"): s.get("skill_icon") for s in parts.get("skill", {}).get("character_skill") or []}
+    cores = []
+    for k in parts.get("hexamatrix", {}).get("character_hexa_core_equipment") or []:
+        names = [k.get("hexa_core_name") or "?", *(x.get("hexa_skill_id") for x in k.get("linked_skill") or [])]
+        names += [part.strip() for n in names[:1] for part in n.split("/")]              # one mastery core can carry several skills
+        cores.append({"name": names[0], "type": k.get("hexa_core_type") or "", "level": _int(k.get("hexa_core_level")),
+                      "icon": next((icons[n] for n in names if icons.get(n)), None)})
+    return {"name": b.get("character_name") or "?", "world": b.get("world_name") or "", "job": b.get("character_class") or "?", "guild": b.get("character_guild_name") or "",
+            "level": b.get("character_level") or "?", "exp": _num(b.get("character_exp_rate")), "power": kr_num(power) if power else "",
+            "records": [("월드 랭킹", ranking or "-"), ("유니온", f"Lv.{union:,}" if union else "-"), ("무릉도장", f"{floor}층" if floor else "기록 없음"),
+                        ("인기도", f"{_int(parts.get('popularity', {}).get('popularity')):,}")],
+            "stats": [(main, f"{_int(st.get(main)):,}"), (attack, f"{_int(st.get(attack)):,}"),
+                      *((label, f"{_num(st.get(key)):g}%") for label, key in percent), ("스타포스", f"{_int(st.get('스타포스')):,}"),
+                      ("아케인 / 어센틱", f"{_int(st.get('아케인포스')):,} / {_int(st.get('어센틱포스')):,}")],
+            "ability": [(short_ability(a.get("ability_value") or ""), a.get("ability_grade") or "") for a in parts.get("ability", {}).get("ability_info") or []],
+            "gear": gear, "sets": " · ".join(sets[:4]), "cores": cores}
 
 
-def card_growth(parts: dict, avatar: bytes | None = None) -> bytes:
-    b, st = parts["basic"], parts["stat"]
-    rows = [cards.Row(s.get("set_name", "?"), f"{s.get('total_set_count', 0)}세트 효과 적용") for s in parts.get("set-effect", {}).get("set_effect", [])[:4]]
-    cores = sorted(parts.get("hexamatrix", {}).get("character_hexa_core_equipment", []), key=lambda c: -int(_num(c.get("hexa_core_level"))))
-    rows += [cards.Row(c.get("hexa_core_name", "?"), f"HEXA {c.get('hexa_core_type', '')}", min(1.0, _num(c.get("hexa_core_level")) / 30), f"Lv.{c.get('hexa_core_level')}")
-             for c in cores[:5]]
-    stats = [("STR", f"{int(_num(st.get('STR'))):,}"), ("DEX", f"{int(_num(st.get('DEX'))):,}"), ("INT", f"{int(_num(st.get('INT'))):,}"), ("LUK", f"{int(_num(st.get('LUK'))):,}"),
-             ("HP", f"{int(_num(st.get('HP'))):,}"), ("크리티컬 확률", f"{_num(st.get('크리티컬 확률')):g}%"), ("크리티컬 데미지", f"{_num(st.get('크리티컬 데미지')):g}%"),
-             ("HEXA 코어", f"{len(cores)}개")]
-    return cards.render_card("maple", b.get("character_name", "?"), "능력치 · 세트 · HEXA", f"{b.get('character_class', '')} Lv.{b.get('character_level', '?')}", avatar, stats, rows,
-                             FOOTER, "세트 효과 · HEXA 코어", max_rows=10)
-
-
-def cards_for(name: str, key: str, ranking: str = "", get=http_text) -> list[tuple[str, bytes]]:
-    """The three PNGs for one character name: [(file name, png)]."""
+def card_for(name: str, key: str, ranking: str = "", get=http_text) -> bytes:
+    """The card of one character, as PNG."""
     parts = fetch(name, key, get)
-    gear_icons = cards.fetch_icons([i.get("item_icon") for i in _gear(parts)])
-    avatar = cards.fetch_icons([parts["basic"].get("character_image")])[0]
-    return [("maple_1.png", card_summary(parts, avatar, ranking)), ("maple_2.png", card_gear(parts, gear_icons, avatar)), ("maple_3.png", card_growth(parts, avatar))]
+    v = view(parts, ranking)
+    pics = cards.fetch_named({"me": parts["basic"].get("character_image"), **{("gear", s): g["icon"] for s, g in v["gear"].items()},
+                              **{("core", k["name"]): k["icon"] for k in v["cores"]}})
+    best = sorted(v["gear"].items(), key=lambda x: -x[1]["stars"])[:5]
+    cards.add_facts([f"{v['name']} / {v['job']} · {v['world']} / Lv.{v['level']} ({v['exp']:.2f}%)", f"전투력 {v['power']}" if v["power"] else "",
+                     *(f"{label} {value}" for label, value in [*v["records"], *v["stats"]]), *(f"{a} ({g} 어빌리티)" for a, g in v["ability"]),
+                     *(f"{slot} {g['name']} {g['stars']}성 {g['grade'] or '잠재 없음'}" for slot, g in best)])
+    return maplecard.draw(v, pics.get("me"), {k[1]: p for k, p in pics.items() if k[0] == "gear"}, {k[1]: p for k, p in pics.items() if k[0] == "core"})

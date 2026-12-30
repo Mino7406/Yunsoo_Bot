@@ -1,10 +1,17 @@
-"""One stat card for every game but Eternal Return, on the page of cardkit.py: a header with the player's emblem and a picture of
+"""The stat card of the games that have no page of their own (Warframe, Steam, LoL without Riot's API), and what every card
+needs: the games' colours and the pictures. On the page of cardkit.py: a header with the player's emblem and a picture of
 what they play most, their numbers, and a list whose rows carry the champion / hero / weapon / game they are about.
 The pictures are downloaded when a source gives them; a missing one leaves its place in the game's own colour, never an error."""
+import functools
+import hashlib
+import io
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
 
 from bot.games.cardkit import (ACCENT, BODY, BOTTOM, DEFEAT, GAP, INK, PANEL, RX, SIDE, WIDTH, WIN, X, Canvas, bright, mix, pct, rate_color, tint_of)
 from bot.games.common import Cache, http_bytes
@@ -13,14 +20,16 @@ ACCENTS = {"warframe": "#7c6cf0", "lol": "#c8aa6e", "overwatch": "#f99e1a", "map
 GAME_TITLES = {"warframe": "워프레임", "lol": "리그 오브 레전드", "overwatch": "오버워치 2", "maple": "메이플스토리", "valorant": "발로란트", "steam": "스팀"}
 MAX_STATS, MAX_ROWS = 8, 6
 # where the picture sits in the header and in a row, as Canvas.art() takes it: how wide the whole picture is drawn, and which point of it is in the middle
-HEADER_ART = {"lol": {"size": 340, "focus": (0.5, 0.36)}, "overwatch": {"size": 340, "focus": (0.5, 0.42)},
-              "warframe": {"size": 330, "focus": (0.5, 0.5), "fade": (0, 0), "trimmed": True}, "steam": {"size": 460, "focus": (0.5, 0.5), "fade": (0.6, 0)},
-              "maple": {"size": 150, "focus": (0.5, 0.42), "fade": (0, 0), "trimmed": True}}
-HEADER_ART_W = {"steam": 460, "maple": 200}
-ROW_ART = {"lol": {"size": 150, "focus": (0.5, 0.36)}, "overwatch": {"size": 128, "focus": (0.5, 0.42)},
+HEADER_ART = {"lol": {"size": 340, "focus": (0.5, 0.36)}, "warframe": {"size": 330, "focus": (0.5, 0.5), "fade": (0, 0), "trimmed": True},
+              "steam": {"size": 460, "focus": (0.5, 0.5), "fade": (0.6, 0)}}
+HEADER_ART_W = {"steam": 460}
+ROW_ART = {"lol": {"size": 150, "focus": (0.5, 0.36)},
            "warframe": {"size": 116, "focus": (0.5, 0.5), "fade": (0, 0), "trimmed": True}, "steam": {"size": 206, "focus": (0.46, 0.5), "fade": (0, 0.4)}}
 ROW_ART_W = {"steam": 168}
-EMBLEM_GAMES = {"lol", "valorant"}            # the header icon is a rank emblem: the rank line takes its colour
+EMBLEM_GAMES = {"lol"}                        # the header icon is a rank emblem: the rank line takes its colour
+ASSETS = Path(__file__).resolve().parents[2] / "assets" / "games"
+ICON_DIR = Path("cache/games/img")
+BIG_ICON, ICON_SIDE, MAX_ICONS = 150_000, 512, 3000      # bytes from which a picture is shrunk, to how many pixels, pictures kept
 _icons = Cache()
 
 
@@ -36,28 +45,61 @@ class Row:
     tint: str | None = None                    # the row's colour (default: taken from its picture)
 
 
-@dataclass
-class Badge:
-    """A small box above the list: a role and its tier."""
-    label: str
-    value: str
-    icon: bytes | None = None
+def _stored(url: str) -> bytes:
+    """A picture kept on disk after the first download (they do not change; one card can need fifty). Big ones are shrunk first,
+    so that drawing them does not cost the VPS the memory of a full-size decode every time."""
+    file = ICON_DIR / (hashlib.sha1(url.encode()).hexdigest() + ".bin")
+    try:
+        return file.read_bytes()
+    except OSError:
+        pass
+    data = http_bytes(url)
+    if len(data) > BIG_ICON:
+        with Image.open(io.BytesIO(data)) as img:
+            img.thumbnail((ICON_SIDE, ICON_SIDE))
+            out = io.BytesIO()
+            img.convert("RGBA").save(out, "WEBP", quality=92)
+            data = out.getvalue()
+    try:
+        ICON_DIR.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        files = list(ICON_DIR.iterdir())
+        if len(files) > MAX_ICONS:                                                   # old patches' item pictures pile up
+            for old in sorted(files, key=lambda f: f.stat().st_mtime)[:MAX_ICONS // 4]:
+                old.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return data
 
 
-def fetch_icons(urls: list[str | None], get: Callable[[str], bytes] = http_bytes) -> list[bytes | None]:
+def fetch_icons(urls: list[str | None], get: Callable[[str], bytes] | None = None) -> list[bytes | None]:
     """The pictures at these URLs, in order (None where there is no URL or the download failed). Downloaded side by side and
-    kept for a day, so a card costs a handful of quick requests at most."""
+    kept on disk, so a card costs its downloads once. get: another way to load them (kept in memory for a day)."""
     def one(url: str | None) -> bytes | None:
         if not url:
             return None
         try:
-            return _icons.get(url, 86400, lambda: get(url))
+            return _icons.get(url, 86400, lambda: get(url)) if get else _stored(url)
         except Exception:
             return None
     if not urls:
         return []
-    with ThreadPoolExecutor(max_workers=min(6, len(urls))) as pool:
+    with ThreadPoolExecutor(max_workers=min(12, len(urls))) as pool:
         return list(pool.map(one, urls))
+
+
+def fetch_named(urls: dict) -> dict:
+    """fetch_icons for a table: {name: URL} -> {name: picture}, without the ones that could not be had."""
+    return {k: data for k, data in zip(urls, fetch_icons(list(urls.values()))) if data}
+
+
+@functools.lru_cache(maxsize=32)
+def asset(name: str) -> bytes | None:
+    """A picture that comes with the bot (assets/games/<name>.png): role, tier and position icons."""
+    try:
+        return (ASSETS / f"{name}.png").read_bytes()
+    except OSError:
+        return None
 
 
 _facts = threading.local()
@@ -67,6 +109,11 @@ def take_facts() -> list[str]:
     """What the card drawn last in this thread said (header line and stat grid), for a spoken verdict on it. Read once."""
     out, _facts.last = getattr(_facts, "last", []), []
     return out
+
+
+def add_facts(lines: list[str]) -> None:
+    """For cards that are not drawn by render_card: what they said."""
+    _facts.last = getattr(_facts, "last", []) + [line for line in lines if line]
 
 
 def _record_column(c: Canvas, title: str, record: tuple[int, int], stats: list[tuple[str, str]], bottom: float) -> None:
@@ -104,18 +151,6 @@ def _stat_grid(c: Canvas, stats: list[tuple[str, str]], h: float) -> float:
         c.panel((x, y, x + w, y + h))
         c.stack(x + w / 2, y + h / 2, value, label, 30, max_w=w - 20)
     return BODY + ((len(stats) + cols - 1) // cols) * (h + GAP)
-
-
-def _badges(c: Canvas, badges: list[Badge], accent: str) -> float:
-    """Role and tier boxes above the list; returns where the list starts."""
-    w = (WIDTH - X - RX - GAP * (len(badges) - 1)) / len(badges)
-    for i, b in enumerate(badges):
-        x = RX + i * (w + GAP)
-        c.panel((x, BODY, x + w, BODY + 92), tint_of(b.icon) or accent, 0.42)
-        tx = x + (112 if c.icon(b.icon, x + 58, BODY + 46, 84) else 20)
-        c.muted((tx, BODY + 28), b.label, max_w=x + w - tx - 8)
-        c.text((tx, BODY + 62), b.value, 27, True, max_w=x + w - tx - 8)
-    return BODY + 92 + GAP
 
 
 def _row(c: Canvas, r: Row, game: str, accent: str, x: float, y: float, w: float, h: float, right_w: float) -> None:
@@ -156,31 +191,28 @@ def _right_width(c: Canvas, rows: list[Row], size: float) -> float:
 
 def render_card(game: str, title: str, subtitle: str = "", headline: str = "", header_icon: bytes | None = None,
                 stats: list[tuple[str, str]] | None = None, rows: list[Row] | None = None, footer: str = "",
-                rows_title: str = "", max_rows: int = MAX_ROWS, art: bytes | None = None, wide: bytes | None = None, photo: bool = False,
-                record: tuple[int, int] | None = None, record_title: str = "", badges: list[Badge] | None = None) -> bytes:
+                rows_title: str = "", max_rows: int = MAX_ROWS, art: bytes | None = None, photo: bool = False,
+                record: tuple[int, int] | None = None) -> bytes:
     """title / subtitle / headline: the header (headline = the coloured line with the rank). stats: (label, value). rows: the list.
-    art: a picture of what this player plays most, for the header; wide: their player card, used instead of it. photo: header_icon is
-    a round profile picture, not an emblem. record: (wins, losses) for the ring, record_title: what they
-    are of. badges: boxes above the list (then the header shows
-    the subtitle in place of the headline, which the badges already say).
+    art: a picture of what this player plays most, for the header. photo: header_icon is a round profile picture, not an emblem.
+    record: (wins, losses) for the ring.
     With a record, or few numbers and a short list, the numbers stand in a column beside the list; else above it."""
-    stats, rows, badges = (stats or [])[:MAX_STATS], (rows or [])[:max_rows], (badges or [])[:4]
-    _facts.last = getattr(_facts, "last", []) + [f"{title} / {subtitle} / {headline}".strip(" /"), *(f"{k}: {v}" for k, v in stats),
-                   *([f"승률: {pct(record[0] / sum(record))} ({record[0]}승 {record[1]}패)"] if record and sum(record) else []),
-                   *(" ".join(str(x) for x in (getattr(r, "name", ""), getattr(r, "right", ""), getattr(r, "sub", "")) if x) for r in rows[:5])]
+    stats, rows = (stats or [])[:MAX_STATS], (rows or [])[:max_rows]
+    add_facts([f"{title} / {subtitle} / {headline}".strip(" /"), *(f"{k}: {v}" for k, v in stats),
+               *([f"승률: {pct(record[0] / sum(record))} ({record[0]}승 {record[1]}패)"] if record and sum(record) else []),
+               *(" ".join(str(x) for x in (r.name, r.right, r.sub) if x) for r in rows[:5])])
     accent, game_title = ACCENTS.get(game, ACCENT), GAME_TITLES.get(game, game)
     beside = bool(record or 0 < len(stats) <= 4) and 0 < len(rows) <= 6
     c = Canvas(WIDTH if rows or len(stats) > 4 else 900)
-    line, detail = (subtitle, game_title) if badges else (headline, " · ".join(p for p in (game_title, subtitle) if p))
-    c.header(title, "", line, detail, header_icon, photo, art, HEADER_ART_W.get(game, 340), wide, accent, None if header_icon and game in EMBLEM_GAMES else bright(accent),
+    c.header(title, "", headline, " · ".join(p for p in (game_title, subtitle) if p), header_icon, photo, art, HEADER_ART_W.get(game, 340), None, accent, None if header_icon and game in EMBLEM_GAMES else bright(accent),
              **HEADER_ART.get(game, {}))
     bottom = BOTTOM if footer else BOTTOM + 20
     if beside:
         if record:
-            _record_column(c, record_title or subtitle, record, stats, bottom)
+            _record_column(c, subtitle, record, stats, bottom)
         else:
             _stat_column(c, stats, accent, bottom)
-        y = _badges(c, badges, accent) if badges else BODY
+        y = BODY
         if rows_title:
             c.muted((RX + 6, y + 13), rows_title)
             y += 30

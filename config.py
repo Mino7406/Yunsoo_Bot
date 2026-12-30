@@ -24,6 +24,7 @@ class Config:
     steam_api_key: str = ""  # (optional) Steam Web API key: playtime cards
     er_api_key: str = ""  # Eternal Return official Open API key (x-api-key): player record cards
     nexon_api_key: str = ""  # (optional) Nexon Open API key: full MapleStory character cards
+    riot_api_key: str = ""  # (optional) Riot Games API key (the same one as the arcade bot's): League of Legends cards
     henrik_api_key: str = ""  # (optional) HenrikDev API key: VALORANT stats cards
     quiet_ids: frozenset[int] = frozenset()  # channels (or servers) where the bot only answers: no unprompted posts, no ER watch remarks (the test server)
 
@@ -48,6 +49,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         steam_api_key=env.get("STEAM_API_KEY", "").strip(),
         er_api_key=env.get("ER_API_KEY", "").strip(),
         nexon_api_key=env.get("NEXON_API_KEY", "").strip(),
+        riot_api_key=env.get("RIOT_API_KEY", "").strip(),
         henrik_api_key=env.get("HENRIK_API_KEY", "").strip(),
         quiet_ids=frozenset(int(x) for x in (env.get("QUIET_CHANNEL_ID", "").strip() or "1282694117255548963")
                             .replace(" ", "").split(",") if x),

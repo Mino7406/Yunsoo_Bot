@@ -94,6 +94,10 @@ class ErPlayers:
         """Everyone with an Eternal Return nickname on file (the watcher's list)."""
         return list(self._players)
 
+    def people_ids(self) -> dict[str, int]:
+        """Every friend's name, with or without a nickname on file -> Discord id."""
+        return self._people_ids
+
     def for_discord(self, discord_id: int) -> ErPlayer | None:
         return self._by_discord.get(discord_id)
 

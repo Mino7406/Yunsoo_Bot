@@ -53,6 +53,15 @@ def http_bytes(url: str) -> bytes:
     return raw
 
 
+def http_status(e: BaseException) -> int:
+    """The HTTP status behind a NewsError of http_text (0 when the server never answered)."""
+    cause = e.__cause__
+    if isinstance(cause, urllib.error.HTTPError):
+        return cause.code
+    m = re.search(r"(?:HTTP Error|HTTP) (\d{3})", str(e))
+    return int(m.group(1)) if m else 0
+
+
 class Cache:
     """A small time-limited cache of loaded values (page text, parsed lists), oldest dropped first."""
 

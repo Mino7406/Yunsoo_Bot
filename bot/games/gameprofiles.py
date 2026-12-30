@@ -1,18 +1,18 @@
-"""A player's numbers for LoL (op.gg's page summary), Overwatch (Blizzard's public career page) and VALORANT (HenrikDev API,
-needs a key), each parsed into a small record and drawn as a card. Every failure is a ProfileError (wfprofile's), so the
-caller can say in one line why there is no picture."""
+"""What a friend sees for a game account: the right card for the game (lol.py, valorant.py, overwatch.py, maplechar.py, steam.py),
+or one line saying why there is none. Also op.gg's page summary for LoL, which still works when Riot's API does not answer."""
 import html
 import json
+import logging
 import re
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from bot.er.news import NewsError
-from bot.games import cards
+from bot.games import cards, lol, overwatch, valorant
 from bot.games.common import Cache, http_text
 from bot.games.wfprofile import ProfileError
 
+log = logging.getLogger(__name__)
 _cache = Cache()
 RIOT_TAG = "KR1"
 
@@ -31,19 +31,6 @@ def _retrying(get, url: str, headers: dict[str, str] | None = None) -> str:
         if "timed out" not in str(e):
             raise
         return call()
-
-
-def _hours(text: str) -> int:
-    """"371:15:48" -> 371 (hours)."""
-    m = re.match(r"(\d[\d,]*):(\d\d):(\d\d)", text or "")
-    return int(m.group(1).replace(",", "")) if m else 0
-
-
-def _num(text: str) -> int:
-    try:
-        return int(re.sub(r"[^\d]", "", text or "") or 0)
-    except ValueError:
-        return 0
 
 
 def _http_error(e: NewsError) -> ProfileError:
@@ -164,228 +151,13 @@ def card_lol(p: LolProfile, get=http_text) -> bytes:
                              record=(p.wins, p.losses or 0) if games else None)
 
 
-# ------------------------------------------------------------------------------------------------------------ Overwatch
-@dataclass
-class OwProfile:
-    name: str = ""
-    title: str = ""
-    ranks: list[tuple[str, str, str]] = field(default_factory=list)   # (role, tier, division)
-    hours: int | None = None
-    games: int | None = None
-    wins: int | None = None
-    losses: int | None = None
-    heroes: list[tuple[str, int]] = field(default_factory=list)       # (hero, hours)
-    hero_icons: list[str] = field(default_factory=list)
-    rank_icon: str = ""
-    rank_icons: list[str] = field(default_factory=list)               # one per entry of `ranks`
-    avatar: str = ""
-    namecard: str = ""
-    mode: str = "경쟁전"
-
-
-_OW_TIERS = {"Bronze": "브론즈", "Silver": "실버", "Gold": "골드", "Platinum": "플래티넘", "Diamond": "다이아몬드", "Master": "마스터",
-             "Grandmaster": "그랜드마스터", "Champion": "챔피언"}
-_OW_ROLES = {"tank": "돌격", "damage": "공격", "support": "지원", "open": "개방"}
-
-
-def parse_overwatch(page: str) -> OwProfile:
-    m = re.search(r'Profile-player--name">([^<]*)<', page)
-    if not m:
-        raise ProfileError("not_found", "no player name")
-    p = OwProfile(name=html.unescape(m.group(1)).strip())
-    t = re.search(r'Profile-player--title">([^<]*)<', page)
-    p.title = html.unescape(t.group(1)).strip() if t else ""
-    a = re.search(r'Profile-player--portrait" src="([^"]*)"', page)
-    p.avatar = a.group(1) if a else ""
-    # ranks (keyboard/mouse view): each role block names its role, tier and division in image file names
-    cut = page.find("controller-view Profile-playerSummary--rankWrapper")
-    head = page[:cut] if cut > 0 else page[:20000]
-    for blk in re.findall(r'Profile-playerSummary--roleWrapper.*?(?=Profile-playerSummary--roleWrapper|$)', head, re.S):
-        role = re.search(r"icons/role/(\w+)\.", blk)
-        tier = re.search(r"Rank_(\w+?)Tier", blk)
-        div = re.search(r"TierDivision_(\d)", blk)
-        if role and tier:
-            p.ranks.append((role.group(1), tier.group(1), div.group(1) if div else ""))
-            badge = re.search(r'src="([^"]*icons/rank/Rank_\w+?Tier[^"]*\.png)"', blk)
-            p.rank_icons.append(badge.group(1) if badge else "")
-    ri = re.search(r'src="([^"]*icons/rank/Rank_\w+?Tier[^"]*\.png)"', head)
-    p.rank_icon = ri.group(1) if ri else ""
-    comp_hero = page.find("Profile-heroSummary--view competitive-view")
-    quick_stats = page.find('blz-section class="stats quickPlay-view')
-    comp_stats = page.find('blz-section class="stats competitive-view')
-
-    def stat(section: str, label: str) -> str | None:
-        mm = re.search(re.escape(label) + r'</p><p class="value">([^<]*)<', section)
-        return mm.group(1) if mm else None
-
-    comp_sec = page[comp_stats:] if comp_stats >= 0 else ""
-    quick_sec = page[quick_stats:comp_stats] if quick_stats >= 0 and comp_stats > quick_stats else (page[quick_stats:] if quick_stats >= 0 else "")
-    for sec, mode in ((comp_sec, "경쟁전"), (quick_sec, "빠른 대전")):
-        games = stat(sec, "치른 게임")
-        if games and _num(games):
-            p.mode, p.games, p.wins, p.losses = mode, _num(games), _num(stat(sec, "승리한 게임") or ""), _num(stat(sec, "패배한 게임") or "")
-            p.hours = _hours(stat(sec, "플레이 시간") or "")
-            break
-    hero_secs = [page[comp_hero:quick_stats if quick_stats > comp_hero else None]] if comp_hero >= 0 else []
-    hero_secs.append(page[:comp_hero] if comp_hero > 0 else page)
-    for sec in hero_secs if p.mode == "경쟁전" else hero_secs[::-1]:
-        pairs = re.findall(r'Profile-progressBar--icon" src="([^"]*)">.*?Profile-progressBar-title">([^<]*)</div><div class="Profile-progressBar-description">([^<]*)<', sec, re.S)
-        heroes, hero_icons = [], []
-        for icon, name, desc in pairs:
-            if not re.match(r"\d+:\d\d:\d\d", desc):
-                break
-            heroes.append((html.unescape(name).strip(), _hours(desc)))
-            hero_icons.append(icon)
-        if heroes:
-            p.heroes, p.hero_icons = heroes, hero_icons
-            break
-    return p
-
-
-def fetch_overwatch(account: str, get=_fast_get) -> OwProfile:
-    name, sep, tag = account.partition("#")
-    if not sep or not tag.strip().isdigit() or not name.strip():
-        raise ProfileError("bad_account", account)
-    url = f"https://overwatch.blizzard.com/ko-kr/career/{urllib.parse.quote(name.strip())}-{tag.strip()}/"
-    pool = ThreadPoolExecutor(max_workers=1)
-    card = pool.submit(_ow_namecard, name.strip(), tag.strip(), get)     # looked up beside the page, so it costs no extra waiting
-    pool.shutdown(wait=False)
-    try:
-        page = _cache.get(url, 300, lambda: _retrying(get, url))
-    except NewsError as e:
-        raise _http_error(e) from e
-    p = parse_overwatch(page)
-    try:
-        p.namecard = card.result(timeout=4)
-    except Exception:
-        p.namecard = ""                                                  # late or gone: the header shows the top hero instead
-    return p
-
-
-def _ow_namecard(name: str, tag: str, get) -> str:
-    """The URL of the player's own name card (the career page does not carry it; OverFast does)."""
-    url = f"https://overfast-api.tekrop.fr/players/{urllib.parse.quote(name)}-{tag}/summary"
-    return _cache.get(url, 3600, lambda: json.loads(get(url)).get("namecard") or "")
-
-
-def card_overwatch(p: OwProfile) -> bytes:
-    rank = ", ".join(f"{_OW_ROLES.get(r, r)} {_ko_tier(_OW_TIERS, t)} {d}".strip() for r, t, d in p.ranks) or "랭크 없음"
-    heroes = p.heroes[:5]
-    urls = [p.avatar or None, p.namecard or None, *[u or None for u in p.rank_icons], *p.hero_icons[:len(heroes)]]
-    avatar, namecard, *rest = cards.fetch_icons(urls)
-    badges = [cards.Badge(_OW_ROLES.get(r, r), f"{_ko_tier(_OW_TIERS, t)} {d}".strip(), icon) for (r, t, d), icon in zip(p.ranks, rest)]
-    arts = rest[len(p.rank_icons):]
-    stats = [("플레이 시간", f"{p.hours:,}시간" if p.hours else "1시간 미만" if p.games else "-"), ("치른 게임", f"{p.games:,}판" if p.games else "-")]
-    top = p.heroes[0][1] if p.heroes else 0
-    rows = [cards.Row(n, "", h / top if top else 0, f"{h:,}시간", art=art) for (n, h), art in zip(heroes, arts)]
-    return cards.render_card("overwatch", p.name, p.title or "프로필", f"경쟁전 {rank}", avatar, stats, rows,
-                             f"기록은 {p.mode} 기준 · 출처: 블리자드 공식 프로필 (공개 프로필만)", "오래 한 영웅", photo=True, wide=namecard,
-                             art=arts[0] if arts else None, record=(p.wins, p.losses or 0) if p.games and p.wins is not None else None,
-                             record_title=p.mode, badges=badges)
-
-
-# ------------------------------------------------------------------------------------------------------------- VALORANT
-@dataclass
-class ValProfile:
-    name: str = ""
-    tier: str = ""
-    rr: int | None = None
-    peak: str = ""
-    seasons: list[tuple[str, str, int, int]] = field(default_factory=list)   # (season, end tier, wins, games)
-    card: str = ""                                                           # id of the player card they wear
-
-
-def parse_valorant(data) -> ValProfile:
-    if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
-        raise ProfileError("not_found", "no data")
-    d = data["data"]
-    acc = d.get("account") if isinstance(d.get("account"), dict) else {}
-    cur = d.get("current") if isinstance(d.get("current"), dict) else {}
-    peak = d.get("peak") if isinstance(d.get("peak"), dict) else {}
-    p = ValProfile(name=f"{acc.get('name', '')}#{acc.get('tag', '')}".strip("#"),
-                   tier=str(((cur.get("tier") or {}) if isinstance(cur.get("tier"), dict) else {}).get("name") or ""),
-                   rr=cur.get("rr") if isinstance(cur.get("rr"), int) else None,
-                   peak=str(((peak.get("tier") or {}) if isinstance(peak.get("tier"), dict) else {}).get("name") or ""))
-    for s in d.get("seasonal") if isinstance(d.get("seasonal"), list) else []:
-        if not isinstance(s, dict) or not isinstance(s.get("games"), int) or not s["games"]:
-            continue
-        season = (s.get("season") or {}).get("short", "?") if isinstance(s.get("season"), dict) else "?"
-        end = (s.get("end_tier") or {}).get("name", "") if isinstance(s.get("end_tier"), dict) else ""
-        p.seasons.append((str(season), str(end), int(s.get("wins") or 0), s["games"]))
-    if not p.tier and not p.seasons and not p.peak:
-        raise ProfileError("not_found", "empty mmr")
-    return p
-
-
-def fetch_valorant(account: str, key: str, get=_fast_get, regions=("kr", "ap")) -> ValProfile:
-    if not key:
-        raise ProfileError("no_key")
-    name, tag = split_riot_id(account)
-    last: ProfileError | None = None
-    for region in regions:
-        url = f"https://api.henrikdev.xyz/valorant/v3/mmr/{region}/pc/{urllib.parse.quote(name)}/{urllib.parse.quote(tag)}"
-        try:
-            body = _retrying(get, url, {"Authorization": key})
-            p = parse_valorant(json.loads(body))
-            p.card = _val_card(name, tag, key, get)
-            return p
-        except NewsError as e:
-            last = _http_error(e)
-            if last.kind in ("denied", "unavailable"):
-                raise last from e
-        except ValueError as e:
-            last = ProfileError("not_found", str(e))
-        except ProfileError as e:
-            last = e
-    raise last or ProfileError("not_found")
-
-
-def _val_card(name: str, tag: str, key: str, get) -> str:
-    """The id of the player card on their account, "" if it can't be had (the header then does without)."""
-    url = f"https://api.henrikdev.xyz/valorant/v2/account/{urllib.parse.quote(name)}/{urllib.parse.quote(tag)}"
-    try:
-        card = _cache.get(url, 3600, lambda: json.loads(get(url, {"Authorization": key})))["data"].get("card")
-    except Exception:
-        return ""
-    return card if isinstance(card, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", card) else ""
-
-
-def _val_tiers(get=http_text) -> dict[str, str]:
-    """"gold 1" -> that tier's icon URL (valorant-api.com, the newest episode's tier list)."""
-    def load():
-        tiers = json.loads(get("https://valorant-api.com/v1/competitivetiers"))["data"][-1]["tiers"]
-        return {t["tierName"].strip().lower(): t.get("largeIcon") or t["smallIcon"] for t in tiers if t.get("tierName") and t.get("smallIcon")}
-    return _cache.get("val_tiers", 6 * 3600, load)
-
-
-def card_valorant(p: ValProfile, get=http_text) -> bytes:
-    try:
-        tiers = _val_tiers(get)
-    except Exception:
-        tiers = {}
-
-    def icon_of(name):
-        return tiers.get((name or "").strip().lower())
-
-    seasons = p.seasons[-5:][::-1]
-    wide = f"https://media.valorant-api.com/playercards/{p.card}/wideart.png" if p.card else None
-    emblem, wide, *icons = cards.fetch_icons([icon_of(p.tier), wide, *[icon_of(end) for _, end, _, _ in seasons]])
-    games = sum(s[3] for s in p.seasons)
-    wins = sum(s[2] for s in p.seasons)
-    stats = [("현재 RR", str(p.rr) if p.rr is not None else "-"), ("최고 티어", p.peak or "-"),
-             ("기록한 판", f"{games}판" if games else "-")]
-    rows = [cards.Row(f"{short} 시즌", f"{end or '-'} · {g}판 {w}승", w / g, f"{round(100 * w / g)}%", icon, record=(w, max(0, g - w)))
-            for (short, end, w, g), icon in zip(seasons, icons)]
-    return cards.render_card("valorant", p.name or "발로란트", "경쟁전", p.tier or "티어 정보 없음", emblem, stats, rows,
-                             "출처: HenrikDev API · 그림: valorant-api.com", "시즌별 기록", wide=wide,
-                             record=(wins, max(0, games - wins)) if games else None)
-
-
 ERRORS = {
     "bad_account": "배틀태그는 '이름#숫자' 형식이어야 함 (예: Foo#1234)",
     "denied": "전적 사이트가 접근을 막음. 나중에 다시 해보셈",
     "no_key": "발로 전적 이미지는 아직 준비 중임",
     "not_found": "그 닉으로는 전적이 안 나옴. 닉이 틀렸거나 비공개일 수 있음",
+    "hidden": "그 배틀태그로는 전적이 안 나옴. 대소문자까지 똑같은지 보고, 맞으면 오버워치 옵션 > 소셜에서 프로필을 공개로 바꿔야 함",
+    "rate": "전적 조회가 지금 몰림. 2분쯤 뒤에 다시 물어보셈",
     "unavailable": "전적 사이트가 지금 안 열림. 나중에 다시 물어보셈",
     "private": "그 스팀 프로필은 게임 세부 정보가 비공개라 못 봄. 스팀 프로필 > 프로필 수정 > 개인정보 설정에서 '게임 세부 정보'를 공개로 바꿔야 함",
     "no_steam_key": "스팀 조회는 아직 준비 중임",
@@ -398,15 +170,55 @@ def _error_line(e: ProfileError) -> str:
 
 
 def _places(rank) -> str:
-    return f"{int(rank):,}위" if str(rank).isdigit() else f"{rank}위"
+    n = str(rank).replace(",", "")
+    return f"{int(n):,}위" if n.isdigit() else f"{rank}위"
 
 
-def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "", steam_key: str = "") -> tuple[list[str], list[tuple[str, bytes]]]:
+def _lol(account: str, riot_key: str, get) -> bytes:
+    """Riot's own records; without a key, or while the API refuses or is down, the few numbers op.gg's page says."""
+    if riot_key:
+        try:
+            return lol.card(lol.fetch(*split_riot_id(account), riot_key, get))
+        except ProfileError as e:
+            if e.kind == "not_found":
+                raise
+            log.warning("riot api: %s (%s)", e.kind, e)
+    return card_lol(fetch_lol(account, get))
+
+
+def _maple(account: str, nexon_key: str, get) -> bytes:
+    """The whole character from Nexon's Open API; without a key, or while it is down, what the official ranking page says."""
+    from bot.games import maplecard, maplechar
+    from bot.games.accounts import maple_data
+    if nexon_key:
+        try:
+            ranking = maple_data(account, get)                 # a bonus: the place, when the name is on the official ranking
+        except Exception:
+            ranking = None
+        try:
+            return maplechar.card_for(account, nexon_key, _places(ranking["rank"]) if ranking else "", get)
+        except ProfileError as e:
+            if e.kind == "not_found":
+                raise
+            log.warning("nexon api: %s", e)
+        except Exception:
+            log.exception("the maple card crashed")
+    d = maple_data(account, get)
+    if d is None:
+        raise ProfileError("not_found", account)
+    cards.add_facts([f"{d['name']} / {d['job']} / Lv.{d['level']}", f"월드 랭킹 {_places(d['rank'])}"])
+    return maplecard.draw_ranking(d, cards.fetch_icons([d.get("avatar")])[0])
+
+
+def _valorant(account: str, henrik_key: str, get) -> bytes:
+    return valorant.card(valorant.fetch(*split_riot_id(account), henrik_key, get))
+
+
+def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "", steam_key: str = "",
+         riot_key: str = "") -> tuple[list[str], list[tuple[str, bytes]]]:
     """What a friend sees for "종률이 롤 보여줘": a stats card (one short line with it) wherever there is data to draw, and only when
     there is none the old text with the profile link, plus one line saying why. Never raises."""
-    import logging
-    from bot.games.accounts import LABELS, describe, maple_data
-    head = f"{name} {LABELS.get(game, game)}: {account}"
+    from bot.games.accounts import LABELS, describe
     files: list[tuple[str, bytes]] = []
     notes: list[str] = []
 
@@ -416,47 +228,25 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         except ProfileError as e:
             notes.append(_error_line(e))
         except Exception:
-            logging.getLogger(__name__).exception("stats card %s crashed", file)
+            log.exception("stats card %s crashed", file)
             notes.append(_error_line(ProfileError("unavailable")))
 
-    if game in ("lol", "riot"):
-        attempt("lol.png", lambda: card_lol(fetch_lol(account, get)))
-    if game == "valorant" or (game == "riot" and henrik_key):
-        attempt("valorant.png", lambda: card_valorant(fetch_valorant(account, henrik_key, get)))
-    if game == "overwatch":
-        attempt("overwatch.png", lambda: card_overwatch(fetch_overwatch(account, get)))
     if game == "steam":
         from bot.games import steam
         if not steam_key:
             return [_error_line(ProfileError("no_steam_key"))], []
         attempt("steam.png", lambda: steam.card_for(account, steam_key))
-        return ([head, *notes], files) if files else (notes, [])
-    if game == "maple" and nexon_key:   # the full character from Nexon's Open API; if it is down the ranking card below still works
-        from bot.games import maplechar
-        try:
-            try:
-                ranking = maple_data(account, get)   # a bonus line: the world rank, when the name is on the official ranking
-            except Exception:
-                ranking = None
-            files += maplechar.cards_for(account, nexon_key, f"월드 랭킹 {_places(ranking['rank'])}" if ranking else "", get)
-            return [head], files
-        except ProfileError as e:
-            if e.kind == "not_found":
-                return [_error_line(e)], []
-            logging.getLogger(__name__).warning("nexon api: %s", e)
-        except Exception:
-            logging.getLogger(__name__).exception("nexon api crashed")
-        files.clear()
+        return ([f"{name} 스팀"], files) if files else (notes, [])        # the account may be a 17-digit id: nothing to read out
+    if game in ("lol", "riot"):
+        attempt("lol.png", lambda: _lol(account, riot_key, get))
+    if game == "valorant" or (game == "riot" and henrik_key):
+        attempt("valorant.png", lambda: _valorant(account, henrik_key, get))
+    if game == "overwatch":
+        attempt("overwatch.png", lambda: overwatch.card(overwatch.fetch(account, get)))
     if game == "maple":
-        def maple():
-            d = maple_data(account, get)
-            if d is None:
-                raise ProfileError("not_found", account)
-            avatar = cards.fetch_icons([d.get("avatar")])[0]
-            return cards.render_card("maple", d["name"], d["job"], f"Lv.{d['level']} · 월드 랭킹 {_places(d['rank'])}", avatar,
-                                     [("레벨", f"Lv.{d['level']}"), ("직업", d["job"]), ("월드 랭킹", _places(d['rank']))],
-                                     footer="출처: 메이플스토리 공식 랭킹 (랭킹에 오른 캐릭터만)")
-        attempt("maple.png", maple)
+        attempt("maple.png", lambda: _maple(account, nexon_key, get))
+        if notes and nexon_key and not files:
+            return notes, []
     if files:
-        return [head, *notes], files
+        return [f"{name} {LABELS.get(game, game)}: {account}", *notes], files
     return [*notes, describe(name, game, account, get)], []
