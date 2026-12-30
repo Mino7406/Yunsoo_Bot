@@ -110,13 +110,25 @@ class NicknameRegistrar:
         old = players.for_discord(discord_id)
         aliases = old.aliases if old else ()  # what people call them stays; only the nickname is replaced
         player = ErPlayer(discord_id, name, [nickname], aliases)
-        players.add(player)
-        if self._path is not None:
-            rows = json.loads(self._path.read_text(encoding="utf-8")) if self._path.exists() else []
-            rows = [r for r in rows if int(r.get("discord_id", 0)) != discord_id]
-            rows.append({"discord_id": discord_id, "name": name, "nicknames": [nickname],
-                         **({"aliases": list(aliases)} if aliases else {})})
-            tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-            tmp.replace(self._path)
+        self.save(players, player)
         return player
+
+    def save(self, players: ErPlayers, player: ErPlayer) -> None:
+        players.add(player)
+        self._write(player.discord_id, {"discord_id": player.discord_id, "name": player.name, "nicknames": list(player.nicknames),
+                                        **({"aliases": list(player.aliases)} if player.aliases else {})})
+
+    def forget(self, players: ErPlayers, discord_id: int) -> None:
+        """No Eternal Return nickname any more."""
+        players.remove(discord_id)
+        self._write(discord_id, None)
+
+    def _write(self, discord_id: int, row: dict | None) -> None:
+        """Put this row in place of the one the person had (None: take that one out)."""
+        if self._path is None:
+            return
+        rows = json.loads(self._path.read_text(encoding="utf-8")) if self._path.exists() else []
+        rows = [r for r in rows if int(r.get("discord_id", 0)) != discord_id] + ([row] if row else [])
+        tmp = self._path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self._path)

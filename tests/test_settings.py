@@ -342,3 +342,140 @@ def test_unprompted_kinds_get_their_own_shares_in_settings():
     params = inspect.signature(apply_changes).parameters
     assert len(UNPROMPTED_PERCENT_FIELDS) <= 5 and all(len(f[3]) <= 45 and f[0] in params for f in UNPROMPTED_PERCENT_FIELDS)
     assert len("자발적 발언 비율 (합이 100이 아니면 비율대로)") <= 45                 # Discord's modal title limit
+
+
+# ----------------------------------------------------------------------------------------------- 등록 현황 > 수정
+def _editor(tmp_path, monkeypatch):
+    """A bot with two friends on file, and an admin who presses things."""
+    import dataclasses
+
+    from bot.er.intent import ErPlayer
+    from bot.games.accounts import Teaching
+    from bot.settings import ADMIN_IDS
+    from tests.stage import GARAM, JIWOO, Stage
+
+    class Admin(_Press):
+        async def defer(self):
+            pass
+
+        async def send_modal(self, modal):
+            self.modal = modal
+
+        async def edit_original_response(self, view):
+            self.view = view
+
+        async def open(self, view, label, **typed):
+            """Press the button (by its row, or its own label), type into the form that comes and send it off. -> the card afterwards."""
+            row = next((s for s in view.walk_children() if type(s).__name__ == "Section" and f"**{label}**" in s.children[0].content), None)
+            await (row.accessory if row else _button(view, label)).callback(self)
+            self.offered = {key: box.default for key, box in getattr(self.modal, "_inputs", {}).items()}
+            for key, box in self.modal._inputs.items() if hasattr(self.modal, "_inputs") else [("name", self.modal._name)]:
+                box._value = typed.get(key, box.default or "")
+            await self.modal.on_submit(self)
+            self.view.to_components()
+            return self.view
+    st = Stage(tmp_path, monkeypatch, er_nicks=("찌우", "떠돌이", "불꽃머리"))
+    st.bot.cfg = dataclasses.replace(st.bot.cfg, persona_dir=tmp_path)
+    for game, account in (("riot", "Foo#KR1"), ("maple", "도토리"), ("steam", "76561190000000001")):
+        st.bot.accounts.learn(Teaching(GARAM, "박가람", game, account))
+    st.bot.steam_book.register(["박가람", "람쥐"], "76561190000000001")
+    st.bot.registrar.save(st.bot.er_players, ErPlayer(JIWOO, "김지우", ["찌우"], ("지우개",)))
+    return st, Admin(next(iter(ADMIN_IDS)))
+
+
+def test_a_person_is_picked_from_the_roster_and_every_game_can_be_corrected_or_deleted(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    from bot.settings_ui import RosterView
+    from tests.stage import GARAM, JIWOO
+    from tools.account_list import collect
+    st, admin = _editor(tmp_path, monkeypatch)
+
+    async def run():
+        roster = RosterView(dict(DEFAULTS), None, st.bot, collect(tmp_path))
+        await _button(roster, "수정").callback(admin)
+        people = admin.view
+        people.to_components()
+        menu = next(c for c in people.walk_children() if type(c).__name__ == "Select")
+        assert [o.label for o in menu.options] == ["김지우", "박가람", "우윤수"]
+        assert [o.description for o in menu.options] == ["이터널 리턴", "롤 · 발로란트 · 메이플 · 스팀", "아직 없음"]
+        menu._values = [str(GARAM)]
+        await menu.callback(admin)
+        card = admin.view
+        assert "**롤 · 발로란트**\nFoo#KR1" in _texts(card) and "**이터널 리턴**\n-# 아직 없음" in _texts(card)
+        assert card.total_children_count <= 40 and not await card.interaction_check(_Press(1))
+
+        card = await admin.open(card, "롤 · 발로란트", valorant="Bar#KR2")
+        assert admin.offered == {"lol": "Foo#KR1", "valorant": "Foo#KR1"}
+        assert "✅ 롤 · 발로란트 저장함" in _texts(card) and "롤 Foo#KR1 / 발로란트 Bar#KR2" in _texts(card)
+        card = await admin.open(card, "메이플", maple="")                                        # emptied = deleted
+        card = await admin.open(card, "오버워치", overwatch=" Foo#1234 ")
+        card = await admin.open(card, "이터널 리턴", er="떠돌이")
+        card = await admin.open(card, "워프레임 계정 코드", **{"code:warframe": "0123456789ABCDEF01234567"})
+        assert "0123" not in _texts(card) and "등록됨" in _texts(card)
+        card = await admin.open(card, "스팀", steam="https://steamcommunity.com/id/foo_bar/")
+        return card
+    card = asyncio.run(run())
+    assert "https://steamcommunity.com/id/foo" in _texts(card)
+    assert json.loads((tmp_path / "accounts.json").read_text(encoding="utf-8"))[str(GARAM)] == {
+        "name": "박가람", "accounts": {"steam": "foo_bar", "lol": "Foo#KR1", "valorant": "Bar#KR2", "overwatch": "Foo#1234"},
+        "ids": {"warframe": "0123456789abcdef01234567"}}
+    assert json.loads((tmp_path / "steam.json").read_text(encoding="utf-8")) == {"foo_bar": ["박가람", "람쥐"]}       # the nickname moves along
+    assert [p.nicknames for p in st.bot.er_players.players()] == [["찌우"], ["떠돌이"]]
+    assert st.turn("윤수봇 박가람 옵치 보여줘")[0] == "overwatch: Foo#1234 (all)" and st.turn("윤수봇 람쥐 스팀 보여줘")[0] == "steam foo_bar"
+
+    async def empty():
+        from bot.settings_ui import PersonView
+        view = PersonView(dict(DEFAULTS), None, st.bot, (JIWOO, "김지우"))
+        return await admin.open(view, "이터널 리턴", er="")
+    assert "**이터널 리턴**\n-# 아직 없음" in _texts(asyncio.run(empty()))
+    assert [r["name"] for r in json.loads((tmp_path / "er_players.json").read_text(encoding="utf-8"))] == ["박가람"]
+
+
+def test_a_mistyped_account_is_told_and_changes_nothing(tmp_path, monkeypatch):
+    import asyncio
+
+    from bot.settings_ui import PersonView
+    from tests.stage import GARAM
+    st, admin = _editor(tmp_path, monkeypatch)
+    before = {f.name: f.read_bytes() for f in tmp_path.iterdir()}
+
+    async def run():
+        for label, typed, wrong in (("롤 · 발로란트", {"lol": "Foo"}, "닉네임#KR1"), ("오버워치", {"overwatch": "Foo"}, "닉네임#1234"),
+                                    ("이터널 리턴", {"er": "없는닉"}, "없는닉 닉이 없음"), ("이터널 리턴", {"er": "찌우"}, "이미 김지우 닉"),
+                                    ("스팀", {"steam": "20201234567"}, "17자리"), ("메이플", {"maple": "도토리 묵"}, "띄어쓰기 없이"),
+                                    ("워프레임 계정 코드", {"code:warframe": "abc"}, "24자리")):
+            card = await admin.open(PersonView(dict(DEFAULTS), None, st.bot, (GARAM, "박가람")), label, **typed)
+            assert "⚠️" in _texts(card) and wrong in _texts(card) and "바뀐 건 없음" in _texts(card), label
+        card = await admin.open(PersonView(dict(DEFAULTS), None, st.bot, (GARAM, "박가람")), "메이플")
+        assert "그대로 둠" in _texts(card)
+    asyncio.run(run())
+    assert {f.name: f.read_bytes() for f in tmp_path.iterdir()} == before
+
+
+def test_a_name_is_changed_wherever_it_stands(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    from bot.games.accounts import Teaching
+    from bot.names import guest_id
+    from bot.people import People
+    from bot.settings_ui import PersonView
+    from tests.stage import GARAM
+    st, admin = _editor(tmp_path, monkeypatch)
+    (tmp_path / "people.json").write_text(json.dumps([{"discord_id": GARAM, "name": "박가람", "note": "n"}]), encoding="utf-8")
+    st.bot.accounts.learn(Teaching(guest_id("람보"), "람보", "maple", "불꽃머리"))
+
+    async def rename(who, name):
+        return _texts(await admin.open(PersonView(dict(DEFAULTS), None, st.bot, who), "이름 바꾸기", name=name))
+    assert "이미 다른 사람임" in asyncio.run(rename((GARAM, "박가람"), "김지우")) and "이름으로 못 씀" in asyncio.run(rename((GARAM, "박가람"), "오늘"))
+    assert "## 최하늘" in asyncio.run(rename((GARAM, "박가람"), " 최하늘 "))
+    people = People.load(tmp_path / "people.json")
+    assert people.names() == ["최하늘"] and people.name_for(GARAM, "") == "최하늘" and "n" in people.roster_text()
+    assert st.bot.steam_book.names_of("76561190000000001") == ["최하늘", "람쥐"]
+    assert st.turn("윤수봇 하늘이 메이플 보여줘")[0] == "maple 도토리"
+
+    asyncio.run(rename((guest_id("람보"), "람보"), "고길동"))                    # known by name only: nobody else gets that number
+    assert (guest_id("고길동"), "고길동") in st.bot.accounts.people() and not st.bot.accounts.accounts(guest_id("람보"))
+    assert st.turn("윤수봇 고길동 메이플 보여줘")[0] == "maple 불꽃머리"

@@ -38,6 +38,23 @@ class People:
                 out[p.name[1:]] = p.discord_id
         return out
 
+    def rename(self, discord_id: int, name: str, path: Path) -> None:
+        """Somebody's real name from now on, on file too. Whoever was not among the people yet is added."""
+        rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        row = next((r for r in rows if int(r["discord_id"]) == discord_id), None)
+        if row is None:
+            rows.append({"discord_id": discord_id, "name": name})
+        else:
+            row["name"] = name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        if discord_id in self._by_id:
+            self._by_id[discord_id].name = name
+        else:
+            self._by_id[discord_id] = Person(discord_id, name)
+
     def names(self) -> list[str]:
         return [p.name for p in self._by_id.values()]
 

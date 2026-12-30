@@ -29,6 +29,14 @@ _MINE = re.compile(r"^(?:내|제|나|저)(?:[꺼거것껀건]\S{0,3}|의|는|은
 _FILLER = re.compile(rf"^(?:{_STEAM}\S*|등록\S*|추가\S*|저장\S*|기억\S*|외워\S*|친구들?(?:꺼|거|것|의)?|{_INFO}(?:은|는|이|가)?|해줘|해주셈|해|줘|좀|이거|이건|여기|그리고|또|윤수봇\S*)$")
 
 
+def profile_in(typed: str) -> str | None:
+    """The profile in a link, or the 17 digits Steam numbers people with. (A custom address of digits only is none: it is kept without
+    the link and would be taken for a number.)"""
+    m = _LINK.search(typed)
+    ref = m.group(1) if m else typed.strip()
+    return ref if m and not ref.isdigit() or re.fullmatch(r"7656\d{13}", ref) else None
+
+
 def _key(name: str) -> str:
     return re.sub(r"\s+", "", name).casefold()
 
@@ -108,13 +116,29 @@ class SteamBook:
         kept += [n for n in names if _key(n) not in {_key(k) for k in kept}]
         if json.dumps(self._data, ensure_ascii=False) == before:
             return False
+        self._save()
+        return True
+
+    def _save(self) -> None:
         try:
             if self._path:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
                 self._path.write_text(json.dumps(self._data, ensure_ascii=False, indent=1), encoding="utf-8")
         except OSError:
             log.warning("could not save %s", self._path)
-        return True
+
+    def names_of(self, ref: str) -> list[str]:
+        return list(self._data.get(ref, []))
+
+    def forget(self, ref: str) -> None:
+        if self._data.pop(ref, None) is not None:
+            self._save()
+
+    def rename(self, old: str, new: str) -> None:
+        """The person called this is called something else from now on."""
+        if any(old in names for names in self._data.values()):
+            self._data = {ref: list(dict.fromkeys(new if n == old else n for n in names)) for ref, names in self._data.items()}
+            self._save()
 
     def people(self) -> list[list[str]]:
         """What everybody in here is called: their names, the first one is the main one."""

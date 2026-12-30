@@ -1,9 +1,10 @@
 """/설정 as components-v2 cards only the caller sees. The home card has two rows, each with its button at the right:
 AI 설정 (one row per switch, the percentages in one form, the red stop button) and 소식 설정 (pause all notices, one row per
-game with its last check, refresh, delete a wrongly posted notice), then 등록 현황 (everyone's game accounts) and deleting one of the
-bot's messages. `ctx` is the bot (news_status, recent_news, delete_news, cfg.persona_dir)."""
+game with its last check, refresh, delete a wrongly posted notice), then 등록 현황 (everyone's game accounts, and correcting them) and
+deleting one of the bot's messages. `ctx` is the bot (news_status, recent_news, delete_news, cfg.persona_dir)."""
 import asyncio
 import io
+import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -11,10 +12,12 @@ from collections.abc import Awaitable, Callable
 import discord
 
 from bot import version
+from bot.games import roster as roster_mod
 from bot.settings import NEWS_GAMES, apply_changes, is_admin
 from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS, kind_weights
 from tools import account_list
 
+log = logging.getLogger(__name__)
 _NUM_RE = re.compile(r"-?\d+")
 Save = Callable[[dict], Awaitable[None]]
 
@@ -313,14 +316,128 @@ class RosterView(_AdminView):
         back.callback = _go_home(settings, save, ctx)
         refresh = discord.ui.Button(label="새로고침", emoji="🔄", style=discord.ButtonStyle.secondary)
         refresh.callback = _open_roster(settings, save, ctx, page)
+        edit = discord.ui.Button(label="수정", emoji="✏️", style=discord.ButtonStyle.primary)
+        edit.callback = _open_people(settings, save, ctx)
         txt = discord.ui.Button(label="txt로 받기", emoji="📄", style=discord.ButtonStyle.success)
         txt.callback = self._send_text
-        box.add_item(discord.ui.ActionRow(back, refresh, txt))
+        box.add_item(discord.ui.ActionRow(back, refresh, edit, txt))
         self.add_item(box)
 
     async def _send_text(self, interaction: discord.Interaction) -> None:
         said = account_list.text(*self._found).replace("\n", "\r\n").encode("utf-8-sig")   # (so that Notepad reads it right)
         await interaction.response.send_message(file=discord.File(io.BytesIO(said), filename="등록현황.txt"), ephemeral=True)
+
+
+def _open_people(settings: dict, save: Save, ctx):
+    async def callback(interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(view=PeopleView(_current(ctx, settings), save, ctx, roster_mod.everyone(ctx)))
+    return callback
+
+
+class PeopleView(_AdminView):
+    """등록 현황 > 수정: whose accounts or name."""
+
+    def __init__(self, settings: dict, save: Save, ctx, people: list[tuple[int, str]], note: str = ""):
+        super().__init__(timeout=300)
+        self._settings, self._save, self._ctx = settings, save, ctx
+        box = discord.ui.Container(accent_colour=discord.Colour(0x4DABF7))
+        box.add_item(discord.ui.TextDisplay("## 누구 걸 고칠까요?\n-# " + (note or "사람을 고르면 게임별 닉과 이름을 고칠 수 있음")))
+        for i in range(0, min(len(people), 100), 25):           # Discord allows 25 in one menu
+            part = people[i:i + 25]
+            menu = discord.ui.Select(placeholder="사람 고르기" if len(people) <= 25 else f"{part[0][1]} ~ {part[-1][1]}"[:150], options=[
+                discord.SelectOption(label=name[:100], value=str(pid), description=self._games(pid, name)) for pid, name in part])
+            menu.callback = self._pick(menu)
+            box.add_item(discord.ui.ActionRow(menu))
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = _open_roster(settings, save, ctx)
+        box.add_item(discord.ui.ActionRow(back))
+        self.add_item(box)
+
+    def _games(self, pid: int, name: str) -> str:
+        have = roster_mod.on_file(self._ctx, (pid, name))
+        return " · ".join(label for _, label, fields in roster_mod.ROWS if any(key in have for key, _, _ in fields))[:100] or "아직 없음"
+
+    def _pick(self, menu):
+        async def callback(interaction: discord.Interaction) -> None:
+            who = roster_mod.find(self._ctx, menu.values[0])
+            view = (PersonView(self._settings, self._save, self._ctx, who) if who else
+                    PeopleView(self._settings, self._save, self._ctx, roster_mod.everyone(self._ctx), "그 사이 명단에서 빠진 사람임"))
+            await interaction.response.edit_message(view=view)
+        return callback
+
+
+class PersonView(_AdminView):
+    """One person: the name and a row for every game, each with its button."""
+
+    def __init__(self, settings: dict, save: Save, ctx, who: tuple[int, str], note: str = ""):
+        super().__init__(timeout=300)
+        self._settings, self._save, self._ctx, self._who = settings, save, ctx, who
+        esc = discord.utils.escape_markdown
+        have = roster_mod.on_file(ctx, who)
+        box = discord.ui.Container(accent_colour=discord.Colour(0x4DABF7))
+        named = discord.ui.Button(label="이름 바꾸기", emoji="✏️", style=discord.ButtonStyle.secondary)
+        named.callback = self._ask(RenameModal)
+        box.add_item(discord.ui.Section(f"## {esc(who[1])}\n{note or '-# 고칠 게임의 수정을 누르기'}", accessory=named))
+        box.add_item(discord.ui.Separator())
+        for row in roster_mod.ROWS:
+            said = esc(roster_mod.said(row, have))
+            btn = discord.ui.Button(label="수정" if said else "추가", style=discord.ButtonStyle.primary if said else discord.ButtonStyle.secondary)
+            btn.callback = self._ask(AccountModal, row, have)
+            box.add_item(discord.ui.Section(f"**{row[1]}**\n{said or '-# 아직 없음'}", accessory=btn))
+        box.add_item(discord.ui.Separator())
+        other = discord.ui.Button(label="다른 사람", emoji="👥", style=discord.ButtonStyle.secondary)
+        other.callback = _open_people(settings, save, ctx)
+        back = discord.ui.Button(label="등록 현황", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = _open_roster(settings, save, ctx)
+        box.add_item(discord.ui.ActionRow(back, other))
+        self.add_item(box)
+
+    def _ask(self, modal, *args):
+        async def callback(interaction: discord.Interaction) -> None:
+            await interaction.response.send_modal(modal(self, *args))
+        return callback
+
+    async def changed(self, interaction: discord.Interaction, who: tuple[int, str], wrong: str, done: str) -> None:
+        """Draw the card again: with what is wrong, or with what was done."""
+        note = f"⚠️ {wrong}. 바뀐 건 없음" if wrong else f"✅ {done}"
+        log.info("roster: %s, %s: %s", interaction.user, who, wrong or done)
+        await interaction.edit_original_response(view=PersonView(_current(self._ctx, self._settings), self._save, self._ctx, who, note))
+
+
+class AccountModal(discord.ui.Modal):
+    """The accounts of one game, as they are on file."""
+
+    def __init__(self, card: PersonView, row: tuple, have: dict[str, str]):
+        super().__init__(title=f"{card._who[1]} · {row[1]}"[:45])
+        self._card, self._row, self._have = card, row, have
+        self._inputs = {}
+        for key, label, example in row[2]:
+            box = discord.ui.TextInput(label=f"{label} · 비우면 지움"[:45], default=have.get(key) or None, placeholder=example, max_length=200, required=False)
+            self._inputs[key] = box
+            self.add_item(box)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not is_admin(interaction.user.id):
+            return
+        await interaction.response.defer()           # looking a nickname up can take longer than 3 seconds
+        typed = {key: box.value for key, box in self._inputs.items() if (box.value or "").strip() != self._have.get(key, "")}
+        wrong = await roster_mod.save(self._card._ctx, self._card._who, typed)
+        await self._card.changed(interaction, self._card._who, wrong, f"{self._row[1]} 저장함" if typed else "그대로 둠")
+
+
+class RenameModal(discord.ui.Modal, title="이름 바꾸기"):
+    def __init__(self, card: PersonView):
+        super().__init__()
+        self._card = card
+        self._name = discord.ui.TextInput(label="이름", default=card._who[1][:16], max_length=16)
+        self.add_item(self._name)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not is_admin(interaction.user.id):
+            return
+        await interaction.response.defer()
+        wrong, who = roster_mod.rename(self._card._ctx, self._card._who, self._name.value)
+        await self._card.changed(interaction, who, wrong, "이름 바꿈")
 
 
 NEWS_PER_PAGE = 7  # Discord allows 40 components in one message: a game row costs three, so seven rows per page

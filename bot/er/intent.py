@@ -119,6 +119,10 @@ class ErPlayers:
         self._by_discord[player.discord_id] = player
         self._other_names -= {player.name, player.name[1:]}
 
+    def remove(self, discord_id: int) -> None:
+        self._players = [p for p in self._players if p.discord_id != discord_id]
+        self._by_discord.pop(discord_id, None)
+
     def persona(self) -> ErPlayer | None:
         """The real person the bot imitates (it speaks as him, so "you" means his stats)."""
         return self._by_discord.get(self._persona_id) if self._persona_id is not None else None

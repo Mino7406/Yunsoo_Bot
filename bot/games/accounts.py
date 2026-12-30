@@ -465,6 +465,20 @@ class GameAccounts:
     def accounts(self, person_id: int) -> dict[str, str]:
         return dict(self._data.get(str(person_id), {}).get("accounts", {}))
 
+    def put(self, person_id: int, person_name: str, accounts: dict[str, str], ids: dict[str, str]) -> None:
+        """Exactly these accounts and Warframe account codes from now on. Nothing left: the person is taken out."""
+        self._data.pop(str(person_id), None)
+        if accounts or ids:
+            self._data[str(person_id)] = {"name": person_name, "accounts": dict(accounts), **({"ids": dict(ids)} if ids else {})}
+        self._save()
+
+    def rename(self, person_id: int, new_id: int, name: str) -> None:
+        """The person goes by this name from now on, and by this id (another one only for somebody known by name)."""
+        entry = self._data.pop(str(person_id), None)
+        if entry is not None:
+            self._data[str(new_id)] = {**entry, "name": name}
+            self._save()
+
     def forget(self, person_id: int, game: str | None = None, account: str | None = None) -> list[tuple[str, str]]:
         """Drop what was remembered wrongly: one game's account (all games when `game` is None), only if it is `account` when given.
         Returns what was dropped as (game, account)."""
