@@ -178,7 +178,7 @@ class NickModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         game = self._game or self.pick.values[0]
-        await self._menu.run(interaction, game, self.nick.value.strip(),
+        await self._menu.run(interaction, game, self._menu.person[1] if game == "warframe" else self.nick.value.strip(),      # (a code is private)
                              lambda m: look_up(m.bot, m.person, game, self.nick.value, m.line, m.history, m.channel.id, keep=self._game is not None))
 
 
@@ -241,8 +241,9 @@ class RecordMenu(discord.ui.LayoutView):
         self.add_item(box)
 
     def _wait(self, game: str, what: str) -> None:
+        from bot.games.recordtabs import searching               # (it needs the logos from here)
         self.clear_items()
-        self.add_item(discord.ui.Container(discord.ui.TextDisplay(f"{logo(game)} **{GAMES[game][0]}** 찾는 중\n-# {discord.utils.escape_markdown(what)} · 잠만"),
+        self.add_item(discord.ui.Container(discord.ui.TextDisplay(f"{logo(game)} **{GAMES[game][0]}**\n{searching(discord.utils.escape_markdown(what))}"),
                                            accent_colour=discord.Colour(COLOR)))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

@@ -52,15 +52,18 @@ def game_of(name: str, data: bytes) -> tuple[str, str] | None:
     return (m.group(0), "") if m else None
 
 
+def searching(what: str) -> str:
+    """The line that stands there while a record is looked up, with something that moves on both sides."""
+    return f"-# {ICONS.get('loading') or '⏳'} {what} 전적 찾는 중{ICONS.get('dots') or '...'}"
+
+
 def card(game: str, tab: str, account: str, loading: str = "") -> discord.ui.LayoutView:
     """The picture (it goes along as record.png) and its buttons; the tab it shows is blue. loading: the tab being looked up, nothing can
     be pressed meanwhile."""
     color, rows = TABS[game]
     box = discord.ui.Container(accent_colour=discord.Colour(color))
     box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{FILE}")))
-    dots = ICONS.get("dots") or "..."
-    box.add_item(discord.ui.TextDisplay(f"-# {ICONS.get('loading') or '⏳'} {label(game, loading)} 전적 찾는 중{dots}" if loading
-                                        else "-# 🔍 그림 누르면 크게 보임"))
+    box.add_item(discord.ui.TextDisplay(searching(label(game, loading)) if loading else "-# 🔍 그림 누르면 크게 보임"))
     for row in rows if len(f"{PREFIX}|{game}|normal|normal|{account}") <= MAX_ID else ():
         box.add_item(discord.ui.ActionRow(*(discord.ui.Button(
             label=name, emoji=ICONS.get(f"{game}_{key}") or plain or logo(game), disabled=bool(loading), custom_id=f"{PREFIX}|{game}|{key}|{tab}|{account}",

@@ -127,3 +127,11 @@ def test_a_message_without_any_game_account_word_never_asks_the_model(tmp_path, 
     bot = llm_bot(tmp_path, monkeypatch)
     bot.responder = SimpleNamespace(_provider=SimpleNamespace(complete=boom))
     assert flow(bot, "오늘 점심 뭐먹지") is None
+
+
+def test_a_new_tag_may_come_with_the_nickname_on_file():
+    known = {1: {"lol": "달토끼"}}
+    told = reply(item("teach", "lol", "self", "달토끼#KR2"))
+    assert read(told, "내 롤 아이디 뒤에꺼 KR2라니까", known).teachings == [Teaching(1, "최욱진", "lol", "달토끼#KR2")]
+    assert read(told, "내 롤 아이디 뒤에꺼 바꿔줘", known).teachings == []                         # a tag nobody said
+    assert read(told, "내 롤 아이디 뒤에꺼 KR2라니까", {1: {"lol": "별토끼"}}).teachings == []     # a nickname that is neither said nor on file

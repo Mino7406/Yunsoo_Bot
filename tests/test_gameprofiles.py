@@ -242,3 +242,37 @@ def test_a_timeout_on_op_gg_is_retried_once_and_other_errors_are_not():
         with pytest.raises(ProfileError):
             gp.fetch_lol(f"Other{times}#KR1", down)
         assert len(calls) == times
+
+
+# ------------------------------------------------------------------------------------------------ an account without a rank
+def season_page(*champs, desc="달토끼#KR2 / Lv. 310"):
+    """op.gg's page of somebody without a rank: the summary only has the level, the season's games are in the data of the page."""
+    stats = [{"is_all_champions": i == 0, "name": n, "key": "$undefined", "play": w + l, "win": w, "lose": l} for i, (n, w, l) in enumerate(champs)]
+    data = '6e:["$","$L8c",null,{"initialQueue":"RANKED","initialChampionStats":' + json.dumps(stats) + ',"x":1}]\n'
+    cut = len(data) // 2                                                                   # it comes in pieces, cut anywhere
+    return lol_page(desc) + "".join(f"<script>self.__next_f.push([1,{json.dumps(part)}])</script>" for part in (data[:cut], data[cut:]))
+
+
+def test_an_account_without_a_rank_is_shown_with_its_level_and_games():
+    page = season_page(("1", 1, 2), ("Thresh", 1, 1), ("Vel'Koz", 0, 1))
+    p = gp.fetch_lol("달토끼#KR2", lambda url, headers=None: page)
+    assert (p.name, p.tier, p.level, p.wins, p.losses) == ("달토끼#KR2", "Unranked", 310, 1, 2)
+    assert p.champs == [("Thresh", 1, 1), ("Vel'Koz", 0, 1)]
+    png_ok(gp.card_lol(p, lambda url, headers=None: (_ for _ in ()).throw(NewsError("down"))))
+
+
+@pytest.mark.parametrize("page", [lol_page("별토끼#KR3 / Lv. 41"), season_page(desc="별토끼#KR3 / Lv. 41"),
+                                  lol_page("별토끼#KR3 / Lv. 41") + '<script>self.__next_f.push([1,"\\"initialChampionStats\\":[{\\"name\\":"])</script>'])
+def test_a_level_alone_is_an_account_too(page):
+    gp._cache._data.clear()
+    p = gp.fetch_lol("별토끼#KR3", lambda url, headers=None: page)
+    assert (p.tier, p.level, p.wins, p.champs) == ("Unranked", 41, None, [])
+    png_ok(gp.card_lol(p, lambda url, headers=None: (_ for _ in ()).throw(NewsError("down"))))
+
+
+def test_a_nickname_without_its_tag_is_told_what_is_missing(monkeypatch):
+    monkeypatch.setattr(gp, "fetch_lol", fails("not_found"))
+    monkeypatch.setattr(valorant, "fetch", fails("not_found"))
+    for game in ("lol", "valorant"):
+        assert gp.show("민호", game, "달토끼", "KEY")[0][0] == gp.ERRORS["no_tag"], game
+        assert gp.show("민호", game, "달토끼#KR9", "KEY")[0][0] == gp.ERRORS["not_found"], game

@@ -521,3 +521,14 @@ def test_a_get_lost_only_talked_about_does_not_end_the_session():
     assert "인용" in fake.prompts[-1]                                                  # the model was asked whether it was meant
     meant = responder(Fake(LLMReply(True, ["갈 데 많음 ㅂㅂ"], None))).farewell(HIST, check=True)
     assert meant.messages == ["갈 데 많음 ㅂㅂ"] and meant.end_session
+
+
+def test_small_talk_does_not_claim_to_have_saved_an_account():
+    def said(line, *answer):
+        return responder(Fake(LLMReply(True, list(answer), None)), gif_probability=0.0).respond([ChatLine("지우", line, "human", new=True, to_bot=True)]).messages
+    out = said("내 롤 아이디 해시태그 #KR2 야 수정해줘", "ㅇㅋ 달토끼 #KR2로 고쳐서 외움")
+    assert len(out) == 1 and "못 외웠음" in out[0] and "내 롤 닉은" in out[0]
+    assert "못 외웠음" in said("내 옵치 닉 바꿔줘", "ㅇㅋ 바꿨음")[0]
+    assert said("내 롤 아이디 해시태그 #KR2 야 수정해줘", "그 태그 뭐임") == ["그 태그 뭐임"]        # claims nothing
+    assert said("내 롤 닉 외움?", "ㅇㅇ 외움") == ["ㅇㅇ 외움"]                                      # asked, not told
+    assert said("나 영단어 바꿔서 외워야됨", "난 다 외웠음") == ["난 다 외웠음"]                     # no account in there

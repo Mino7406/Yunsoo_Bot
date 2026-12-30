@@ -166,6 +166,22 @@ def test_pressing_show_posts_the_record_and_takes_the_card_down(bot):
     run(go())
 
 
+def test_the_card_waits_with_the_same_moving_icons_as_the_buttons_under_a_record(bot, monkeypatch):
+    from bot.games import recordtabs
+    monkeypatch.setitem(recordtabs.ICONS, "loading", "<a:tab_loading:1>")
+    monkeypatch.setitem(recordtabs.ICONS, "dots", "<a:tab_dots:2>")
+
+    async def go():
+        view = rm.RecordMenu(bot, ME, line("전적 보여줘"), [], Channel())
+        view._wait("steam", "바다_문어")
+        said = str(view.to_components())
+        assert "<a:tab_loading:1> 바다\\\\_문어 전적 찾는 중<a:tab_dots:2>" in said and "**스팀**" in said and "잠만" not in said
+        press = Press()
+        await submit(rm.NickModal(view, "warframe"), press, "A1" * 12)
+        assert "김지우 전적 찾는 중" in press.edits[0] and "A1" * 12 not in press.edits[0]          # the code is not for everyone to read
+    run(go())
+
+
 def test_eternal_return_goes_through_its_own_answer(bot):
     async def go():
         view = rm.RecordMenu(bot, ME, line("전적 보여줘"), [], Channel())

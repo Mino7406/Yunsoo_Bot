@@ -1661,6 +1661,9 @@ class YunsooBot(discord.Client):
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
             speaker = (line.author_id, people.name_for(line.author_id, line.author))
             text = join_titles(strip_invocation(line.text), roster)
+            tag = accounts_mod.retagged(text, speaker, roster, names, self.accounts.accounts, self._tag_game(history, channel_id, line.author_id))
+            if tag is not None:                         # "내 롤 태그는 #KR2임": settled here, the model takes it for small talk
+                return await self._retag(tag, text, channel_id, line.author_id, history)
             ask = asking.parse(text, roster)
             pend = newcomers.pending(self, channel_id, line.author_id)
             if pend and pend.picks:                     # "2번" off the list of somebody's characters
@@ -1921,6 +1924,30 @@ class YunsooBot(discord.Client):
         if missing:
             out.append(f"{', '.join(missing)} 은(는) 스팀 친구 목록에서 못 찾음. 프로필 링크로 주셈")
         return Outcome(out, None, False) if out else None
+
+    def _tag_game(self, history: list[ChatLine], channel_id: int, author_id: int) -> str | None:
+        """Which game's account a tag is about when they do not say: the one the bot just learned, or could not find."""
+        last = self._last_taught.get((channel_id, author_id))
+        if last and time.time() - last[3] < ACCOUNT_ASK_S:
+            return last[1]
+        recent = history[-8:]
+        if not any(l.kind == "bot" and any(gameprofiles.ERRORS[kind] in l.text for kind in ("not_found", "no_tag")) for l in recent):
+            return None
+        return next((game for l in reversed(recent) if l.kind != "bot" and (game := accounts_mod.game_in(l.text))), None)
+
+    async def _retag(self, tag: Teaching, text: str, channel_id: int, author_id: int, history: list[ChatLine]) -> Outcome:
+        label = ACCOUNT_LABELS.get(tag.game, tag.game)
+        if tag.account.startswith("#"):                 # no nickname on file to put it behind
+            return Outcome([f"{tag.person_name} {label} 닉을 아직 몰라서 태그만으로는 못 외움. '내 {label} 닉은 이름{tag.account}' 이렇게 말해주셈"], None, False)
+        changed = await asyncio.to_thread(self.accounts.learn, tag)
+        self._last_taught[(channel_id, author_id)] = (tag.person_id, tag.game, tag.account, time.time())
+        newcomers.settle(self, tag.person_id, tag.game)
+        log.info("account tag %s: %s %s", "changed" if changed else "already known", tag.person_name, tag.game)
+        said = [f"ㅇㅋ {tag.person_name} {label} {tag.account} {'외웠음' if changed else '알고 있음'}"]
+        if not accounts_mod._WANTS_RECORD.search(text):
+            return Outcome(said, None, False)
+        shown, pics = await self._show_account(tag.person_name, tag.game, tag.account)
+        return Outcome([*said, *shown, *await self._verdict(history, f"{tag.person_name}의 {label} 전적", pics)], None, False, files=pics)
 
     async def _account_plan(self, text, speaker, roster, names, history, last):
         """The model's reading of the message (teach / query / deny, checked against the message and what is on file), or None when it

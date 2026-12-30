@@ -38,6 +38,7 @@ _ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
 _TAG = r"(?:[A-Za-z0-9]{2,6}|[가-힣]{2,5})"
 _RIOT_ID = rf"[A-Za-z0-9가-힣_.\-][A-Za-z0-9가-힣_.\- ]{{0,22}}#{_TAG}"  # Riot IDs may hold spaces: "Hide on bush#KR1"
 _ID_ANY = rf"(?:{_RIOT_ID}|{_ID_CHARS})"
+_TAG_WORD = r"(?:해시|배틀)?\s?태그"
 _NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음",
             "어떻게", "어떤", "무슨", "뭘", "누구", "누가", "왜", "언제", "어디서", "어느",
             "링크", "주소", "프로필", "링크야", "주소야", "프로필링크", "아이디", "계정", "닉", "닉네임"}   # the word for an account is no account name   # question words: "메이플 닉네임이 어떻게 ○○임" asks, it does not teach
@@ -52,6 +53,9 @@ _ROSTER_NOISE = {"이", "가", "은", "는", "의", "도", "만", "랑", "이랑
 
 # talk about something that already happened or about the bot's doing, not a request: "조회할 때 링크로 입력했다는 게 실화야?"
 _TALK_ABOUT = re.compile(r"(?:조회|확인|검색|입력|저장|외웠)\s?(?:할\s?때|했[다는던어음냐]|하다가|한\s?거|했다는)|했다는|실화|방금\s.{0,20}(?:했|됐|입력|조회)")
+
+
+_WANTS_RECORD = re.compile(r"보여|전적|검색|조회")
 
 
 def game_in(text: str) -> str | None:
@@ -97,7 +101,9 @@ def _clean_account(raw: str) -> str | None:
             if acc.endswith(ending) and len(acc) - len(ending) >= 2:
                 acc = acc[:-len(ending)]
                 break
-    acc = acc.strip(strip)
+    acc = re.sub(r"\s*#\s*", "#", acc.strip(strip))                                        # "Foo #KR2" is Foo#KR2
+    if re.match(rf"(?:{_TAG_WORD})?#|{_TAG_WORD}$", acc):
+        return None                                                                      # a tag without a name in front, see retagged()
     if len(acc) < 2 or acc in _NOT_IDS or acc in ("이", "그", "저") or _is_request_word(acc):
         return None
     return acc
@@ -325,6 +331,56 @@ def detect_teaching(text: str, speaker: tuple[int, str], roster: dict[str, int],
         if who and key and acc:
             return Teaching(who[0], who[1], _game_for(key, acc), acc)
     return None
+
+
+# -------------------------------------------------------------------------------------------------------- a tag by itself
+_FIX = r"수정|변경|고쳐|고치|고쳤|바꿔|바꾸|바꿈|바꿨|바뀜|바뀌|붙여|붙이|추가"
+_ACCOUNT_WORD = rf"닉네임|닉|계정|아이디|이름|네임|id|{_TAG_WORD}"
+_LONE_TAG = re.compile(rf"(?:(?<![\w<#&@])#\s?(?P<any>[A-Za-z0-9]{{3,6}}(?![A-Za-z0-9])|[가-힣]{{2,8}})|{_TAG_WORD}\s*(?:은|는|이|가|을|를|:|=)?\s*(?P<latin>[A-Za-z0-9]{{3,6}})(?![A-Za-z0-9]))")
+_TAG_ENDING = r"이라니까|라니까|이라고|라고|이에요|예요|입니다|이야|이다|인데|이고|임|야|으로|로|를|을"
+_OLD_TAG = re.compile(r"#?\s?[A-Za-z0-9]{3,6}\s*(?:이|가)?\s*(?:아니고|아니라|말고)\s*")             # "#KR1 말고 #KR2"
+_TAG_TALK = re.compile(rf"(?:{_SELF}|{_ACCOUNT_WORD}|롤|리그\s?오브\s?레전드|라이엇|발로란트|발로|옵치|오버워치|배넷|{_FIX}|뒤|끝)+"
+                       r"(?:은|는|이|가|을|를|의|에|도|만|줘|주셈|음|어|:|=)?|이거|그거|이걸로|그걸로|그냥|다시|이제|지금|좀|아니|근데|그럼|야|아|혹시|진짜", re.I)
+_TAGGED = {"lol": ("lol", "riot"), "valorant": ("valorant", "riot"), "riot": ("riot", "lol", "valorant"), "overwatch": ("overwatch",)}   # where the nickname may be on file
+
+
+def retagged(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], on_file, chat_game: str | None = None) -> Teaching | None:
+    """"내 롤 태그는 #KR2임", "롤 아이디 해시태그 #KR2 야 수정해줘": only the tag is said, and it goes behind the nickname on file
+    (`on_file(pid)`: game -> account). chat_game: the game it is about when the message names none. The account is only the tag ("#KR2")
+    while there is no nickname to put it behind. None: no tag is told, or a whole account is."""
+    text = _OLD_TAG.sub(" ", text)
+    found = list(_LONE_TAG.finditer(text))
+    if len(found) != 1 or _ER_RE.search(text):
+        return None
+    m = found[0]
+    before, rest, tag = text[:m.start()], text[m.end():], m.group("any") or m.group("latin")
+    if re.match(r"[가-힣]", tag):                                                         # "#우승임": the ending is no part of it
+        bare = re.sub(rf"(?:{_TAG_ENDING})$", "", tag)
+        rest, tag = tag[len(bare):] + rest, bare
+    if not 2 <= len(tag) <= 6 or re.search(r"[?？]|맞음|맞나|맞아|아님|아니|아냐|뭐|누구|왜|어떻게|어떡|언제|얼마", rest):
+        return None
+    ending, tail = re.match(rf"\s?({_TAG_ENDING})?(?![가-힣])(.*)$|()(.*)$", rest, re.S).group(1, 2)
+    fix, tail = re.search(_FIX, text), (tail if tail is not None else rest).strip(" .,!~ㅋㅎㅠㅜ")
+    if tail and not fix and not (ending and _WANTS_RECORD.search(tail)):
+        return None                                                                      # "롤 #KR2 애들 개못함"
+    spaced = re.sub(rf"(롤|발로)(?={_ACCOUNT_WORD})", r"\1 ", re.sub(_TAG_WORD, "태그", text))
+    named = game_in(spaced) or ("overwatch" if re.search(r"배틀\s?태그", text) else None)
+    game = named or chat_game
+    if game not in _TAGGED or game == "overwatch" and not re.fullmatch(r"\d{3,6}", tag):
+        return None
+    if named and not (fix or re.search(_ACCOUNT_WORD, text) or ending and _SELF_NAMED.search(text)):
+        return None
+    people = _people_in(text, speaker, roster, names) or [speaker]
+    who = speaker if speaker in people else people[0]
+    accounts = on_file(who[0])
+    key = next((k for k in _TAGGED[game] if k in accounts), None)
+    name = accounts[key].partition("#")[0].strip() if key else ""
+    said = "".join(w for w in before.split() if not _TAG_TALK.fullmatch(w) and not find_name(w, roster))
+    if said and said.casefold() != re.sub(r"\s", "", name).casefold():
+        return None                                                                      # "별토끼 #KR9": somebody's whole account
+    if not name and not named:
+        return None
+    return Teaching(who[0], who[1], key or game, f"{name}#{tag}")
 
 
 # A request names what to show and asks for it: "<name> 메이플 전적 보여줘", "메이플 <name> 장비 해줘", "<name> 전투력 조회해줘".

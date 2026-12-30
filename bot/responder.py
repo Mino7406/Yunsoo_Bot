@@ -364,6 +364,19 @@ def sticker_only_turn(history: list[ChatLine]) -> bool:
     return bool(new) and all(_STICKER_ONLY_RE.match(l.text or "") for l in new)
 
 
+_ACCOUNT_TOLD_RE = re.compile(r"(?:닉네임|닉|아이디|계정|태그)(?![가-힣]{3})")
+_TO_SAVE_RE = re.compile(r"(?<![\w<&#])#\s?\w{2,}|수정|고쳐|고치|바꿔|바꾸|변경|등록|추가|저장|외워|기억해")
+_SAVED_RE = re.compile(r"(?<!못 )(?<!안 )(?<!못)(?<!안)(?:외움|외웠|외워\s?둠|외워\s?놨|저장했|저장함|저장해\s?둠|기억함|기억했|기억해\s?둠|적어\s?둠|고쳤|고쳐\s?놨|고쳐서|바꿨|바꿔\s?놨|수정했|수정함|등록했|등록함)")
+ACCOUNT_NOT_SAVED = "그건 못 외웠음. '내 롤 닉은 이름#태그' 이런 식으로 게임이랑 닉을 같이 말해주셈"
+
+
+def claims_saved_account(messages: list[str], history: list[ChatLine]) -> bool:
+    """A friend told an account or wanted one changed, and small talk answers that it is saved. It is not: whatever is saved is saved and
+    answered before it comes to small talk."""
+    told = next((l.text for l in reversed(history) if l.new and l.kind != "bot"), "")
+    return bool(_ACCOUNT_TOLD_RE.search(told) and _TO_SAVE_RE.search(told) and any(_SAVED_RE.search(m) for m in messages))
+
+
 class Responder:
     def __init__(self, data: PersonaData, index: ExampleIndex, provider: Provider,
                  rng: random.Random | None = None):
@@ -579,6 +592,9 @@ class Responder:
             return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
         if interjection_turn(history) and not demeans_bot(history) and not self._is_short_reaction(messages):
             return self._reaction_outcome(self._short_reaction(history), r, history)
+        if claims_saved_account(messages, history):
+            log.info("nothing was saved, but it said %r", messages)
+            return Outcome([ACCOUNT_NOT_SAVED], None, False, self._reply_target(r, history), None, r.learn)
         stuck = fixated_words(messages, history, self._friend_words())
         echo = is_echo_question(messages, history)
         wrong_fact = denies_warframe(messages)

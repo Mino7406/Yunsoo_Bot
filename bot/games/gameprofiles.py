@@ -67,6 +67,7 @@ class LolProfile:
     lp: int | None = None
     wins: int | None = None
     losses: int | None = None
+    level: int | None = None
     champs: list[tuple[str, int, int]] = field(default_factory=list)   # (champion, wins, losses)
 
 
@@ -92,6 +93,9 @@ def parse_lol(description: str) -> LolProfile:
         p.tier, p.lp = m.group(1), int(m.group(2).replace(",", ""))
     elif re.search(r"Unranked", rest, re.I):
         p.tier = "Unranked"
+    m = re.search(r"\bLv\. ?([\d,]+)", rest)
+    if m:                                                                       # "Foo#KR2 / Lv. 310": all it says of somebody without a rank
+        p.level, p.tier = int(m.group(1).replace(",", "")), p.tier or "Unranked"
     if p.wins is None and not p.champs and not p.tier:
         raise ProfileError("not_found", "nothing on the page")
     return p
@@ -103,6 +107,18 @@ _LOL_TIERS = {"Iron": "아이언", "Bronze": "브론즈", "Silver": "실버", "G
 
 def _ko_tier(table: dict[str, str], text: str) -> str:
     return re.sub(r"[A-Za-z]+", lambda m: table.get(m.group(0), m.group(0)), text)
+
+
+def _season(page: str) -> list[tuple[str, int, int]]:
+    """This season's ranked games in the data op.gg's page is built from: (champion, wins, losses), the first one being all of them
+    together. [] when they are not where they used to be."""
+    try:
+        data = "".join(json.loads(part) for part in re.findall(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', page))
+        found = data.partition('"initialChampionStats":')[2]
+        stats = json.JSONDecoder().raw_decode(found)[0] if found else []
+        return [(str(s["name"]), s["win"], s["play"] - s["win"]) for s in sorted(stats, key=lambda s: not s.get("is_all_champions"))]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
 
 
 def fetch_lol(account: str, get=_fast_get) -> LolProfile:
@@ -118,6 +134,10 @@ def fetch_lol(account: str, get=_fast_get) -> LolProfile:
         raise ProfileError("not_found", "no description")
     p = parse_lol(m.group(1))
     p.name = p.name or f"{name}#{tag}"
+    if p.wins is None and not p.champs:
+        everything, *champs = _season(page) or [("", 0, 0)]
+        if sum(everything[1:]):
+            p.wins, p.losses, p.champs = everything[1], everything[2], champs
     return p
 
 
@@ -155,10 +175,11 @@ def card_lol(p: LolProfile, get=http_text) -> bytes:
     tier = _ko_tier(_LOL_TIERS, p.tier) or "티어 정보 없음"
     champs = p.champs[:cards.MAX_ROWS]
     emblem, *arts = cards.fetch_icons([tier_emblem_url(p.tier), *champion_art_urls([c[0] for c in champs], get)])
-    stats = [("티어", tier), ("LP", f"{p.lp:,}" if p.lp is not None else "-"), ("랭크 게임", f"{games:,}판" if games else "-")]
+    ranked = p.level is None
+    stats = [("티어", tier), ("LP", f"{p.lp:,}" if p.lp is not None else "-") if ranked else ("레벨", f"{p.level:,}"), ("랭크 게임", f"{games:,}판" if games else "-")]
     rows = [cards.Row(name, f"{w + l}게임 · {w}승 {l}패", w / (w + l) if w + l else 0, f"{round(100 * w / (w + l)) if w + l else 0}%", art=art, record=(w, l))
             for (name, w, l), art in zip(champs, arts)]
-    return cards.render_card("lol", p.name, "솔로랭크", tier + (f" · {p.lp:,} LP" if p.lp is not None else ""), emblem, stats, rows,
+    return cards.render_card("lol", p.name, "솔로랭크" if ranked else "이번 시즌 랭크", tier + (f" · {p.lp:,} LP" if p.lp is not None else ""), emblem, stats, rows,
                              "출처: op.gg · 데이터: Riot Data Dragon", "모스트 챔피언", art=arts[0] if arts else None,
                              record=(p.wins, p.losses or 0) if games else None)
 
@@ -168,6 +189,7 @@ ERRORS = {
     "denied": "전적 사이트가 접근을 막음. 나중에 다시 해보셈",
     "no_key": "발로 전적 이미지는 아직 준비 중임",
     "not_found": "그 닉으로는 전적이 안 나옴. 닉이 틀렸거나 비공개일 수 있음",
+    "no_tag": "닉 뒤에 태그가 없어서 #KR1로 찾았는데 그런 계정이 없음. '내 롤 태그는 #KR2' 이런 식으로 태그까지 알려주셈",
     "hidden": "그 배틀태그로는 전적이 안 나옴. 대소문자까지 똑같은지 보고, 맞으면 오버워치 옵션 > 소셜에서 프로필을 공개로 바꿔야 함",
     "rate": "전적 조회가 지금 몰림. 2분쯤 뒤에 다시 물어보셈",
     "unavailable": "전적 사이트가 지금 안 열림. 나중에 다시 물어보셈",
@@ -180,7 +202,7 @@ ERRORS = {
 
 def refused(lines: list[str]) -> bool:
     """Do these lines say that there is no such account (and not that the source is down or the profile private)?"""
-    return any(l in (ERRORS["not_found"], ERRORS["bad_account"]) for l in lines)
+    return any(l in (ERRORS["not_found"], ERRORS["no_tag"], ERRORS["bad_account"]) for l in lines)
 
 
 def _error_line(e: ProfileError) -> str:
@@ -253,7 +275,8 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         try:
             files.append((file, make()))
         except ProfileError as e:
-            notes.append(_error_line(e))
+            untagged = e.kind == "not_found" and game in ("lol", "riot", "valorant") and "#" not in account
+            notes.append(ERRORS["no_tag"] if untagged else _error_line(e))
         except Exception:
             log.exception("stats card %s crashed", file)
             notes.append(_error_line(ProfileError("unavailable")))

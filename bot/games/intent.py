@@ -35,13 +35,14 @@ SYSTEM = (
     "warframe_pc warframe_mobile 중 하나. 대화 흐름상 분명하면 메시지에 게임 이름이 없어도 된다.\n"
     "- owner: 말한 본인 얘기면 \"self\", 다른 사람이면 [사람들]에 있는 이름 그대로.\n"
     "절대 규칙: 요청하는 말(조회해줘·정보·전적·보여줘·알려줘)이나 감탄·잡담(진정, 안함, 아니, 잠깐)은 계정 이름이 아니다. "
-    "account는 반드시 메시지에 그대로 적힌 글자여야 하고, 없으면 null. 계정 얘기가 아니거나 과거 일에 대한 잡담·질문(\"조회할 때 링크로 입력했다는 게 실화야?\")이면 빈 목록. "
+    "account는 반드시 메시지에 그대로 적힌 글자여야 하고, 없으면 null. (예외: 롤·발로·옵치 닉의 # 뒤 태그만 새로 알려주면, 외우고 있는 이름에 그 태그를 붙여 적는다.) 계정 얘기가 아니거나 과거 일에 대한 잡담·질문(\"조회할 때 링크로 입력했다는 게 실화야?\")이면 빈 목록. "
     "확신이 없으면 confidence를 낮게(0.5 이하) 써라. 지어내지 마라.\n"
     "예시:\n"
     "\"내 메이플 캐릭터 조회해줘 닉네임은 반마겸상안함 이야\" → teach(maple, self, 반마겸상안함) + query(maple, self, null)\n"
     "\"내 메이플 캐릭터 정보 알려줘\" → query(maple, self, null)  (정보는 이름이 아님)\n"
     "\"내 닉네임이 정보가 아니라 내 캐릭터는 반마겸상안함이야\" → deny(maple, self, 정보) + teach(maple, self, 반마겸상안함)\n"
     "\"내 메이플 부캐는 불꽃머리야\" → teach(maple, self, 불꽃머리)  (이미 외운 캐릭터가 있어도 deny는 없음)\n"
+    "\"내 롤 뒤에 태그 KR2임\" (외우고 있는 롤 계정이 달토끼일 때) → teach(lol, self, 달토끼#KR2)\n"
     "\"최재열은 메이플을 아예안함\" → deny(maple, 최재열, null)\n"
     "\"진정\" (봇이 누구에게 닉을 물은 뒤) → 빈 목록\n"
     "\"오늘 점심 뭐먹지\" → 빈 목록"
@@ -115,6 +116,11 @@ def validate(items: list[dict], text: str, speaker: tuple[int, str], roster: dic
                     acc = None                        # chat words like 진정 / 잠깐 are no names
         owner = owner_of(it.get("owner"))
         if action == "teach":
+            if acc is None and owner and isinstance(acc_raw, str) and "#" in acc_raw:     # only the new tag was said: the name is on file
+                name, tag = (part.strip() for part in acc_raw.split("#", 1))
+                have = {a.partition("#")[0].strip().casefold() for g, a in known(owner[0]) if g in (game, "riot")}
+                if name.casefold() in have and re.search(rf"(?<![A-Za-z0-9]){re.escape(tag)}(?![A-Za-z0-9])", text) and len(tag) > 1:
+                    acc = f"{name}#{tag}"
             if game and acc and owner:
                 (teachings if conf >= SURE else unsure).append(Teaching(owner[0], owner[1], game, acc))
         elif action == "deny":
