@@ -7,6 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
+ENV_FILE = ".env"
 DEFAULT_MODELS = {"gemini": "gemini-3.5-flash", "claude": "claude-haiku-5-5"}
 
 
@@ -31,7 +32,7 @@ class Config:
 
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     if env is None:
-        load_dotenv(".env")
+        load_dotenv(ENV_FILE)
         env = os.environ
     provider = env.get("LLM_PROVIDER", "").strip() or "claude"
     return Config(

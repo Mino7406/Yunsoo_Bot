@@ -509,3 +509,110 @@ def test_a_name_is_changed_wherever_it_stands(tmp_path, monkeypatch):
     asyncio.run(rename((guest_id("람보"), "람보"), "고길동"))                    # known by name only: nobody else gets that number
     assert (guest_id("고길동"), "고길동") in st.bot.accounts.people() and not st.bot.accounts.accounts(guest_id("람보"))
     assert st.turn("윤수봇 고길동 메이플 보여줘")[0] == "maple 불꽃머리"
+
+
+def _keys(tmp_path, monkeypatch, answers):
+    """A bot that has a Riot and a Nexon key, an admin, and services that answer the way `answers` says for each key."""
+    import dataclasses
+
+    from bot import apikeys
+    st, admin = _editor(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("RIOT_API_KEY=RGAPI-old-0000\n", encoding="utf-8")
+    st.bot.cfg = dataclasses.replace(st.bot.cfg, riot_api_key="RGAPI-old-0000", nexon_api_key="live_old_0000", steam_api_key="", henrik_api_key="")
+    admin.asked, admin.drawn = [], []
+    monkeypatch.setattr(apikeys, "check", lambda key, value, get=None: (admin.asked.append(value), answers[value])[1])
+
+    async def draw(view):
+        admin.view = view
+        admin.drawn.append(_texts(view))
+        assert not any(value in str(view.to_components()) for value in answers)         # no key is ever shown again
+    admin.edit_message = admin.edit_original_response = draw
+    return st, admin
+
+
+def _row(view, label):
+    return next(s for s in view.walk_children() if type(s).__name__ == "Section" and f"**{label}**" in s.children[0].content)
+
+
+def test_the_key_card_says_which_keys_work(tmp_path, monkeypatch):
+    import asyncio
+
+    from bot.settings_ui import SettingsHome
+    st, admin = _keys(tmp_path, monkeypatch, {"RGAPI-old-0000": "denied", "live_old_0000": "ok"})
+
+    async def run():
+        await _row(SettingsHome(dict(DEFAULTS), None, st.bot), "API 키").accessory.callback(admin)
+        return {label: (_row(admin.view, label).children[0].content.rsplit("\n", 1)[1], _row(admin.view, label).accessory.label)
+                for label in ("라이엇", "넥슨", "스팀", "HenrikDev")}
+    rows = asyncio.run(run())
+    assert rows == {"라이엇": ("❌ 거절됨 · 새 키가 필요함", "바꾸기"), "넥슨": ("✅ 작동 중", "바꾸기"),
+                    "스팀": ("➖ 키 없음", "넣기"), "HenrikDev": ("➖ 키 없음", "넣기")}
+    assert len(admin.drawn) == 2 and admin.drawn[0].count("⏳ 확인 중") == 2              # it is there at once, the answers come behind it
+    assert sorted(admin.asked) == ["RGAPI-old-0000", "live_old_0000"]
+
+
+def test_a_key_is_typed_into_the_settings_and_works_from_then_on(tmp_path, monkeypatch):
+    import asyncio
+
+    from bot.settings_ui import SettingsHome
+    st, admin = _keys(tmp_path, monkeypatch, {"RGAPI-old-0000": "denied", "live_old_0000": "ok", "RGAPI-new-0000": "ok", "RGAPI-bad-0000": "denied"})
+
+    async def run():
+        await _row(SettingsHome(dict(DEFAULTS), None, st.bot), "API 키").accessory.callback(admin)
+        admin.asked.clear()
+        refused = _texts(await admin.open(admin.view, "라이엇", key="RGAPI-bad-0000"))
+        kept = st.bot.cfg.riot_api_key
+        offered = admin.offered
+        nonsense = _texts(await admin.open(admin.view, "라이엇", key="그냥 말"))
+        taken = _texts(await admin.open(admin.view, "라이엇", key=" RGAPI-new-0000 "))
+        await _button(admin.view, "뒤로").callback(admin)
+        return refused, kept, offered, nonsense, taken
+    refused, kept, offered, nonsense, taken = asyncio.run(run())
+    assert "라이엇이 이 키를 거절함" in refused and "바뀐 건 없음" in refused and kept == "RGAPI-old-0000"
+    assert offered == {"key": None}                                                       # the form does not hold the old one
+    assert "키처럼 안 생김" in nonsense and "바뀐 건 없음" in nonsense
+    assert "라이엇 키 저장함" in taken and "거절됨" not in taken and taken.count("✅ 작동 중") == 2
+    assert st.bot.cfg.riot_api_key == "RGAPI-new-0000" and (tmp_path / ".env").read_text(encoding="utf-8") == "RIOT_API_KEY=RGAPI-new-0000\n"
+    assert admin.asked == ["RGAPI-bad-0000", "RGAPI-new-0000"]                            # what is known already is not asked again
+    assert "윤수봇 설정" in _texts(admin.view)
+
+
+def test_the_key_card_is_not_drawn_over_what_the_admin_went_on_to(tmp_path, monkeypatch):
+    import asyncio
+
+    from bot import apikeys
+    from bot.settings_ui import SettingsHome
+    st, admin = _keys(tmp_path, monkeypatch, {"RGAPI-old-0000": "ok", "live_old_0000": "ok"})
+
+    async def run(press):
+        """The card is opened, and while the services are asked something on it is pressed."""
+        gate, loop = asyncio.Event(), asyncio.get_running_loop()
+        monkeypatch.setattr(apikeys, "check", lambda key, value, get=None: (asyncio.run_coroutine_threadsafe(gate.wait(), loop).result(5), "ok")[1])
+        opening = asyncio.create_task(_row(SettingsHome(dict(DEFAULTS), None, st.bot), "API 키").accessory.callback(admin))
+        while not admin.view or "확인 중" not in _texts(admin.view):
+            await asyncio.sleep(0)
+        assert await admin.view.interaction_check(admin)
+        await press(admin.view)
+        gate.set()
+        await opening
+        return _texts(admin.view)
+    assert "윤수봇 설정" in asyncio.run(run(lambda card: _button(card, "뒤로").callback(admin)))
+    assert "✅ 작동 중" in asyncio.run(run(lambda card: _row(card, "라이엇").accessory.callback(admin)))    # a form lies over the card, the card goes on
+
+
+def test_only_an_admin_gets_a_key_in(tmp_path, monkeypatch):
+    import asyncio
+
+    from bot.settings_ui import KeysView
+    st, admin = _keys(tmp_path, monkeypatch, {"RGAPI-old-0000": "ok", "live_old_0000": "ok", "RGAPI-new-0000": "ok"})
+
+    async def run():
+        card = KeysView(dict(DEFAULTS), None, st.bot)
+        stranger = _Press(1)
+        assert not await card.interaction_check(stranger)
+        await _row(card, "라이엇").accessory.callback(admin)
+        admin.modal._inputs["key"]._value = "RGAPI-new-0000"
+        await admin.modal.on_submit(stranger)
+    asyncio.run(run())
+    assert st.bot.cfg.riot_api_key == "RGAPI-old-0000" and not admin.asked

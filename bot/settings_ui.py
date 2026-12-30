@@ -1,7 +1,7 @@
 """/설정 as components-v2 cards only the caller sees. The home card has two rows, each with its button at the right:
 AI 설정 (one row per switch, the percentages in one form, the red stop button) and 소식 설정 (pause all notices, one row per
-game with its last check, refresh, delete a wrongly posted notice), then 등록 현황 (everyone's game accounts, and correcting them) and
-deleting one of the bot's messages. `ctx` is the bot (news_status, recent_news, delete_news, cfg.persona_dir)."""
+game with its last check, refresh, delete a wrongly posted notice), then 등록 현황 (everyone's game accounts, and correcting them), API 키 (whether
+each works, and typing in a new one) and deleting one of the bot's messages. `ctx` is the bot (news_status, recent_news, delete_news, cfg.persona_dir)."""
 import asyncio
 import io
 import logging
@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
-from bot import version
+from bot import apikeys, version
 from bot.games import maplepick, roster as roster_mod
 from bot.settings import NEWS_GAMES, apply_changes, is_admin
 from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS, kind_weights
@@ -223,7 +223,7 @@ class _AdminView(discord.ui.LayoutView):
 
 
 class SettingsHome(_AdminView):
-    """The first card: AI 설정, 소식 설정 and 등록 현황, each with its button at the right."""
+    """The first card: AI 설정, 소식 설정, 등록 현황 and API 키, each with its button at the right."""
 
     def __init__(self, settings: dict, save: Save, ctx=None):
         super().__init__(timeout=300)
@@ -242,6 +242,9 @@ class SettingsHome(_AdminView):
         roster = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
         roster.callback = _open_roster(settings, save, ctx)
         box.add_item(discord.ui.Section("**등록 현황**\n-# 누가 어떤 게임에 어떤 계정으로 등록됐는지 · txt로 받기", accessory=roster))
+        keys = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
+        keys.callback = _open_keys(settings, save, ctx)
+        box.add_item(discord.ui.Section("**API 키**\n-# 롤 · 메이플 · 스팀 · 발로란트 전적용 키가 되는지 보고 새로 넣기", accessory=keys))
         box.add_item(discord.ui.Separator())
         wipe = discord.ui.Button(label="삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
         wipe.callback = self._wipe(ctx)
@@ -447,6 +450,90 @@ class RenameModal(discord.ui.Modal, title="이름 바꾸기"):
         await interaction.response.defer()
         wrong, who = roster_mod.rename(self._card._ctx, self._card._who, self._name.value)
         await self._card.changed(interaction, who, wrong, "이름 바꿈")
+
+
+KEY_STATES = {"": "➖ 키 없음", "asking": "⏳ 확인 중", "ok": "✅ 작동 중", "denied": "❌ 거절됨 · 새 키가 필요함",
+              "rate": "⚠️ 조회 한도를 다 써서 잠깐 막힘", "unavailable": "⚠️ 지금은 확인이 안 됨"}
+
+
+def _put_note(label: str, state: str) -> str:
+    """What became of a key somebody typed in."""
+    if state == "ok":
+        return f"✅ {label} 키 저장함. 지금부터 바로 씀"
+    why = {"denied": f"{label}이 이 키를 거절함", "rate": f"{label} 조회 한도가 차서 확인을 못 함. 잠시 뒤에 다시 넣기", "malformed": "키처럼 안 생김",
+           "unsaved": "키는 맞는데 서버 파일에 저장을 못 함"}.get(state, f"{label} 응답이 없어서 확인을 못 함. 잠시 뒤에 다시 넣기")
+    return f"⚠️ {why}. 바뀐 건 없음"
+
+
+async def _show_keys(interaction: discord.Interaction, settings: dict, save: Save, ctx, states: dict[str, str] | None = None, note: str = "") -> None:
+    """Draw the keys with what is known, ask the services about the others and draw them again, unless the admin has moved on."""
+    states = dict(states or {})
+    view = KeysView(settings, save, ctx, states, note)
+    await interaction.edit_original_response(view=view)
+    open_ones = [(key, value) for key in apikeys.KEYS if (value := apikeys.on_file(ctx, key)) and key.field not in states]
+    if not open_ones:
+        return
+    found = await asyncio.gather(*(asyncio.to_thread(apikeys.check, key, value) for key, value in open_ones))
+    if not view.used:
+        states.update((key.field, state) for (key, _), state in zip(open_ones, found))
+        await interaction.edit_original_response(view=KeysView(settings, save, ctx, states, note))
+
+
+def _open_keys(settings: dict, save: Save, ctx):
+    async def callback(interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
+        await _show_keys(interaction, _current(ctx, settings), save, ctx)
+    return callback
+
+
+class KeysView(_AdminView):
+    """API 키: whether each key works, with a button to type in a new one. The keys themselves are never on it."""
+
+    def __init__(self, settings: dict, save: Save, ctx, states: dict[str, str] | None = None, note: str = ""):
+        super().__init__(timeout=300)
+        self._settings, self._save, self._ctx, self._states = settings, save, ctx, states or {}
+        box = discord.ui.Container(accent_colour=discord.Colour(0x4DABF7))
+        box.add_item(discord.ui.TextDisplay(f"## API 키\n{note or '-# 넣은 키는 서버에만 저장되고 다시 보여주지 않음. 채팅에는 올리지 말 것'}"))
+        box.add_item(discord.ui.Separator())
+        for key in apikeys.KEYS:
+            have = bool(apikeys.on_file(ctx, key))
+            btn = discord.ui.Button(label="바꾸기" if have else "넣기", emoji="🔑", style=discord.ButtonStyle.primary if have else discord.ButtonStyle.secondary)
+            btn.callback = self._ask(key)
+            state = KEY_STATES[self._states.get(key.field, "asking") if have else ""]
+            box.add_item(discord.ui.Section(f"**{key.label}**\n-# {key.what} · [발급받는 곳]({key.page})\n{state}", accessory=btn))
+        box.add_item(discord.ui.Separator())
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = _go_home(settings, save, ctx)
+        refresh = discord.ui.Button(label="새로고침", emoji="🔄", style=discord.ButtonStyle.secondary)
+        refresh.callback = _open_keys(settings, save, ctx)
+        box.add_item(discord.ui.ActionRow(back, refresh))
+        self.add_item(box)
+
+    def _ask(self, key: apikeys.Key):
+        async def callback(interaction: discord.Interaction) -> None:
+            self.used = False                       # a form over the card is no moving on: it may be closed again
+            await interaction.response.send_modal(KeyModal(self, key))
+        return callback
+
+    async def put(self, interaction: discord.Interaction, key: apikeys.Key, typed: str) -> None:
+        self.used = True
+        state = await asyncio.to_thread(apikeys.put, self._ctx, key, typed, who=interaction.user)
+        states = {**self._states, key.field: "ok"} if state == "ok" else self._states
+        await _show_keys(interaction, _current(self._ctx, self._settings), self._save, self._ctx, states, _put_note(key.label, state))
+
+
+class KeyModal(discord.ui.Modal):
+    def __init__(self, card: KeysView, key: apikeys.Key):
+        super().__init__(title=f"{key.label} API 키")
+        self._card, self._key = card, key
+        self._inputs = {"key": discord.ui.TextInput(label="새 키 붙여넣기", placeholder=key.example, max_length=200)}
+        self.add_item(self._inputs["key"])
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not is_admin(interaction.user.id):
+            return
+        await interaction.response.defer()           # the service is asked first, which can take longer than 3 seconds
+        await self._card.put(interaction, self._key, self._inputs["key"].value or "")
 
 
 NEWS_PER_PAGE = 7  # Discord allows 40 components in one message: a game row costs three, so seven rows per page
