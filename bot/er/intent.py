@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bot.names import find as find_name
 from bot.trigger import is_called, mentions_bot, strip_invocation
 
 BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
@@ -17,6 +18,8 @@ _VIEWS: tuple[tuple[str, re.Pattern], ...] = (  # first match wins
     ("playtime", re.compile(r"플탐|플레이\s?타임|얼마나\s?(?:했|함|한|하|쳤|해|박)|몇\s?시간|시간\s?(?:얼마|몇)")),
     ("duo", re.compile(r"듀오|같이\s?(?:한|하|많이)|함께|누구\s?(?:랑|하고|와)|파티")),
     ("characters", re.compile(r"모스트|실험체|캐릭(?:터)?\s?(?:뭐|뭘|많이|주로|잘)|뭐\s?(?:많이|주로)\s?(?:함|하|해|씀|쓰)")),
+    ("cobalt", re.compile(rf"(?=.*{JEONJEOK}).*코발트", re.S)),            # only with the word 전적: "이리 일반 ㄱㄱ" is no request
+    ("normal", re.compile(rf"(?=.*{JEONJEOK}).*(?:일반|노말|노멀)", re.S)),
     ("season", re.compile(r"티어|랭크|랭겜|승률|MMR|mmr|RP|평균\s?순위|시즌|등급")),
     ("recent", re.compile(rf"{JEONJEOK}|최근|방금|성적|KDA|kda|딜량|판\s?(?:어때|결과|어땠)")),
 )
@@ -63,6 +66,7 @@ class ErPlayers:
                  people_ids: dict[str, int] | None = None, full_names: dict[int, str] | None = None):
         self._people_ids = people_ids or {}
         self._full_names = full_names or {}
+        self._called: dict[int, list[str]] = {}      # what else each player is called, learned from the other games
         self._players = players
         self._persona_id = persona_id
         self._by_discord = {p.discord_id: p for p in players}
@@ -89,6 +93,14 @@ class ErPlayers:
              people_ids: dict[str, int] | None = None) -> "ErPlayers":
         rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
         return cls.from_rows(rows, people_names, persona_id, people_ids)
+
+    def know(self, people_ids: dict[str, int], full_names: dict[int, str]) -> None:
+        """Everyone the bot knows by now, by every name they go by: also those who are only on file for another game."""
+        self._people_ids, self._full_names = people_ids, full_names
+        self._called = {}
+        for word, discord_id in people_ids.items():
+            self._called.setdefault(discord_id, []).append(word)
+        self._other_names = {word for word, discord_id in people_ids.items() if discord_id not in self._by_discord}
 
     def players(self) -> list[ErPlayer]:
         """Everyone with an Eternal Return nickname on file (the watcher's list)."""
@@ -120,13 +132,10 @@ class ErPlayers:
 
     def id_for_name(self, token: str) -> tuple[str, int] | None:
         """Who a name in a message means ("이희건", "희건이", "성준이가"): (full name, Discord id), or None if nobody by that name."""
-        token = (token or "").strip()
-        stripped = re.sub(r"(?:이가|이는|이도|이를|이랑|이|가|는|도|를|은|씨|님|의)$", "", token)
-        for cand in (token, stripped if len(stripped) >= 2 else ""):
-            if cand and cand in self._people_ids:
-                discord_id = self._people_ids[cand]
-                return self._full_names.get(discord_id, cand), discord_id
-        return None
+        name = find_name((token or "").strip(), self._people_ids)
+        if not name:
+            return None
+        return self._full_names.get(self._people_ids[name], name), self._people_ids[name]
 
     def owner_of(self, nickname: str) -> ErPlayer | None:
         """Who an Eternal Return nickname already belongs to (None if nobody has it on file)."""
@@ -137,7 +146,7 @@ class ErPlayers:
         return any(n in text for p in self._players for n in p.nicknames if len(n) >= 2)
 
     def mentioned(self, text: str) -> list[ErPlayer]:
-        return [p for p in self._players if any(w in text for w in p.words())]
+        return [p for p in self._players if any(w in text for w in (*p.words(), *self._called.get(p.discord_id, ())))]
 
     def mentions_unmapped_person(self, text: str) -> bool:
         return any(n in text for n in self._other_names)

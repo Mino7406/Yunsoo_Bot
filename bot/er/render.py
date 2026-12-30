@@ -3,7 +3,7 @@ The page, panels and pictures come from bot/games/cardkit.py (shared with the ot
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from bot.er.stats import CharRow, DuoRow, Match, MatchSummary, PlaytimeReport, SeasonSummary
+from bot.er.stats import COBALT, RANKED, CharRow, DuoRow, Match, MatchSummary, PlaytimeReport, SeasonSummary
 from bot.games import cardkit
 from bot.games.cardkit import (ACCENT, BODY, BOTTOM, DOWN, GAP, GOLD, HOLE, INK, MUTED, PANEL, RX, SIDE, VACANT, WIDTH, WIN_TEXT, X, Canvas,
                                RenderError, font, mix, pct, rate_color, result_color, tint_of)  # noqa: F401  (RenderError, font: re-exported)
@@ -12,7 +12,6 @@ KST = timezone(timedelta(hours=9))
 GRADE_FILL = {1: "#6b7280", 2: "#3f9a55", 3: "#2f7fd9", 4: "#8f4fd8", 5: "#dd9e14", 6: "#e5484d"}  # tile colours behind item icons
 TIER_THEME = {"이터니티": "#ff6b9a", "데미갓": "#fbbf24"}  # the only tiers the rank alone can name
 WEEKDAYS = "월화수목금토일"
-RANKED, COBALT = 3, 6
 FACE = (0.5, 0.36)          # where the face is in the half-length character pictures
 SHOWN, SEASON_CHARS, CHAR_ROWS, DUO_ROWS = 5, 3, 7, 8
 FOOTER = "Nimble Neuron이 보증하지 않음 · 데이터: 이터널 리턴 공식 API · 그림: dak.gg"
@@ -153,7 +152,7 @@ def render_recent(name: str, matches: list[Match], summary: MatchSummary, assets
     hero = (matches[0].character_id, matches[0].skin_code) if matches else (0, 0)
     _header(c, assets, name, level or (matches[0].account_level if matches else 0), tier_text or tier_label, tier_label, mmr, ladder_rank, hero, season)
     if not summary.n:
-        return _done(c, c.empty("기록 없음", "표시할 판이 없음") - X)
+        return _done(c, c.empty("기록 없음", f"{period} 기록이 없음") - X)
     _side_summary(c, period, summary, matches, assets)
     c.games(rows, SHOWN, lambda m, y, h: _game_row(c, m, y, h, assets, now))
     return _done(c)

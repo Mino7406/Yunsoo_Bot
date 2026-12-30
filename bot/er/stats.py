@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 # matchingMode ids as the game reports them; anything unknown is shown as "모드N"
+NORMAL, RANKED, COBALT = 2, 3, 6
 MODE_NAMES = {2: "일반", 3: "랭크", 6: "코발트", 8: "유니온", 11: "특별전"}
 SESSION_GAP_MIN = 10  # games closer than this are one sitting
 

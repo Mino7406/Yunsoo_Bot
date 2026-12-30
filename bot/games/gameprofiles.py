@@ -42,6 +42,18 @@ def _http_error(e: NewsError) -> ProfileError:
     return ProfileError("unavailable", msg)
 
 
+class Page(bytes):
+    """A card that has other pages (롤 솔랭, 자랭, 칼바람 …). It knows whose it is, so that the buttons under it can ask for another."""
+    game: str
+    tab: str
+    account: str
+
+    def __new__(cls, png: bytes, game: str, tab: str, account: str) -> "Page":
+        page = super().__new__(cls, png)
+        page.game, page.tab, page.account = game, tab, account
+        return page
+
+
 def split_riot_id(account: str) -> tuple[str, str]:
     name, _, tag = account.partition("#")
     return name.strip(), (tag.strip() or RIOT_TAG)
@@ -164,6 +176,11 @@ ERRORS = {
 }
 
 
+def refused(lines: list[str]) -> bool:
+    """Do these lines say that there is no such account (and not that the source is down or the profile private)?"""
+    return any(l in (ERRORS["not_found"], ERRORS["bad_account"]) for l in lines)
+
+
 def _error_line(e: ProfileError) -> str:
     from bot.games.wfprofile import error_line
     return ERRORS.get(e.kind) or error_line(e)
@@ -174,11 +191,11 @@ def _places(rank) -> str:
     return f"{int(n):,}위" if n.isdigit() else f"{rank}위"
 
 
-def _lol(account: str, riot_key: str, get) -> bytes:
+def _lol(account: str, riot_key: str, get, tab: str = "all") -> bytes:
     """Riot's own records; without a key, or while the API refuses or is down, the few numbers op.gg's page says."""
     if riot_key:
         try:
-            return lol.card(lol.fetch(*split_riot_id(account), riot_key, get))
+            return Page(lol.card(lol.fetch(*split_riot_id(account), riot_key, get, **_only(tab)), **_only(tab)), "lol", tab, account)
         except ProfileError as e:
             if e.kind == "not_found":
                 raise
@@ -210,14 +227,22 @@ def _maple(account: str, nexon_key: str, get) -> bytes:
     return maplecard.draw_ranking(d, cards.fetch_icons([d.get("avatar")])[0])
 
 
-def _valorant(account: str, henrik_key: str, get) -> bytes:
-    return valorant.card(valorant.fetch(*split_riot_id(account), henrik_key, get))
+def _only(tab: str) -> dict:
+    return {} if tab == "all" else {"tab": tab}
+
+
+def _valorant(account: str, henrik_key: str, get, tab: str = "all") -> bytes:
+    return Page(valorant.card(valorant.fetch(*split_riot_id(account), henrik_key, get), **_only(tab)), "valorant", tab, account)
+
+
+def _overwatch(account: str, get, tab: str = "all") -> bytes:
+    return Page(overwatch.card(overwatch.fetch(account, get), **_only(tab)), "overwatch", tab, account)
 
 
 def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "", steam_key: str = "",
-         riot_key: str = "") -> tuple[list[str], list[tuple[str, bytes]]]:
+         riot_key: str = "", tab: str = "all") -> tuple[list[str], list[tuple[str, bytes]]]:
     """What a friend sees for "종률이 롤 보여줘": a stats card (one short line with it) wherever there is data to draw, and only when
-    there is none the old text with the profile link, plus one line saying why. Never raises."""
+    there is none the old text with the profile link, plus one line saying why. tab: the page of the card. Never raises."""
     from bot.games.accounts import LABELS, describe
     files: list[tuple[str, bytes]] = []
     notes: list[str] = []
@@ -238,11 +263,11 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         attempt("steam.png", lambda: steam.card_for(account, steam_key))
         return ([f"{name} 스팀"], files) if files else (notes, [])        # the account may be a 17-digit id: nothing to read out
     if game in ("lol", "riot"):
-        attempt("lol.png", lambda: _lol(account, riot_key, get))
+        attempt("lol.png", lambda: _lol(account, riot_key, get, tab))
     if game == "valorant" or (game == "riot" and henrik_key):
-        attempt("valorant.png", lambda: _valorant(account, henrik_key, get))
+        attempt("valorant.png", lambda: _valorant(account, henrik_key, get, tab))
     if game == "overwatch":
-        attempt("overwatch.png", lambda: overwatch.card(overwatch.fetch(account, get)))
+        attempt("overwatch.png", lambda: _overwatch(account, get, tab))
     if game == "maple":
         attempt("maple.png", lambda: _maple(account, nexon_key, get))
         if notes and nexon_key and not files:

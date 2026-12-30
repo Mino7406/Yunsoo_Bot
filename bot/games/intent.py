@@ -138,6 +138,19 @@ def validate(items: list[dict], text: str, speaker: tuple[int, str], roster: dic
     return Plan(teachings, denials, query, unsure)
 
 
+PERSON = ("디스코드 친구방에서 친구가 게임 전적 봇에게 한 메시지다. [낱말]이 사람(친구의 이름이나 별명, 게임하는 사람)을 가리키면 \"사람\", "
+          "게임 캐릭터·게임 용어·날짜·물건·동작 같은 다른 것이면 \"아님\"이라고만 답해라. 다른 말은 쓰지 마라.")
+
+
+def is_person(complete, text: str, word: str) -> bool | None:
+    """Does this word stand for somebody in the message ("길동 롤 전적 보여줘")? None when the model could not say."""
+    try:
+        said = complete(PERSON, f"[메시지] {text}\n[낱말] {word}", 20).strip(" .\"'")
+    except Exception:
+        return None
+    return True if said.startswith("사람") else False if said.startswith("아") else None
+
+
 def classify(complete, text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], known,
              recent: list[str], last_bot: str | None = None) -> Plan | None:
     """The model's reading of one message as a validated Plan, or None when the model could not be asked or answered nonsense

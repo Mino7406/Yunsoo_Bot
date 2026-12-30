@@ -10,13 +10,15 @@ from bot.er import insight, render
 from bot.er.client import ErError
 from bot.er.official import OfficialClient
 from bot.er.watch import pick_game
-from bot.er.stats import (KST, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label,
+from bot.er.stats import (COBALT, KST, NORMAL, RANKED, Match, character_rows, duo_rows, match_summary, parse_match, playtime, season_summary, tier_label,
                           tier_text)
 
 PLAYTIME_DAYS = 7
 SEASON_SINCE = "2000-01-01T00:00:00.000+0900"  # "as far back as the pages go"
 SEASON_PAGES = 12  # 10 games a page, one request a second
 DUO_GAMES = 8      # each game needs its own request for the full roster
+MODES = {"rank": (RANKED, "랭크"), "normal": (NORMAL, "일반"), "cobalt": (COBALT, "코발트")}   # the views of one mode's last games
+MODE_GAMES, MODE_PAGES = 20, 12
 DAYS = {"today": (0, "오늘"), "yesterday": (1, "어제"), "2days": (2, "그제")}  # key -> (days back, label)
 
 
@@ -117,8 +119,8 @@ class ErService:
         """Raises ErError (notfound / unavailable) or render.RenderError; the caller turns that into a shrug.
         `ready`, if given, is called with the facts (no card yet) the moment they are known, before the slow card drawing,
         so the commentary can be written while the card is still being drawn."""
-        if view == "recent":
-            return self._recent(nickname, day, ready)
+        if view == "recent" or view in MODES:
+            return self._recent(nickname, day, ready, view)
         return getattr(self, f"_{view}")(nickname, ready)
 
     @staticmethod
@@ -129,7 +131,17 @@ class ErService:
         return ErResult(view, nick, [(filename, draw())], facts)
 
     # --- views --------------------------------------------------------------------------------------------------
-    def _recent(self, nick: str, day: str | None = None, ready=None) -> ErResult:
+    def _mode_games(self, nick: str, mode: int) -> list[Match]:
+        """The last games of one mode, as many pages back as that takes."""
+        out: list[Match] = []
+        for page in range(1, MODE_PAGES + 1):
+            got = self._c.matches(nick, page)
+            out += [m for m in map(parse_match, got.get("matches", [])) if m.mode == mode]
+            if len(out) >= MODE_GAMES or not got.get("next"):
+                break
+        return out[:MODE_GAMES]
+
+    def _recent(self, nick: str, day: str | None = None, ready=None, view: str = "recent") -> ErResult:
         now = self._now()
         names = self._assets.char_name
         if day:
@@ -141,6 +153,8 @@ class ErService:
             if not matches:
                 return ErResult("recent", nick, [], f"{nick}: {label}는 한 판도 안 했음 (기록 없음)")
             period, limit = label, render.SHOWN
+        elif view in MODES:
+            matches, period, limit = self._mode_games(nick, MODES[view][0]), f"{MODES[view][1]} 최근", render.SHOWN
         else:
             first = self._c.matches(nick, 1)                                          # 10 games a page: two make the 20 the card counts
             more = self._c.matches(nick, 2) if first.get("next") else {}
@@ -165,7 +179,7 @@ class ErService:
             self._assets.prefetch(matches[:limit], [(m.character_id, m.skin_code) for m in matches])
             return render.render_recent(nick, matches, summary, self._assets, now, period=period, limit=limit,
                                         level=matches[0].account_level if matches else 0, **self._standing(nick))
-        return self._finish("recent", nick, "\n".join(lines), "er_recent.png", draw, ready)
+        return self._finish(view, nick, "\n".join(lines), "er_recent.png", draw, ready)
 
     def _season_games(self, nick: str) -> tuple[int, str, list[Match]]:
         """This season's games we can see (the API pages 10 at a time, so a long season is only partly covered).

@@ -30,6 +30,8 @@ TIERS = {"IRON": "아이언", "BRONZE": "브론즈", "SILVER": "실버", "GOLD":
          "DIAMOND": "다이아몬드", "MASTER": "마스터", "GRANDMASTER": "그랜드마스터", "CHALLENGER": "챌린저"}
 APEX = {"MASTER", "GRANDMASTER", "CHALLENGER"}                      # these have no divisions
 DIVISIONS = {"I": 1, "II": 2, "III": 3, "IV": 4}
+TABS = {"all": ("전체", ()), "solo": ("솔랭", (420,)), "flex": ("자랭", (440,)), "normal": ("일반", (400, 430, 490)), "aram": ("칼바람", (450,)),
+        "arena": ("아레나", (1700,))}                                  # key -> (what the card calls it, Riot's queue numbers; none = every queue)
 QUEUES = {420: "솔로랭크", 440: "자유랭크", 450: "칼바람", 400: "일반", 430: "일반", 490: "빠른 대전", 1700: "아레나"}
 LANES = {"TOP": ("탑", "top"), "JUNGLE": ("정글", "jungle"), "MIDDLE": ("미드", "mid"), "BOTTOM": ("원딜", "adc"), "UTILITY": ("서폿", "support")}
 MULTI = {2: "더블킬", 3: "트리플킬", 4: "쿼드라킬", 5: "펜타킬"}
@@ -132,10 +134,20 @@ def _store_file(puuid: str) -> Path:
     return STORE / (hashlib.sha1(puuid.encode()).hexdigest()[:20] + ".json")
 
 
-def _games(puuid: str, key: str, get) -> list[dict]:
+def _ids(puuid: str, key: str, get, queues: tuple[int, ...]) -> list[str]:
+    """The last GAMES match ids of these queues (all of them when none is given), newest first: a later match has a larger number."""
+    url = f"{ASIA}/lol/match/v5/matches/by-puuid/{puuid}/ids?start=0&count={GAMES}"
+    if len(queues) < 2:
+        return _ask(url + "".join(f"&queue={q}" for q in queues), key, get)
+    with ThreadPoolExecutor(max_workers=len(queues)) as pool:
+        lists = list(pool.map(lambda q: _ask(f"{url}&queue={q}", key, get), queues))
+    return sorted((i for ids in lists for i in ids), key=lambda i: int(i.rpartition("_")[2]), reverse=True)[:GAMES]
+
+
+def _games(puuid: str, key: str, get, queues: tuple[int, ...] = ()) -> list[dict]:
     """The last GAMES games, newest first; the ones seen before come from disk. If Riot stops answering half way, the newest that
     did come are used (the card says how many it counted)."""
-    ids = _ask(f"{ASIA}/lol/match/v5/matches/by-puuid/{puuid}/ids?start=0&count={GAMES}", key, get)
+    ids = _ids(puuid, key, get, queues)
     file = _store_file(puuid)
     try:
         known = json.loads(file.read_text(encoding="utf-8"))
@@ -179,21 +191,26 @@ def _games(puuid: str, key: str, get) -> list[dict]:
     return out
 
 
-def fetch(name: str, tag: str, key: str, get=http_text) -> Player:
-    def load():
+def fetch(name: str, tag: str, key: str, get=http_text, tab: str = "all") -> Player:
+    """tab: which games to count (TABS). Who they are is asked once for all tabs."""
+    who = f"{name}#{tag}".lower()
+
+    def profile():
         q = urllib.parse.quote
         account = _ask(f"{ASIA}/riot/account/v1/accounts/by-riot-id/{q(name, safe='')}/{q(tag, safe='')}", key, get)
-        puuid = account["puuid"]
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            summoner = pool.submit(_ask, f"{KR}/lol/summoner/v4/summoners/by-puuid/{puuid}", key, get)
-            entries = pool.submit(_ask, f"{KR}/lol/league/v4/entries/by-puuid/{puuid}", key, get)
-            games = pool.submit(_games, puuid, key, get)
-            summoner, entries, games = summoner.result(), entries.result(), games.result()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            summoner = pool.submit(_ask, f"{KR}/lol/summoner/v4/summoners/by-puuid/{account['puuid']}", key, get)
+            entries = pool.submit(_ask, f"{KR}/lol/league/v4/entries/by-puuid/{account['puuid']}", key, get)
+            return account, summoner.result(), entries.result()
+
+    def load():
+        account, summoner, entries = _cache.get(f"who:{who}", 120, profile)
+        games = _games(account["puuid"], key, get, TABS[tab][1])
         ranks = {e.get("queueType"): Rank(e.get("tier") or "", e.get("rank") or "", e.get("leaguePoints") or 0, e.get("wins") or 0, e.get("losses") or 0)
                  for e in entries}
         return Player(account.get("gameName") or name, account.get("tagLine") or tag, summoner.get("summonerLevel") or 0, summoner.get("profileIconId") or 0,
                       ranks.get("RANKED_SOLO_5x5"), ranks.get("RANKED_FLEX_SR"), games)
-    return _cache.get(f"lol:{name}#{tag}".lower(), 120, load)
+    return _cache.get(f"lol:{tab}:{who}", 120, load)
 
 
 # --- names and pictures ---------------------------------------------------------------------------------------------------
@@ -266,7 +283,7 @@ def _rank_box(c: Canvas, x: float, label: str, rank: Rank | None, emblem: bytes 
         c.bar(tx, 119, w - 126, rank.wins / n, WIN, 6)
 
 
-def card(p: Player, get=http_text, now: float | None = None) -> bytes:
+def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -> bytes:
     s, now = summarize(p.games), now or time.time()
     names, pics = _pictures(p, s, get)
     accent = cards.ACCENTS["lol"]
@@ -281,8 +298,8 @@ def card(p: Player, get=http_text, now: float | None = None) -> bytes:
     _rank_box(c, 436, "솔로랭크", p.solo, pics.get(f"emblem{p.solo.tier}") if p.solo else None)
     _rank_box(c, 774, "자유랭크", p.flex, pics.get(f"emblem{p.flex.tier}") if p.flex else None)
     if not s["n"]:
-        return c.png(c.footer(FOOTER, c.empty("기록 없음", "최근 경기 기록이 없음") - X))
-    c.record(f"전체 최근 {s['n']}판", s["wins"], s["losses"], f"평점 {s['rating']}", " / ".join(f"{v:.1f}" for v in s["avg"]),
+        return c.png(c.footer(FOOTER, c.empty("기록 없음", "최근 경기 기록이 없음" if tab == "all" else f"최근에 {TABS[tab][0]} 한 기록이 없음") - X))
+    c.record(f"{TABS[tab][0]} 최근 {s['n']}판", s["wins"], s["losses"], f"평점 {s['rating']}", " / ".join(f"{v:.1f}" for v in s["avg"]),
              ["win" if g["win"] else "loss" for g in p.games], accent=accent)
     c.most([(pics.get(f"art{ch}"), names.get(ch, ch), n, f"평점 {r}", w / n, {"size": 96, "focus": FACE}) for ch, n, w, r in s["champs"]])
     if s["lanes"]:

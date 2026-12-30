@@ -10,6 +10,7 @@ from pathlib import Path
 
 from bot.er.intent import _GAME_RE as _ER_RE
 from bot.games.common import Cache, http_text
+from bot.names import find as find_name, is_title
 
 WARFRAME_KEYS = ("warframe", "warframe_pc", "warframe_mobile")  # no platform said / PC / mobile: separate accounts since cross-save ended
 
@@ -31,9 +32,11 @@ _GAME_WORDS = {"overwatch": r"옵치|오버워치|배틀\s?태그|배넷", "lol"
                "warframe_pc": r"(?:[Pp][Cc]|피씨)\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?(?:[Pp][Cc]|피씨)",
                "warframe": r"워프레임|워프(?![가-힣])|와프(?![가-힣])"}
 LABELS = {k: lab for k, _, lab in _TERMS}
-_SELF = r"(?:내|제|나|저|저의|나의|내가\s?쓰는|제가\s?쓰는)"
+_SELF = r"(?:내(?:꺼|거|것|껀|건|껄|걸)?|제(?:꺼|것|껀|껄)?|나|저|저의|나의|본인(?:꺼|거|것)?|내가\s?쓰는|제가\s?쓰는)"
+_SELF_NAMED = re.compile(rf"(?:^|\s){_SELF}(?:이랑|랑|하고|도)?(?![가-힣])")   # "내꺼랑 가람이꺼 롤 전적 보여줘": the one speaking is one of them
 _ID_CHARS = r"[A-Za-z0-9가-힣_#.\-]{2,30}"
-_RIOT_ID = r"[A-Za-z0-9가-힣_.\-][A-Za-z0-9가-힣_.\- ]{0,22}#[A-Za-z0-9]{2,6}"  # Riot IDs may hold spaces: "Hide on bush#KR1"
+_TAG = r"(?:[A-Za-z0-9]{2,6}|[가-힣]{2,5})"
+_RIOT_ID = rf"[A-Za-z0-9가-힣_.\-][A-Za-z0-9가-힣_.\- ]{{0,22}}#{_TAG}"  # Riot IDs may hold spaces: "Hide on bush#KR1"
 _ID_ANY = rf"(?:{_RIOT_ID}|{_ID_CHARS})"
 _NOT_IDS = {"뭐", "뭐임", "뭐였지", "뭐야", "뭔데", "뭐냐", "알려줘", "보여줘", "어때", "이거", "이건", "그거", "저거", "몰라", "없음", "비밀", "없어", "있음",
             "어떻게", "어떤", "무슨", "뭘", "누구", "누가", "왜", "언제", "어디서", "어느",
@@ -135,6 +138,52 @@ def parse_pending_answer(text: str, bare_ok: bool = False) -> str | None:
     return acc
 
 
+_STARTS = re.compile(r"^(?:아+|어+|음+|응|넵?|예|그거|그건|이거|이건|걔는?|얘는?|쟤는?|근데|ㅇㅇ+|ㅇㅋ|ㅋ+)[\s,~.!]+")
+_ACCOUNT_IS = re.compile(r"^.*?(?:닉네임|닉|아이디|계정|이름|배틀\s?태그|배넷|본캐|캐릭터|캐릭)\s*(?:은|는|이|가|:|=)?\s+(?=\S)")
+_GAME_FIRST = re.compile(r"^(?:롤|발로(?:란트)?|옵치|오버워치|메이플(?:스토리)?|스팀|워프(?:레임)?|와프|라이엇)\s*(?:은|는|:|=)?\s+")
+_ENDS = re.compile(r"\s*(?:이에요|예요|입니다|이야|이다|임|야|요)?[\s.~!?ㅋㅎㅇ]*$")
+WAITING = re.compile(r"잠시만|잠깐|잠만|기다려\S*|ㄱㄷ|찾아\s?볼게|물어\s?볼게|확인해\s?볼게")                       # the answer is still to come
+_NO_IDEA = re.compile(r"몰라|모름|모르|없[어음는다]|안\s?[함해하했]|됐어|됐음|나중에|비밀")
+
+
+def read_answer(game: str, text: str, bare_ok: bool = False) -> list[str]:
+    """What the words after "롤 닉 뭐임" may name, the likeliest first ([] = no account in there). Riot IDs and Steam nicknames may hold
+    spaces, so talk around the name is cut off first and the last word alone comes second."""
+    said = " ".join(text.split())
+    if game == "steam":
+        link = _STEAM_URL.search(said) or re.search(r"(?<!\d)(\d{17})(?!\d)", said)
+        if link:
+            return [link.group(1)]
+    inner = said
+    while _STARTS.match(inner):
+        inner = _STARTS.sub("", inner)
+    worded = bool(_ACCOUNT_IS.match(inner))
+    while _ACCOUNT_IS.match(inner):                                      # "캐릭터 이름은 ○○"
+        inner = _ACCOUNT_IS.sub("", inner)
+    inner = _GAME_FIRST.sub("", inner)
+    if "#" in inner:
+        name, _, rest = inner.partition("#")
+        tag = re.match(r"[A-Za-z0-9]{2,6}|[가-힣]{2,7}", rest.strip())
+        name = name.strip(" \"'“”‘’([")
+        if not name or not tag or len(name) > 24:
+            return []
+        tags = [tag.group(0)]
+        if re.search(r"[가-힣]", tags[0]):                               # "#우승임": the tag may be 우승
+            tags = [t for t in (re.sub(r"(?:이에요|예요|입니다|이야|이다|임|야)$", "", tags[0]), tags[0]) if 2 <= len(t) <= 5]
+        return list(dict.fromkeys(f"{n}#{t}" for n in (name, name.split()[-1]) for t in tags))
+    if _NO_IDEA.search(said):
+        return []
+    whole = _ENDS.sub("", inner).strip(" \"'“”‘’")
+    if game == "steam" and (bare_ok or worded) and len(whole.split()) in (2, 3) and len(whole) <= 32:
+        return [whole]                                                   # "바다 문어": good only if the friends lists have it
+    one = parse_pending_answer(said, bare_ok=bare_ok)
+    if one is None and worded and len(whole.split()) == 1:               # "캐릭터 이름은 불꽃머리야"
+        one = _clean_account(whole)
+    if one is None and bare_ok and re.fullmatch(r"[가-힣]{3,12}", whole) and whole not in _BARE_CHAT and not _BARE_ENDING.search(whole):
+        one = _clean_account(whole)                                      # "불꽃머리야"
+    return [one] if one else []
+
+
 def _word_ends(text: str, end: int) -> bool:
     """Is the word that ends at `end` really finished there (a space, a symbol, a Latin name or just a particle after it)?"""
     nxt = text[end:end + 2]
@@ -159,32 +208,38 @@ def _find_person(who: str, speaker: tuple[int, str], roster: dict[str, int], nam
     who = who.strip()
     if re.fullmatch(_SELF, who):
         return speaker
-    who = re.sub(r"(?:이|가|의|은|는)$", "", who) if who not in roster else who
-    if who in roster:
-        pid = roster[who]
-        return pid, names.get(pid, who)
-    return None
+    name = find_name(who, roster)
+    return (roster[name], names.get(roster[name], name)) if name else None
 
 
 _CONNECTORS = {"이고", "그리고", "고", "이랑", "랑", "하고", "인데", "이며", "며", "또", "또는", "근데", "그리고는", "이구", "구"}
 
 
-def _term_matches(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[tuple[int, Teaching]]:
-    """Every "<owner> <game> 닉은 <account>" in the text, as (position, what to remember), in the order of the game terms.
-    An owner that is only a connecting word ("…이고 옵치 닉은 B#123") is the one the sentence began with."""
-    out: list[tuple[int, Teaching]] = []
+def _named_accounts(text: str) -> list[tuple[int, str | None, str, str]]:
+    """Every "<owner> <game> 닉은 <account>" in the text as (position, owner as written, game, account), in the order of the game terms.
+    An owner that is only a connecting word ("…이고 옵치 닉은 B#123") is the one the sentence began with (None)."""
+    out = []
     for key, terms, _ in _TERMS:
         for m in re.finditer(rf"(?:(?P<who>\S+?)\s*)?(?P<term>{terms})\s*(?:은|는|이|가|:|=|-|→)?\s*(?P<id>{_ID_ANY})", text):
             if not _word_ends(text, m.end("term")):
                 continue  # "닉네임은 ○○": the pattern fell back to the shorter word 닉 and took "네임은" for the name
             acc = _clean_account(m.group("id"))
-            raw = m.group("who")
-            if raw and raw in _CONNECTORS:
-                raw = None
-            who = _find_person(raw, speaker, roster, names) if raw else speaker  # no owner named: the speaker's own
-            if acc and who and not re.search(r"뭐|어디|알려|보여", m.group("id")):
-                out.append((m.start("term"), Teaching(who[0], who[1], _game_for(key, acc), acc)))
+            if acc and not re.search(r"뭐|어디|알려|보여", m.group("id")):
+                who = None if m.group("who") in _CONNECTORS else m.group("who")
+                before = re.search(r"(\S+)\s+$", text[:m.start("who")]) if who and is_title(who) else None
+                out.append((m.start("term"), f"{before.group(1)} {who}" if before else who, _game_for(key, acc), acc))
     return out
+
+
+def owners_in(text: str) -> list[str]:
+    """Whose accounts a message tells, as written: "홍길동 롤 닉은 Foo#KR1" -> 홍길동."""
+    return [] if _ER_RE.search(text) else [who for _, who, _, _ in _named_accounts(text) if who]
+
+
+def _term_matches(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[tuple[int, Teaching]]:
+    """What a message tells to remember, as (position, account); the speaker's own when no owner is named."""
+    owned = [(at, _find_person(who, speaker, roster, names) if who else speaker, game, acc) for at, who, game, acc in _named_accounts(text)]
+    return [(at, Teaching(who[0], who[1], game, acc)) for at, who, game, acc in owned if who]
 
 
 _STEAM_URL = re.compile(r"https?://steamcommunity\.com/(?:id|profiles)/([^/\s?#]+)\S*", re.I)
@@ -298,7 +353,7 @@ def _maple_nick_in(text: str, roster: dict[str, int]) -> str | None:
             if not _ASKS_TO_SHOW.search(m.group("rest")) or re.search(r"수\s?있|가능|할까|될까|되나|되냐|돼\?", m.group("rest")):
                 continue   # no request after it, or only "can you ..?": chat about maple
             bare = re.sub(_PARTICLE, "", n)
-            if (n in _NICK_STOP or bare in _NICK_STOP or n in _CONNECTORS or n in roster or bare in roster or n in _NOT_IDS or n in _BARE_CHAT
+            if (n in _NICK_STOP or bare in _NICK_STOP or n in _CONNECTORS or find_name(n, roster) or n in _NOT_IDS or n in _BARE_CHAT
                     or re.fullmatch(_MAPLE_STATS, bare) or re.fullmatch(r"닉(?:네임)?|메이플(?:스토리)?|캐릭터?", n)):
                 continue
             return n
@@ -318,13 +373,7 @@ def detect_query(text: str, speaker: tuple[int, str], roster: dict[str, int], na
     if not _SHOW.search(text) or not _WHAT.search(text):
         return None
     game = game_in(text) or ("maple" if re.search(_MAPLE_ONLY, text) else None)
-    people: list[tuple[int, str]] = []
-    for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text):
-        pid = roster.get(token) or roster.get(re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", token))
-        if pid is not None and (pid, names.get(pid, token)) not in people:
-            people.append((pid, names.get(pid, token)))
-    if re.search(rf"(?:^|\s){_SELF}(?![가-힣])", text) and speaker not in people:
-        people.insert(0, speaker)
+    people = _people_in(text, speaker, roster, names)
     if not people and game is not None:
         people = [speaker]  # no one named: the person asking ("메이플 전적 보여줘" = their own)
     if not people or (game is None and not re.search(r"계정|닉|아이디|배틀\s?태그|id", text)):
@@ -405,6 +454,10 @@ class GameAccounts:
         ids[key] = code
         self._save()
         return True
+
+    def people(self) -> list[tuple[int, str]]:
+        """Everyone with something on file: (id, name)."""
+        return [(int(pid), entry["name"]) for pid, entry in self._data.items() if entry.get("name") and (entry.get("accounts") or entry.get("ids"))]
 
     def ids(self, person_id: int) -> dict[str, str]:
         return dict(self._data.get(str(person_id), {}).get("ids", {}))
@@ -508,12 +561,14 @@ class WfRequest:
 
 
 def _people_in(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str]) -> list[tuple[int, str]]:
+    """Everyone a message names, in the order said; the one speaking comes first."""
     people: list[tuple[int, str]] = []
-    for token in re.findall(r"[가-힣A-Za-z0-9]{2,}", text):
-        pid = roster.get(token) or roster.get(re.sub(r"(?:이|가|의|은|는|도|랑|이랑|한테)$", "", token))
-        if pid is not None and (pid, names.get(pid, token)) not in people:
-            people.append((pid, names.get(pid, token)))
-    if re.search(rf"(?:^|\s){_SELF}(?![가-힣])", text) and speaker not in people:
+    for token in re.findall(r"[가-힣A-Za-z0-9_]{2,}", text):
+        name = find_name(token, roster)
+        person = (roster[name], names.get(roster[name], name)) if name else None
+        if person and person not in people:
+            people.append(person)
+    if _SELF_NAMED.search(text) and speaker not in people:
         people.insert(0, speaker)
     return people
 

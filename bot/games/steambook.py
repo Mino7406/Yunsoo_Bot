@@ -12,6 +12,7 @@ from pathlib import Path
 from bot.games import steam
 from bot.games.common import http_text
 from bot.games.wfprofile import ProfileError
+from bot.names import forms
 
 log = logging.getLogger(__name__)
 MAX_LISTS = 15                                   # friends lists looked through for a nickname
@@ -30,12 +31,6 @@ _FILLER = re.compile(rf"^(?:{_STEAM}\S*|등록\S*|추가\S*|저장\S*|기억\S*|
 
 def _key(name: str) -> str:
     return re.sub(r"\s+", "", name).casefold()
-
-
-def forms(name: str) -> list[str]:
-    """The word as it was said, then without the particle it may carry ("가람이", "지우의")."""
-    bare = re.sub(r"(?:이의|이|가|의|은|는|님|아|야)$", "", name)
-    return [name, bare] if bare and bare != name else [name]
 
 
 @dataclass(frozen=True)
@@ -120,6 +115,10 @@ class SteamBook:
         except OSError:
             log.warning("could not save %s", self._path)
         return True
+
+    def people(self) -> list[list[str]]:
+        """What everybody in here is called: their names, the first one is the main one."""
+        return [list(names) for names in self._data.values() if names]
 
     def named(self, name: str) -> tuple[str, str] | None:
         """(profile, what the person is called) for a registered name."""

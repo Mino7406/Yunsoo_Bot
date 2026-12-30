@@ -1,4 +1,4 @@
-"""An Overwatch player: all-time totals, quick play and ranked, the tier of each role and the heroes played longest, on one card.
+"""An Overwatch player as one card, in four views: everything together, ranked (the newest season), quick play, and season by season.
 Two sources, no key: Nexon's own site (Korean Battle.net accounts, whose games are recorded only there since 2026-08-12) and OverFast,
 which reads Blizzard's public profiles (Steam and foreign accounts). Neither is a promised API, so anything unreadable counts as
 "unavailable" and the other source still gets its chance. Only people with a public profile can be found."""
@@ -25,7 +25,8 @@ TIERS = {"bronze": "브론즈", "silver": "실버", "gold": "골드", "platinum"
          "grandmaster": "그랜드마스터", "champion": "챔피언"}
 ROLES = {"tank": "돌격", "damage": "공격", "support": "지원", "open": "자유"}
 KEYS = ("games", "wins", "draws", "seconds", "elims", "deaths", "assists", "damage", "healing")
-SHOWN = 5
+SHOWN, SHOWN_QUICK, SEASONS = 5, 7, 8           # heroes on a page, heroes on the quick play page, seasons on theirs
+TABS = {"all": "전체", "comp": "경쟁전", "quick": "빠른 대전", "season": "시즌별 경쟁전"}
 FACE = (0.5, 0.42)                             # where the face is in a hero's portrait
 _cache = Cache()
 
@@ -44,6 +45,9 @@ class Player:
     comp: dict | None = None
     comp_season: int | None = None                                        # the season, when `comp` covers just one
     heroes: list[tuple[str, dict]] = field(default_factory=list)          # (Korean name or English key, totals), longest first
+    quick_heroes: list[tuple[str, dict]] = field(default_factory=list)
+    seasons: list[tuple[int | None, dict, list[tuple[str, dict]]]] = field(default_factory=list)   # ranked, newest first: (season, totals, heroes). Blizzard has the last one only
+    rank_season: int | None = None                                        # the season the tiers are of
     stale: bool = False                                                   # Nexon could not be asked, so this may be an old record
 
     @property
@@ -116,6 +120,9 @@ def _nexon_mode(groups: list[dict]) -> tuple[dict | None, list[tuple[str, dict]]
     return total, heroes
 
 
+_SEASON = re.compile(r"Stats - OW2 Ranked - Season (\d+)(?: |$)")         # may go on with RoleQueue or OpenQueue
+
+
 def parse_nexon(d: dict) -> Player:
     if d.get("visibility") != "PublicVisibility":
         raise ProfileError("hidden")
@@ -124,9 +131,20 @@ def parse_nexon(d: dict) -> Player:
     quick, quick_heroes = _nexon_mode([g for g in groups if g.get("gameMode") == "UnrankedStatGameMode"])
     comp, comp_heroes = _nexon_mode([g for g in groups if g.get("gameMode") == "RankedStatGameMode" or
                                      re.match(r"Stats - (?:(?:OW2 )?Ranked - Season \d|Competitive Open Queue )", g.get("rulesetGroup") or "")])
-    ranks = {}
+    by_season: dict[int, list[dict]] = {}
+    for g in groups:
+        m = _SEASON.match(g.get("rulesetGroup") or "")
+        if m:
+            by_season.setdefault(int(m.group(1)), []).append(g)
+    seasons = []
+    for n in sorted(by_season, reverse=True):
+        total, heroes = _nexon_mode(by_season[n])
+        seasons.append((n, total, _merge(heroes)))
+    ranks, rank_season = {}, None
     for r in (r for s in d.get("rankedProgression") or [] for r in s.get("seasonData") or []):
         role, tier = _NEXON_ROLES.get(r.get("role")), r.get("levelTier")
+        m = re.search(r"Season (\d+)", str(r.get("rulesetQueue"))) if r.get("inputPool") == _POOL else None
+        rank_season = max(rank_season or 0, int(m.group(1))) if m else rank_season
         if role and r.get("inputPool") == _POOL and tier and tier != "UnknownTier":
             ranks[role] = (_tier(re.sub(r"Tier$", "", tier)), r.get("rankSubTier") or 0)
     pub = d.get("alwaysPublicData") or {}
@@ -135,7 +153,7 @@ def parse_nexon(d: dict) -> Player:
     except ValueError:
         updated = None
     return Player(name, tag, "nexon", pub.get("avatarPortraitUrl") or "", pub.get("nameplateUrl") or "", (pub.get("endorsementInfo") or {}).get("endorsementLevel") or 0,
-                  updated, ranks, quick, comp, None, _merge(quick_heroes + comp_heroes))
+                  updated, ranks, quick, comp, None, _merge(quick_heroes + comp_heroes), _merge(quick_heroes), seasons, rank_season)
 
 
 # --- Blizzard, through OverFast --------------------------------------------------------------------------------------------
@@ -167,8 +185,10 @@ def parse_blizzard(body: dict, tag: str) -> Player:
     quick, quick_heroes = _blizzard_mode(stats[platform].get("quickplay"))
     comp, comp_heroes = _blizzard_mode(stats[platform].get("competitive"))  # this season only
     ranks = {role: (_tier(ranked[role]["division"]), ranked[role].get("tier") or 0) for role in ROLES if ranked.get(role)}
+    season = ranked.get("season")
     return Player(summary["username"], tag, "blizzard", summary.get("avatar") or "", summary.get("namecard") or "", (summary.get("endorsement") or {}).get("level") or 0,
-                  summary.get("last_updated_at"), ranks, quick, comp, ranked.get("season") if comp else None, _merge(quick_heroes + comp_heroes))
+                  summary.get("last_updated_at"), ranks, quick, comp, season if comp else None, _merge(quick_heroes + comp_heroes), _merge(quick_heroes),
+                  [(season, comp, _merge(comp_heroes))] if comp else [], season)
 
 
 # --- asking ------------------------------------------------------------------------------------------------------------------
@@ -298,53 +318,28 @@ def _mode_box(c: Canvas, title: str, t: dict | None, y: float, h: float, note: s
     c.muted((x1, y + h - 28), clock(t["seconds"]), anchor="rm")
 
 
-def _rank_box(c: Canvas, role: str, rank: tuple[str, int] | None, x: float, w: float) -> None:
-    icon, h, tx = cards.asset(f"ow_{rank[0]}" if rank else f"ow_role_{role}"), 92, x + 94
-    c.panel((x, BODY, x + w, BODY + h), tint_of(icon) if rank else None, 0.42)
-    c.icon(icon, x + 46, BODY + h / 2, 82 if rank else 48)
-    c.muted((tx, BODY + h / 2 - 17), ROLES[role])
-    c.text((tx, BODY + h / 2 + 16), tier_text(rank) if rank else "배치 전", 27, True, INK if rank else MUTED, max_w=w - 104)
+def _rank_box(c: Canvas, role: str, rank: tuple[str, int] | None, x: float, y: float, w: float, h: float, note: str = "") -> None:
+    icon, narrow = cards.asset(f"ow_{rank[0]}" if rank else f"ow_role_{role}"), w < 280
+    size, ix, tx = min(82 if narrow else 92, h - 6), x + (46 if narrow else 58), x + (94 if narrow else 114)
+    c.panel((x, y, x + w, y + h), tint_of(icon) if rank else None, 0.42)
+    c.icon(icon, ix, y + h / 2, size if rank else size * 0.58)
+    c.muted((tx, y + h / 2 - 17), ROLES[role] + note, max_w=x + w - tx - 10)
+    c.text((tx, y + h / 2 + 16), tier_text(rank) if rank else "배치 전", 27, True, INK if rank else MUTED, max_w=x + w - tx - 10)
+
+
+def _per10_values(t: dict) -> list[tuple[str, str]]:
+    return [("처치", f"{_per10(t, 'elims'):.1f}"), ("죽음", f"{_per10(t, 'deaths'):.1f}"), ("도움", f"{_per10(t, 'assists'):.1f}"),
+            ("피해", f"{_per10(t, 'damage'):,.0f}"), ("치유", f"{_per10(t, 'healing'):,.0f}")]
 
 
 def _averages(c: Canvas, t: dict) -> None:
-    """Instead of the tiers, for someone who has none."""
     c.panel((RX, BODY, WIDTH - X, BODY + 92), cards.ACCENTS["overwatch"], 0.2)
     c.text((RX + 24, BODY + 46), "10분 평균", 26, True)
-    values = [("처치", f"{_per10(t, 'elims'):.1f}"), ("죽음", f"{_per10(t, 'deaths'):.1f}"), ("도움", f"{_per10(t, 'assists'):.1f}"),
-              ("피해", f"{_per10(t, 'damage'):,.0f}"), ("치유", f"{_per10(t, 'healing'):,.0f}")]
-    for i, (name, value) in enumerate(values):
+    for i, (name, value) in enumerate(_per10_values(t)):
         c.stack(RX + 244 + i * 118, BODY + 46, value, name, 30, max_w=108)
 
 
-def card(p: Player, get=http_text, now: float | None = None) -> bytes:
-    now, t, accent = now or time.time(), p.total, cards.ACCENTS["overwatch"]
-    table, heroes = _heroes(get), p.heroes[:SHOWN]
-    pics = cards.fetch_named({"avatar": p.avatar, "namecard": p.namecard, **{h: table.get(h, {}).get("portrait") for h, _ in heroes}})
-
-    def name_of(hero):
-        return table.get(hero, {}).get("name") or hero
-
-    cards.add_facts([f"{p.name} / 오버워치 2 / 추천 레벨 {p.endorsement}", *(f"{ROLES[r]} 티어: {tier_text(v)}" for r, v in p.ranks.items()),
-                     f"전체 {t['games']:,}판, 승률 {pct(_rate(t))}, KDA {_kda(t)}, 플레이 {clock(t['seconds'])}" if t["games"] else "기록 없음",
-                     *(f"오래 한 영웅 {name_of(h)}: {clock(v['seconds'])}, 승률 {pct(_rate(v))}, KDA {_kda(v)}" for h, v in heroes)])
-    c = Canvas(WIDTH if t["games"] else 900)
-    c.header(p.name, f"#{p.tag}", detail=" · ".join(["전체", *([f"{_day(p.updated, now)} 갱신"] if p.updated else [])]), emblem=pics.get("avatar"), circle=True,
-             card=pics.get("namecard"), art=pics.get(heroes[0][0]) if heroes else None, art_w=270, accent=accent, size=230, focus=FACE,
-             badge=cards.asset(f"ow_endorsement_{p.endorsement}"), note="최신 기록이 아닐 수 있음" if p.stale else "")
-    if not t["games"]:
-        return c.png(c.footer(FOOTER, c.empty("기록 없음", "아직 기록이 없음") - X))
-    y = c.record("전체 기록", t["wins"], _losses(t), f"KDA {_kda(t)}", f"{t['games']:,}판", games=t["games"], note=f"플레이 {clock(t['seconds'])}", accent=accent)
-    h = (BOTTOM - y - GAP) / 2
-    _mode_box(c, "빠른 대전", p.quick, y, h)
-    _mode_box(c, "경쟁전", p.comp, y + h + GAP, h, season_name(p.comp_season) if p.comp_season else "")
-    if p.ranks:                                                              # three boxes: a tier in open queue takes the place of a role without one
-        shown = sorted(ROLES, key=lambda r: r not in p.ranks)[:3]
-        w = (WIDTH - X - RX - 2 * GAP) / 3
-        for i, role in enumerate(r for r in ROLES if r in shown):
-            _rank_box(c, role, p.ranks.get(role), RX + i * (w + GAP), w)
-    else:
-        _averages(c, t)
-    top = BODY + 92 + GAP
+def _hero_list(c: Canvas, heroes: list[tuple[str, dict]], count: int, top: float, pics: dict, name_of) -> None:
     columns = [("승률", 356, lambda v: pct(_rate(v))), ("KDA", 446, _kda), ("10분 처치", 538, lambda v: f"{_per10(v, 'elims'):.1f}"),
                ("피해", 632, lambda v: f"{_per10(v, 'damage'):,.0f}"), ("치유", 722, lambda v: f"{_per10(v, 'healing'):,.0f}")]
     c.muted((RX + 6, top + 13), "오래 한 영웅")
@@ -359,5 +354,115 @@ def card(p: Player, get=http_text, now: float | None = None) -> bytes:
         c.muted((RX + 132, cy + 17), f"{v['games']:,}판 · {clock(v['seconds'], 10)}", max_w=176)
         for label, x, value in columns:
             c.text((RX + x, cy), value(v), 28, True, rate_color(_rate(v)) if label == "승률" else INK, "mm", 86)
-    c.games(heroes, SHOWN, row, top + 30)
+    c.games(heroes, count, row, top + 30)
+
+
+def _all_page(c: Canvas, p: Player, y: float, pics: dict, name_of) -> None:
+    """Left: quick play and ranked. Right: the tiers (or, for someone without one, the averages) and the heroes played longest."""
+    h = (BOTTOM - y - GAP) / 2
+    _mode_box(c, "빠른 대전", p.quick, y, h)
+    _mode_box(c, "경쟁전", p.comp, y + h + GAP, h, season_name(p.comp_season) if p.comp_season else "")
+    if p.ranks:                                                              # three boxes: a tier in open queue takes the place of a role without one
+        shown = sorted(ROLES, key=lambda r: r not in p.ranks)[:3]
+        w = (WIDTH - X - RX - 2 * GAP) / 3
+        for i, role in enumerate(r for r in ROLES if r in shown):
+            _rank_box(c, role, p.ranks.get(role), RX + i * (w + GAP), BODY, w, 92)
+    else:
+        _averages(c, p.total)
+    _hero_list(c, p.heroes, SHOWN, BODY + 92 + GAP, pics, name_of)
+
+
+def _comp_page(c: Canvas, p: Player, y: float, season: int | None, t: dict, heroes: list, pics: dict, name_of) -> None:
+    """Left: the tier of every role. Right: the averages of the season and its heroes."""
+    roles = [r for r in ROLES if r != "open" or "open" in p.ranks]
+    other = f" · {season_name(p.rank_season)}" if p.rank_season and season and p.rank_season != season else ""   # no ranked games yet in the new season
+    pitch = (BOTTOM + GAP - y) / len(roles)
+    for i, role in enumerate(roles):
+        _rank_box(c, role, p.ranks.get(role), X, y + i * pitch, SIDE, pitch - GAP, other)
+    _averages(c, t)
+    _hero_list(c, heroes, SHOWN, BODY + 92 + GAP, pics, name_of)
+
+
+def _quick_page(c: Canvas, p: Player, y: float, pics: dict, name_of) -> None:
+    c.panel((X, y, X + SIDE, BOTTOM), cards.ACCENTS["overwatch"], 0.16)
+    c.text((X + 20, y + 36), "10분 평균", 26, True)
+    values, top = _per10_values(p.quick), y + 64
+    for i, (name, value) in enumerate(values):
+        cy = top + (i + 0.5) * (BOTTOM - 12 - top) / len(values)
+        c.muted((X + 20, cy), name, 24)
+        c.text((X + SIDE - 20, cy), value, 32, True, anchor="rm", max_w=170)
+    _hero_list(c, p.quick_heroes, SHOWN_QUICK, BODY, pics, name_of)
+
+
+def _season_page(c: Canvas, p: Player, pics: dict) -> float:
+    """One row a season: as long a bar as games were played, the three heroes played longest before it. Returns where the rows end."""
+    accent, right = cards.ACCENTS["overwatch"], WIDTH - X
+    columns = [("판수", 816, 24, lambda t: f"{t['games']:,}판"), ("승률", 896, 28, lambda t: pct(_rate(t))), ("KDA", 972, 26, _kda),
+               ("플레이", 1052, 24, lambda t: f"{t['seconds'] / 3600:,.0f}시간" if t["seconds"] >= 3600 else clock(t["seconds"]))]
+    for label, x in [*((label, x) for label, x, _, _ in columns), ("많이 한 영웅", X + 246), ("승패", X + 456)]:
+        c.muted((x, BODY + 14), label, anchor="mm")
+    top, shown = BODY + 32, p.seasons[:SEASONS]
+    pitch, most = (BOTTOM + GAP - top) / SEASONS, max(t["games"] for _, t, _ in shown) or 1
+    for i, (season, t, heroes) in enumerate(shown):
+        y, faces = top + i * pitch, [pics.get(h) for h, _ in heroes[:3]]
+        cy, tint = y + (pitch - GAP) / 2, (tint_of(faces[0]) if faces else None) or accent
+        c.panel((X, y, right, y + pitch - GAP), tint, 0.42, edge=tint)
+        c.text((X + 22, cy), season_name(season) if season else "이번 시즌", 26, True, max_w=142)
+        for j, face in enumerate(faces):
+            c.face(face, X + 200 + j * 46, cy, 44)
+        c.split_bar(X + 326, cy - 8, 260 * max(0.12, t["games"] / most), t["wins"], _losses(t), 16, t["draws"])
+        c.muted((X + 750, cy), f"{t['wins']:,}승 {_losses(t):,}패", anchor="rm", max_w=146)
+        for label, x, size, value in columns:
+            c.text((x, cy), value(t), size, True, rate_color(_rate(t)) if label == "승률" else INK, "mm", 84)
+    return top + len(shown) * pitch - GAP
+
+
+def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -> bytes:
+    now, accent, table = now or time.time(), cards.ACCENTS["overwatch"], _heroes(get)
+    season, t, heroes = None, _zero(), []
+    if tab == "all":
+        title, t, heroes, none = "전체 기록", p.total, p.heroes[:SHOWN], "아직 기록이 없음"
+    elif tab == "quick":
+        title, t, heroes, none = "모두 합친 기록", p.quick or t, p.quick_heroes[:SHOWN_QUICK], "빠른 대전 기록이 없음"
+    else:
+        none = "경쟁전 기록이 없음"
+        if p.seasons:
+            season, t, heroes = p.seasons[0]
+        title, heroes = season_name(season) if season else "경쟁전", heroes[:SHOWN]
+    used = [h for h, _ in heroes]
+    if tab == "season":
+        used = [h for _, _, hs in p.seasons[:SEASONS] for h, _ in hs[:3]]
+    favorite = max(used, key=used.count) if used else ""                    # (the first of them, on a page where each comes once)
+    pics = cards.fetch_named({"avatar": p.avatar, "namecard": p.namecard, **{h: table.get(h, {}).get("portrait") for h in dict.fromkeys(used)}})
+
+    def name_of(hero):
+        return table.get(hero, {}).get("name") or hero
+
+    cards.add_facts([f"{p.name} / 오버워치 2 / 추천 레벨 {p.endorsement}", *(f"{ROLES[r]} 티어: {tier_text(v)}" for r, v in p.ranks.items()),
+                     f"{TABS[tab]} {t['games']:,}판, 승률 {pct(_rate(t))}, KDA {_kda(t)}, 플레이 {clock(t['seconds'])}" if t["games"] else "기록 없음",
+                     *(f"오래 한 영웅 {name_of(h)}: {clock(v['seconds'])}, 승률 {pct(_rate(v))}, KDA {_kda(v)}" for h, v in heroes)])
+    ranks_only = tab == "comp" and not t["games"] and bool(p.ranks)
+    c = Canvas(WIDTH if t["games"] else 980 if ranks_only else 900)
+    c.header(p.name, f"#{p.tag}", detail=" · ".join([TABS[tab], *([f"{_day(p.updated, now)} 갱신"] if p.updated else [])]), emblem=pics.get("avatar"), circle=True,
+             card=pics.get("namecard"), art=pics.get(favorite), art_w=270, accent=accent, size=230, focus=FACE,
+             badge=cards.asset(f"ow_endorsement_{p.endorsement}"), note="최신 기록이 아닐 수 있음" if p.stale else "")
+    if ranks_only:
+        roles = [r for r in ROLES if r != "open" or "open" in p.ranks]
+        w = (c.w - 2 * X - (len(roles) - 1) * GAP) / len(roles)
+        for i, role in enumerate(roles):
+            _rank_box(c, role, p.ranks.get(role), X + i * (w + GAP), BODY, w, 100)
+        c.panel((X, BODY + 108, c.w - X, BODY + 208), accent, 0.14)
+        c.text((c.w / 2, BODY + 158), "경쟁전 기록이 없음", 30, True, INK, "mm")
+        return c.png(c.footer(FOOTER, BODY + 208))
+    if not t["games"]:
+        return c.png(c.footer(FOOTER, c.empty("기록 없음", none) - X))
+    if tab == "season":
+        return c.png(c.footer(FOOTER, _season_page(c, p, pics)))
+    y = c.record(title, t["wins"], _losses(t), f"KDA {_kda(t)}", f"{t['games']:,}판", games=t["games"], note=f"플레이 {clock(t['seconds'])}", accent=accent)
+    if tab == "all":
+        _all_page(c, p, y, pics, name_of)
+    elif tab == "comp":
+        _comp_page(c, p, y, season, t, heroes, pics, name_of)
+    else:
+        _quick_page(c, p, y, pics, name_of)
     return c.png(c.footer(FOOTER))

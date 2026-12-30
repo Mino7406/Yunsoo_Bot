@@ -8,8 +8,9 @@ import re
 import discord
 
 from bot.er.intent import JEONJEOK, ErPlayer, ErRequest
-from bot.games import card as card_mod, steam, steambook
+from bot.games import card as card_mod, steam
 from bot.games.accounts import WARFRAME_KEYS, Teaching
+from bot.names import HANGING, find as find_name, join_titles
 from bot.responder import Outcome
 
 log = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ _CODE = re.compile(r"[0-9A-Fa-f]{24}")
 _VERB = re.compile(r"좀?(?:보여|알려|띄워|찾아|뽑아|꺼내|가져와|검색|조회|확인|까봐|봐줘|봐봐|보자|보고\s?싶|볼래|ㄱ)\S{0,8}")
 _FILLER = re.compile(r"좀|한번|한\s?번|빨리|얼른|게임|메뉴|창|것|거|걸|을|를|이|도|나와|줘|주셈|윤수봇\S{0,1}|엄윤수\S{0,1}|야|저기|ㅇㅇ|[ㅋㅎㅠㅜ]+")
 _MINE = re.compile(r"(?:내|제|나|저|나의|저의|본인)(?:꺼|거|것)?")
-_REAL = re.compile(r"(?:니|네|너|너의|우윤수|윤수|윤수씨|진짜윤수|본체)(?:꺼|거|것|의)?")
+_REAL = re.compile(rf"(?:니|네|너|너의|본체)(?:꺼|거|것|의)?|(?:진짜|본체|우)?윤수{HANGING}")
 _NOT_ASKING = re.compile(r"수\s?있|가능|할까|말고|왜|하지\s?마|않|못|안\s")
 
 
@@ -44,15 +45,14 @@ def parse_ask(text: str, speaker: tuple[int, str], roster: dict[str, int], names
     if not re.search(JEONJEOK, text) or len(text) > 40 or _NOT_ASKING.search(text):
         return None
     who, asked = None, addressed
-    for word in re.split(r"[\s,.!~?;]+", re.sub(rf"(?:{JEONJEOK})(?:을|를|이|도)?(?![가-힣]*적)", " ", text)):
+    for word in re.split(r"[\s,.!~?;]+", join_titles(re.sub(rf"(?:{JEONJEOK})(?:을|를|이|도)?(?![가-힣]*적)", " ", text), roster)):
         if not word or _FILLER.fullmatch(word):
             continue
         if _VERB.fullmatch(word):
             asked = True
             continue
-        bare = re.sub(r"(?:꺼|거|것)$", "", word)
-        pid = next((roster[f] for f in steambook.forms(bare) if f in roster), None)
-        found = speaker if _MINE.fullmatch(word) else (pid, names.get(pid, bare)) if pid is not None else real if _REAL.fullmatch(word) else None
+        name = find_name(word, roster)
+        found = speaker if _MINE.fullmatch(word) else (roster[name], names.get(roster[name], name)) if name else real if _REAL.fullmatch(word) else None
         if found is None or who not in (None, found):
             return None
         who = found
@@ -88,9 +88,7 @@ def on_file(bot, person: tuple[int, str]) -> dict[str, tuple[str, str]]:
 
 def friends(bot) -> list[tuple[int, str]]:
     """Everyone with something on file, by name."""
-    names = {pid: bot.data.people.name_for(pid, token) for token, pid in bot.data.people.id_map().items()}
-    for p in bot.er_players.players() if bot.er_players else []:
-        names.setdefault(p.discord_id, p.name)
+    names = bot.known_people()[1]
     return sorted(((pid, name) for pid, name in names.items() if on_file(bot, (pid, name))), key=lambda p: p[1])
 
 

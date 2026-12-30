@@ -1,0 +1,138 @@
+"""Is a message nothing but "show me that record": "가람이 오버워치 보여줘", "롤 솔랭 띄워줘", "메이플 전적 지우꺼 좀 보여줘"? At most one game, at
+most one person, a word of asking and nothing else. Then it is plain what is wanted, with the word 전적 or without it, and neither the
+patterns nor the model have to guess. One word more ("롤 패치 보여줘") and it is left to the other answers."""
+import re
+from dataclasses import dataclass
+
+from bot.er.intent import JEONJEOK
+from bot.games.accounts import _RIOT_ID, _SELF
+from bot.names import HANGING, find as find_name, join_titles
+from bot.trigger import is_invocation, strip_invocation
+
+_GAMES = (("warframe_mobile", r"모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일"),
+          ("warframe_pc", r"(?:[Pp][Cc]|피씨)\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?(?:[Pp][Cc]|피씨)"),
+          ("warframe", r"워프레임|레후레임|워프|와프"), ("lol", r"리그\s?오브\s?레전드|롤"), ("valorant", r"발로란트|발로"),
+          ("overwatch", r"오버워치|옵치"), ("maple", r"메이플스토리|메이플"), ("steam", r"스팀|[Ss]team"),
+          ("er", r"이터널\s?리턴|이터리|터널턴|이터|이리"))
+# the modes a record has a page of its own for (the tabs under it); what else is said of Eternal Return is read in er/intent.py
+_TABS = {"lol": (("solo", r"솔랭|솔로\s?랭크?|솔큐"), ("flex", r"자랭|자유\s?랭크?"), ("aram", r"칼바람|칼바|무작위\s?총력전"), ("arena", r"아레나"), ("normal", r"일반(?:\s?게임|겜)?|노말|노멀")),
+         "valorant": (("comp", r"경쟁전?|랭크"), ("tdm", r"팀\s?데스\s?매치|팀\s?데매|팀뎃"), ("dm", r"데스\s?매치|데매"), ("spike", r"스파이크(?:\s?돌격)?"),
+                      ("swift", r"신속(?:\s?플레이)?"), ("unrated", r"일반전?")),
+         "overwatch": (("comp", r"경쟁전?|랭크"), ("quick", r"빠른\s?대전|빠대"), ("season", r"시즌(?:별)?")),
+         "er": (("cobalt", r"코발트"), ("normal", r"일반(?:\s?게임|겜)?|노말|노멀"),
+                ("", r"모스트|실험체|듀오|플탐|플레이\s?타임|시즌|승률|최근|오늘|어제|그제|그저께|평균\s?순위"))}
+_STAT = rf"(?:{JEONJEOK}|기록|프로필|정보|스탯|통계|성적|티어|랭크|점수|레벨|캐릭터|캐릭|닉네임|닉|계정|아이디)"
+_VERB = r"(?:보여|띄워|뽑아|꺼내|가져와|까봐|알려|찾아|검색|조회|확인|봐줘|봐봐)\S*"
+_SHOWS = re.compile(r"(?:보여|띄워|뽑아|꺼내|가져와|까봐)")                  # "윤수야 롤 보여줘" is a record, "윤수야 롤 알려줘" may be anything
+_NICK_VERB = r"뭐(?:임|야|냐|지|였|더라)\S*|뭔데\S*"                        # "가람이 롤 닉 뭐임"
+_AFTER = r"(?:이랑|랑|하고|을|를|이|가|은|는|의|도|만|꺼|거|좀)?"
+_FILLER = re.compile(r"좀|한번|빨리|얼른|지금|그냥|다시|또|제발|혹시|야|아|저기|근데|그럼|그리고|이제|이번엔|우리|윤수봇\S?|[ㅋㅎㅠㅜㅇ]+|ㄱ+")
+_NOT_ASKING = re.compile(r"수\s?있|가능|할까|될까|되나|말고|왜|하지\s?마|지\s?말|않|못|안\s|https?:|\n")
+MINE = re.compile(_SELF)
+REAL = re.compile(rf"(?:니|네|너|너의|본체)(?:꺼|거|것|의)?|(?:진짜|본체|우)?\s?윤수{HANGING}")
+_REAL_NAMED = rf"(?<![가-힣])(?:진짜|본체|우)?\s?윤수{HANGING}"               # "윤수씨 롤": him. In "윤수야", "윤수봇", "엄윤수" the bot is spoken to
+_ABOUT_REAL = re.compile(rf"(?:{_REAL_NAMED}|(?<![가-힣])(?:(?:니|네|너)(?:의|꺼|거|것|껀|건)?|[니네]가\s?쓰는))\s*"
+                         r"(?:워프레임|워프|와프|레후레임|롤|발로란트|발로|옵치|오버워치|메이플|배틀\s?태그|라이엇|스팀|이터널\s?리턴|이터리|터널턴|이리)")
+_REAL_RECORD = re.compile(rf"^\s*{_REAL_NAMED}\s*{JEONJEOK}")                 # "윤수씨 전적 보여줘"
+MAX_CHARS = 45
+
+
+@dataclass(frozen=True)
+class Ask:
+    game: str           # "" when only records were asked for ("길동이 전적 보여줘")
+    who: str            # the person or the nickname as it was said, "" when nobody was named
+    tab: str            # the mode named with it, "" for all of them
+    worded: bool        # 전적 or the like was said
+    shows: bool         # "보여줘" and the like, not "알려줘"
+    spelled: str        # the message with the word 전적 in it
+
+
+def about_real(text: str) -> bool:
+    """Is it the real 우윤수's record that is asked for ("니 롤 전적", "윤수씨 옵치", "우윤수 전적")? The 윤수 of "하이 윤수" is the bot."""
+    text = strip_invocation(text) if is_invocation(text) else text
+    return bool(_ABOUT_REAL.search(text) or _REAL_RECORD.match(text))
+
+
+def whose(word: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], real: tuple[int, str] | None = None) -> tuple[int, str] | None:
+    """The person a word of a request stands for: the one speaking ("내꺼"), somebody known, or the real 윤수 ("니", "윤수씨")."""
+    if MINE.fullmatch(word):
+        return speaker
+    name = find_name(word, roster)
+    if name:
+        return roster[name], names.get(roster[name], name)
+    return real if real and REAL.fullmatch(word) else None
+
+
+def people(ask: Ask, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str],
+           real: tuple[int, str] | None = None) -> tuple[list[tuple[int, str]], list[str]]:
+    """(the people it is about, the words in it that stand for nobody known): ([], []) when it names nobody."""
+    known, strangers = [], []
+    for word in [] if "#" in ask.who else ask.who.split():
+        person = whose(word, speaker, roster, names, real)
+        if person is None:
+            strangers.append(word)
+        elif person not in known:
+            known.append(person)
+    return known, strangers
+
+
+def _game_word(game: str, rx: str) -> re.Pattern:
+    """The word for the game where it stands by itself, or with the words of a request glued to it ("롤전적보여줘")."""
+    tabs = "|".join(t for _, t in _TABS.get(game, ())) or r"(?!)"
+    return re.compile(rf"(?<![가-힣A-Za-z0-9#])(?:{rx})(?=$|[^가-힣A-Za-z0-9]|{_AFTER}(?:$|\s)|좀|{_STAT}|{_VERB}|{tabs})")
+
+
+_WORDS = [(game, _game_word(game, rx)) for game, rx in _GAMES]
+_ANY_GAME = "|".join(rx for _, rx in _GAMES)
+_GLUED = re.compile(rf"(?<!\S)([가-힣A-Za-z0-9_]+?)((?:{_ANY_GAME})\S*)")
+
+
+def parse(text: str, known=()) -> Ask | None:
+    """What a message asks for, None if it says anything besides that. known: names the bot knows, to read "가람 씨" and "가람롤" right."""
+    text = join_titles(text.strip(), known)
+    if len(text) > MAX_CHARS or _NOT_ASKING.search(text):
+        return None
+    text = _GLUED.sub(lambda m: f"{m.group(1)} {m.group(2)}" if MINE.fullmatch(m.group(1)) or REAL.fullmatch(m.group(1)) or find_name(m.group(1), known)
+                      else m.group(0), text)
+    game, at, end = "", 0, 0
+    for key, rx in _WORDS:
+        m = rx.search(text)
+        if m and not (game and at <= m.start() < end):              # "모바일 워프" is not also "워프"
+            if game or rx.search(text, m.end()):
+                return None                                         # two games, or one named twice: more than a plain request
+            game, at, end = key, m.start(), m.end()
+    if game:
+        after = re.match(rf"{_AFTER}(?=\s|$)", text[end:]).group(0) if re.match(rf"{_AFTER}(?=\s|$)", text[end:]) else ""
+        pieces = [text[:at], text[end + len(after):]]
+        spelled = f"{text[:end]}{after} 전적 {text[end + len(after):].lstrip()}".strip()
+    else:
+        pieces, spelled = [text], text
+    tabs = _TABS.get(game, ())
+    parts = rf"(?:{'|'.join(rx for _, rx in tabs)}|{_STAT})" if tabs else _STAT
+    known_words = re.compile(rf"(?P<parts>(?:{parts}{_AFTER})*)(?P<verb>{_VERB}|{_NICK_VERB})?")
+    said, verb, left = "", "", []
+    for piece in pieces:
+        rest = []
+        piece = re.sub(rf"(?<!\S)(?:{'|'.join(rx for _, rx in tabs)})(?!\S)", lambda m: re.sub(r"\s", "", m.group(0)), piece) if tabs else piece
+        for word in re.split(r"[\s,.!~?;]+", piece):
+            m = known_words.fullmatch(word)
+            if not word or _FILLER.fullmatch(word):
+                continue
+            if m is None:
+                rest.append(word)
+                continue
+            said, verb = f"{said} {m.group('parts')}", verb or m.group("verb") or ""
+        left.append(rest)
+    if all(left) and len(left) > 1:
+        return None                                                 # words on both sides of the game
+    who = " ".join(sum(left, []))
+    worded = bool(re.search(_STAT, said))
+    if not verb or (re.fullmatch(_NICK_VERB, verb) and not worded) or not (game or re.search(JEONJEOK, said)):
+        return None
+    if "#" in who:
+        if not re.fullmatch(_RIOT_ID, who):
+            return None
+    elif len(who.split()) > 2:
+        return None
+    tab = next((t for t, rx in tabs if re.search(rx, said)), "")
+    return Ask(game, who, tab, worded, bool(_SHOWS.match(verb)), text if worded else spelled)

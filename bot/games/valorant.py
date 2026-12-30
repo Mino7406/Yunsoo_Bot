@@ -1,5 +1,5 @@
-"""A VALORANT player from the HenrikDev API (needs HENRIK_API_KEY): the rank, the player card they wear, the last 20 games of any
-mode and what they add up to, drawn as one card. Names and pictures come from valorant-api.com. Every failure is a ProfileError."""
+"""A VALORANT player from the HenrikDev API (needs HENRIK_API_KEY): the rank, the player card they wear, the last 20 games (of any
+mode, or of one) and what they add up to, drawn as one card. Names and pictures come from valorant-api.com. Every failure is a ProfileError."""
 import json
 import re
 import time
@@ -16,7 +16,7 @@ from bot.games.wfprofile import ProfileError
 
 API, TABLES = "https://api.henrikdev.xyz/valorant", "https://valorant-api.com/v1"
 REGIONS = ("kr", "ap")
-GAMES, SHOWN = 20, 5
+GAMES, SHOWN, ASKED = 20, 5, 100              # games in the numbers, in the list, asked for (a mode's 20 are picked out of these)
 FOOTER = "Riot Games가 보증하지 않음 · 데이터: HenrikDev API"
 TIERS = {"iron": "아이언", "bronze": "브론즈", "silver": "실버", "gold": "골드", "platinum": "플래티넘", "diamond": "다이아몬드", "ascendant": "초월자",
          "immortal": "불멸", "radiant": "레디언트", "unrated": "언랭크", "unranked": "언랭크"}
@@ -24,6 +24,7 @@ TIERS = {"iron": "아이언", "bronze": "브론즈", "silver": "실버", "gold":
 MODES = {"Competitive": ("경쟁전", True), "Unrated": ("일반전", True), "Swiftplay": ("신속 플레이", True), "Spike Rush": ("스파이크 돌격", True),
          "Premier": ("프리미어", True), "Custom Game": ("사용자 지정", True), "All Random One Site": ("랜덤 원 사이트", True), "Deathmatch": ("데스매치", False),
          "Team Deathmatch": ("팀 데스매치", False), "Escalation": ("에스컬레이션", False), "Replication": ("복제", False), "Snowball Fight": ("눈싸움", False)}
+TABS = {"all": "전체", "comp": "경쟁전", "unrated": "일반전", "swift": "신속 플레이", "spike": "스파이크 돌격", "tdm": "팀 데스매치", "dm": "데스매치"}
 RESULTS = {"win": "승리", "loss": "패배", "draw": "무승부"}
 _cache = Cache()
 
@@ -134,7 +135,7 @@ def fetch(name: str, tag: str, key: str, get=http_text) -> Player:
         n, t = urllib.parse.quote(name, safe=""), urllib.parse.quote(tag, safe="")
         with ThreadPoolExecutor(max_workers=3) as pool:
             rank = pool.submit(_regions, f"v3/mmr/{{}}/pc/{n}/{t}", key, get, parse_rank)
-            games = pool.submit(_regions, f"v1/stored-matches/{{}}/{n}/{t}?size={GAMES}", key, get, parse_games)
+            games = pool.submit(_regions, f"v1/stored-matches/{{}}/{n}/{t}?size={ASKED}", key, get, parse_games)
             worn = pool.submit(_card, n, t, key, get)
             p = rank.result()
             try:
@@ -185,8 +186,8 @@ def summarize(games: list[dict]) -> dict:
                              key=lambda x: (-x[2], -x[3]))[:3]}
 
 
-def card(p: Player, get=http_text, now: float | None = None) -> bytes:
-    games, now = p.games[:GAMES], now or time.time()
+def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -> bytes:
+    games, now = [g for g in p.games if tab == "all" or g["mode"] == TABS[tab]][:GAMES], now or time.time()
     s, t = summarize(games), _tables(get)
     none = ("", None, None)
     top = s["agents"][0][0] if s["agents"] else ""
@@ -213,8 +214,8 @@ def card(p: Player, get=http_text, now: float | None = None) -> bytes:
     c.header(p.name, line=rank, detail=f"최고 {tier_ko(p.peak)}" if p.peak else "경쟁전", emblem=pics.get("tier"), card=pics.get("card"), card_w=424,
              art=pics.get("hero"), art_w=360, accent=accent, size=500, focus=head_of(pics.get("hero")))
     if not games:
-        return c.png(c.footer(FOOTER, c.empty("기록 없음", "최근 경기 기록이 없음") - X))
-    c.record(f"전체 최근 {s['n']}판", s["wins"], s["losses"], f"K/D {s['kd']}", " / ".join(f"{v:.1f}" for v in s["avg"]), [g["result"] for g in games],
+        return c.png(c.footer(FOOTER, c.empty("기록 없음", "최근 경기 기록이 없음" if tab == "all" else f"최근에 {TABS[tab]} 한 기록이 없음") - X))
+    c.record(f"{TABS[tab]} 최근 {s['n']}판", s["wins"], s["losses"], f"K/D {s['kd']}", " / ".join(f"{v:.1f}" for v in s["avg"]), [g["result"] for g in games],
              games=s["n"], accent="#ff8791")
     c.most([(pics.get(f"agent{a}"), agent_name(a, en), n, f"K/D {kd}", w / n, {"focus": (0.5, 0.45)}) for a, en, n, w, kd in s["agents"]])
     c.facts([("ACS", number(s["acs"])), ("ADR", number(s["adr"])), ("헤드샷", pct(s["hs"]))])

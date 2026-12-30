@@ -108,9 +108,9 @@ def test_pokemon_sample_request_is_a_game_question():
 
 
 def test_you_addressed_to_the_bot_means_the_real_yunsoo_account():
-    from bot.main import _ABOUT_REAL
-    assert _ABOUT_REAL.search("니 롤 닉 뭐임") and _ABOUT_REAL.search("너 발로 전적 보여줘")
-    assert not _ABOUT_REAL.search("내 롤 닉 뭐임")
+    from bot.games.asking import about_real
+    assert about_real("니 롤 닉 뭐임") and about_real("너 발로 전적 보여줘")
+    assert not about_real("내 롤 닉 뭐임")
 
 
 def test_persona_rules_spell_out_who_na_and_ni_mean():

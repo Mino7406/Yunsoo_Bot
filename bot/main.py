@@ -47,9 +47,10 @@ from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot import webread
-from bot.games import accounts as accounts_mod, cards, gameprofiles, intent, recordmenu, steambook, wfprofile
+from bot.games import accounts as accounts_mod, asking, cards, gameprofiles, intent, newcomers, recordmenu, recordtabs, steambook, wfprofile
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, platform_key, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, parse_pending_answer
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings
+from bot.names import find as find_name, guest_id, join_titles, newcomer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request, game_in
 from bot import factlearn
 from bot import memes as memes_mod
@@ -62,7 +63,7 @@ from bot.games.card import coupon_card, notice_card
 from bot.games.notices import PATCH, CyphersFeed, DnfFeed, EndfieldFeed, EternalReturnFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, WutheringFeed, ZenlessFeed
 from bot.games.others import MapleStory, Overwatch, Warframe
 from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
-from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayers, ErRequest, detect_er_request
+from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayer, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
 from bot.er.render import RenderError
 from bot.er.official import OfficialClient
@@ -82,10 +83,7 @@ TYPING_BEFORE_FIRST_S = 0.8  # short '입력 중...' right before the first line
 MAX_CAPTIONS = 3  # images described per message
 STATUS_TEXT = "우윤수 보고 배우는 중...📖"
 GAME_POLL_S = 600     # patch-note lists of the other games: they change every week or two, no need to hurry
-ACCOUNT_ASK_S = 180   # how long "롤 닉 뭐임?" waits for the answer
-ACCOUNT_ASK_FOR_OTHER_S = 900   # when the question goes to someone else (he may be away a few minutes)
-ACCOUNT_REASK_S = 3600          # the same person is not asked for the same account more than once an hour
-_ABOUT_REAL = re.compile(r"(?<![가-힣])(?:(?:진짜|본체|우)?\s?윤수(?:의|는|가|이|도)?|니|네|너|너의|니가\s?쓰는|네가\s?쓰는)\s*(?:워프레임|워프|와프|레후레임|롤|발로란트|발로|옵치|오버워치|메이플|배틀\s?태그|라이엇)")
+ACCOUNT_ASK_S = newcomers.ASK_S
 GAME_NAMES = {"lol": "롤", "valorant": "발로란트", "overwatch": "오버워치", "warframe": "워프레임", "maple": "메이플스토리",
               "zzz": "젠레스 존 제로", "wuwa": "명조"}
 COUPON_POLL_S = 30    # official boards: a new coupon should reach the server before most players see it
@@ -213,7 +211,7 @@ def answered_author(history: list[ChatLine], reply_to_id: int | None) -> int | N
     return (target.author_id or None) if target is not None else None
 
 
-def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
+def needs_own_turn(lines: list[ChatLine], er_players, known: dict[str, int] | None = None) -> bool:
     """Messages that arrived while a reply was being written. Most can just be folded into that reply, but a
     stats request, a game question or a "get lost" needs its own proper turn, or it would be answered as plain chat."""
     for l in lines:
@@ -224,8 +222,12 @@ def needs_own_turn(lines: list[ChatLine], er_players) -> bool:
             return True
         if er_players is not None and detect_er_request(l.text, l.author_id, er_players) is not None:
             return True
-        if recordmenu.parse_ask(strip_invocation(l.text), (l.author_id, l.author), er_players.people_ids() if er_players else {}, {}, (0, ""), l.to_bot):
+        text, me = strip_invocation(l.text), (l.author_id, l.author)
+        if recordmenu.parse_ask(text, me, known or {}, {}, (0, ""), l.to_bot):
             return True
+        ask = asking.parse(text, known or {})
+        if ask is not None and ask.game and (ask.worded or ask.who and not asking.people(ask, me, known or {}, {}, (0, ""))[1]):
+            return True      # "가람이 롤 보여줘"
     return False
 
 
@@ -338,7 +340,9 @@ class YunsooBot(discord.Client):
         self.accounts: GameAccounts | None = None           # "내 배틀태그는 ~야" -> who plays under which account
         self._acct_history: list[ChatLine] = []
         self._card_facts: list[str] = []                    # what the stats cards just drawn said, for the verdict under them
-        self._acct_pending: dict[tuple[int, int], tuple] = {}  # (channel, person) -> (game, asked at, how long): their next words are the nickname
+        self._acct_pending: dict[tuple[int, int], newcomers.Asked] = {}  # (channel, person) -> what they were asked: their next words are the nickname
+        self._guests: dict[str, int] = {}                   # somebody the bot has not heard of, named in the messages it is answering now
+        self._er_nicks: dict[int, ErPlayer | None] = {}     # message -> the player it names who is nobody in here (None: the game has none)
         self._last_taught: dict[tuple[int, int], tuple] = {}   # (channel, speaker) -> (person id, game, account, when): what the bot just learned, a "아니야" undoes it
         self._acct_confirm: dict[tuple[int, int], tuple] = {}  # (channel, speaker) -> (Teaching, when): a name the model was only fairly sure of, waiting for "응"
         self._acct_asked: dict[tuple[int, str], float] = {}    # (person, game) -> when they were last asked on someone's behalf
@@ -348,6 +352,7 @@ class YunsooBot(discord.Client):
         self.tree.add_command(self._settings_command())
         try:  # the bot's own emojis are the games' card thumbnails (names are matched loosely; see card.EMOJI_WORDS)
             emojis = await self.fetch_application_emojis()
+            emojis = await recordtabs.load_icons(self, emojis)
             card_mod.THUMBNAILS.update(card_mod.thumbnails_from_emojis(emojis))
             card_mod.EMOJIS.update({game: str(e) for game, e in card_mod.emojis_by_game(emojis).items()})
             log.info("card thumbnails: %s (bot emojis: %s)", sorted(card_mod.THUMBNAILS), [e.name for e in emojis])
@@ -1032,6 +1037,11 @@ class YunsooBot(discord.Client):
         except Exception:
             log.warning("ambient reaction failed", exc_info=True)
 
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        """The buttons under a record: they carry what they show in their id, so those under old messages work after a restart too."""
+        if interaction.type is discord.InteractionType.component and recordtabs.is_tab(interaction):
+            await recordtabs.press(self, interaction)
+
     async def _greet(self, message) -> None:
         """Bare '하이 윤수': show '입력 중...' for a moment, then a canned 윤수 reaction. No history fetch, no LLM."""
         try:
@@ -1100,7 +1110,10 @@ class YunsooBot(discord.Client):
             return sent  # stopped while this answer was being written: it is dropped
         files = getattr(outcome, "files", None)
         for name, data in files or []:          # one message each: Discord squeezes pictures that share a message into small tiles
-            await channel.send(file=discord.File(io.BytesIO(data), filename=name))
+            if isinstance(data, gameprofiles.Page):
+                await recordtabs.post(channel, data)
+            else:
+                await channel.send(file=discord.File(io.BytesIO(data), filename=name))
         usable = self._usable_emoji_ids()
         texts = [t for t in (strip_unusable_emojis(house_style(m), usable) for m in outcome.messages) if t]
         target = channel.get_partial_message(outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else None
@@ -1365,14 +1378,23 @@ class YunsooBot(discord.Client):
         people = getattr(self.data, "people", None)
         if self.accounts is None or people is None or not self.data.settings.get("stats_enabled", True):
             return None
-        roster, real = people.id_map(), self.cfg.target_user_id
-        names = {pid: people.name_for(pid, n) for n, pid in roster.items()}
+        roster, names = self.known_people()
+        real = self.real_person()
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            person = recordmenu.parse_ask(strip_invocation(line.text), (line.author_id, people.name_for(line.author_id, line.author)), roster, names,
-                                          (real, people.name_for(real, "우윤수")) if real else None, line.to_bot or line_called(line))
+            me = (line.author_id, people.name_for(line.author_id, line.author))
+            person = recordmenu.parse_ask(strip_invocation(line.text), me, roster, names, real, line.to_bot or line_called(line))
             if person is not None:
-                return person, line
+                return (real if person == me and real and asking.about_real(line.text) else person), line      # "윤수씨 전적 보여줘"
         return None
+
+    def known_people(self) -> tuple[dict[str, int], dict[int, str]]:
+        """(what people are called -> id, id -> name) of everyone the bot can be asked about."""
+        return newcomers.known(self)
+
+    def real_person(self) -> tuple[int, str] | None:
+        """The real 우윤수, whom the bot imitates: (id, name)."""
+        real = self.cfg.target_user_id
+        return (real, self.data.people.name_for(real, "우윤수")) if real else None
 
     async def _open_menu(self, channel, person, line: ChatLine, history: list[ChatLine]) -> None:
         if self.paused:
@@ -1391,6 +1413,9 @@ class YunsooBot(discord.Client):
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
             req = detect_er_request(line.text, line.author_id, self.er_players, context_game=self._game_chat(history, channel_id),
                                     context_targets=context_targets)
+            if req is not None and line.msg_id in self._er_nicks:      # "페이커 이리 전적": a player who is nobody in here
+                nick = self._er_nicks[line.msg_id]
+                req = ErRequest(req.view, [nick] if nick else [], day=req.day, unresolved=nick is None)
             if req is not None:
                 self._er_at[channel_id] = time.time()
                 if req.targets:
@@ -1592,34 +1617,24 @@ class YunsooBot(discord.Client):
         if not self.data.settings.get("stats_enabled", True):
             return None  # 전적 검색 is off in /설정
         people = self.data.people
-        roster = people.id_map()
-        names = {pid: people.name_for(pid, n) for n, pid in roster.items()}
+        roster, names = self.known_people()
+        real = self.real_person()
         self._card_facts, self._acct_history = [], history
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
             speaker = (line.author_id, people.name_for(line.author_id, line.author))
-            text = strip_invocation(line.text)
-            pend = self._acct_pending.get((channel_id, line.author_id))
-            if pend and time.time() - pend[1] > (pend[2] if len(pend) > 2 else ACCOUNT_ASK_S):
-                self._acct_pending.pop((channel_id, line.author_id), None)
-                pend = None
-            if pend and str(pend[0]).startswith("wfid:"):  # the answer to "워프 코드 알려주셈": a 24-character code
-                _, pkey, pkind = (str(pend[0]).split(":") + ["warframe", "summary"])[:3]
-                code = detect_wf_code(text, speaker, roster, names, pending_key=pkey)
+            text = join_titles(strip_invocation(line.text), roster)
+            ask = asking.parse(text, roster)
+            pend = newcomers.pending(self, channel_id, line.author_id)
+            if pend and pend.game.startswith("wfid:"):  # the answer to "워프 코드 알려주셈": a 24-character code
+                _, pkey, pkind = pend.game.split(":")
+                code = detect_wf_code(text, pend.about or speaker, roster, names, pending_key=pkey)
                 if code is not None:
                     self._acct_pending.pop((channel_id, line.author_id), None)
                     return await self._wf_save_and_show(code, pkind)
-            if pend and not str(pend[0]).startswith("wfid:"):  # the answer to "롤 닉 뭐임"
-                # the bot just asked the speaker: one short word ("오교곳") is the nick. Asked on someone's behalf (a friend pinged
-                # about a lookup he never requested) a bare word is just chat ("진정" = calm down), so it takes the wording ("내 닉은 ○○")
-                acc = parse_pending_answer(text, bare_ok=len(pend) < 3 or pend[2] <= ACCOUNT_ASK_S)
-                if acc:
-                    self._acct_pending.pop((channel_id, line.author_id), None)
-                    await asyncio.to_thread(self.accounts.learn, Teaching(speaker[0], speaker[1], platform_key(pend[0], text), acc))
-                    log.info("account learned after asking: %s %s", speaker[1], pend[0])
-                    self._last_taught[(channel_id, line.author_id)] = (speaker[0], platform_key(pend[0], text), acc, time.time())
-                    shown, pics = await self._show_account(speaker[1], platform_key(pend[0], text), acc)
-                    verdict = await self._verdict(history, f"{speaker[1]}의 {ACCOUNT_LABELS.get(platform_key(pend[0], text), pend[0])} 전적", pics)
-                    return Outcome([self._rng.choice(("ㅇㅋ 외웠음", "알겠음 외움")), *shown, *verdict], None, False, files=pics)
+            elif pend and ask is None:                  # the answer to "롤 닉 뭐임"
+                answered = await newcomers.answer(self, pend, text, speaker, channel_id, history)
+                if answered is not None:
+                    return answered
             # "가람 스팀 보여줘" is settled here, without the model: it has to be quick and must not ask for a link
             steam_out, steam_query = await self._steam_flow(text, line.text, speaker, roster, names, history)
             if steam_out is not None:
@@ -1631,9 +1646,8 @@ class YunsooBot(discord.Client):
                 return await self._wf_save_and_show(wf_code, ask.kind if ask else "summary")
             wf_req = detect_wf_stats(text, speaker, roster, names, chat_is_warframe=self._chat_is_warframe(history))
             if wf_req is not None:
-                real = self.cfg.target_user_id
-                if real and _ABOUT_REAL.search(line.text):  # "니 워프 전적": the real 우윤수's own account
-                    wf_req = type(wf_req)([(real, names.get(real) or people.name_for(real, "우윤수"))], wf_req.key, wf_req.kind)
+                if real and asking.about_real(line.text):  # "니 워프 전적": the real 우윤수's own account
+                    wf_req = type(wf_req)([real], wf_req.key, wf_req.kind)
                 return await self._wf_stats(wf_req, channel_id, line.author_id)
             learned_lines: list[str] = []
             qtext = text
@@ -1648,8 +1662,12 @@ class YunsooBot(discord.Client):
             last = self._last_taught.get((channel_id, line.author_id))
             last = last if last and time.time() - last[3] < ACCOUNT_ASK_S else None
             chat_game = "maple" if any("메이플" in l.text for l in history[-8:]) else None   # "내 캐릭터는 ○○이야" in a chat about MapleStory
-            plan = await self._account_plan(text, speaker, roster, names, history, last) if steam_query is None else None
-            if plan is None:   # the model could not be asked: the old pattern detection
+            plain = self._plain_query(ask, speaker, roster, names, real)      # nothing but "가람이 롤 보여줘": no need to ask the model
+            plan = await self._account_plan(text, speaker, roster, names, history, last) if steam_query is None and plain is None else None
+            if plain is not None:
+                denials, teachings, unsure = [], [], []
+                find_query = lambda qt, allow_nick: plain
+            elif plan is None:   # the model could not be asked: the old pattern detection
                 denials = detect_denials(text, speaker, roster, names, self.accounts.accounts, last)
                 teachings = detect_teachings(text, speaker, roster, names, chat_game)
                 unsure: list[Teaching] = []
@@ -1670,6 +1688,7 @@ class YunsooBot(discord.Client):
                     word = "외웠음" if changed else "알고 있음"
                     learned_lines.append(f"ㅇㅋ {teaching.person_name} {ACCOUNT_LABELS.get(teaching.game, teaching.game)} {teaching.account} {word}")
                     self._last_taught[(channel_id, line.author_id)] = (teaching.person_id, teaching.game, teaching.account, time.time())
+                    newcomers.settle(self, teaching.person_id, teaching.game)
                     if changed and teaching.game == "maple":
                         note = await asyncio.to_thread(self._maple_unseen_note, teaching.account)
                         if note:
@@ -1683,12 +1702,15 @@ class YunsooBot(discord.Client):
             if learned_lines and find_query(qtext, False) is None:
                 return Outcome(learned_lines, None, False)
             query = steam_query or find_query(qtext, not learned_lines)   # (a name just taught is not also a lookup)
-            real = self.cfg.target_user_id
-            if query is not None and real and _ABOUT_REAL.search(line.text):
+            page = (ask.tab,) if plain is not None and ask.tab else ()        # "가람이 롤 솔랭 보여줘"
+            if query is not None and real and asking.about_real(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
-                query = Query([(real, names.get(real) or people.name_for(real, "우윤수"))], query.game)
+                query = Query([real], query.game)
             if query is not None and query.nick:   # "오교굣 메이플 전적 보여줘" / a Steam link: the name is said outright, no need to know whose it is
-                shown, pics = await self._show_account(query.nick, query.game, query.nick)
+                shown, pics = await self._show_account(query.nick, query.game, query.nick, *page)
+                name = newcomer(query.nick, roster) if query.game == "maple" and not pics and gameprofiles.refused(shown) else None
+                if name:                           # no such character: then it is the name of somebody ("홍길동 메이플 보여줘")
+                    return Outcome([*learned_lines, *newcomers.ask(self, (guest_id(name), name), "maple", speaker, channel_id)], None, False)
                 verdict = await self._verdict(history, f"{query.nick}의 {ACCOUNT_LABELS.get(query.game, '게임')} 기록", pics)
                 return Outcome([*learned_lines, *shown, *verdict], None, False, files=pics)
             if query is not None:
@@ -1706,33 +1728,31 @@ class YunsooBot(discord.Client):
                     shown = False
                     for g in games:
                         if g in accs:
-                            lines, files = await self._show_account(pname, g, accs[g])
+                            lines, files = await self._show_account(pname, query.game if g == "riot" and query.game else g, accs[g], *page)
                             out += lines
                             pics += [(f"{len(pics)}_{n}", b) for n, b in files]
                             shown = True
-                    if not shown:
-                        if pid == speaker[0] and query.game:
-                            self._acct_pending[(channel_id, line.author_id)] = (query.game, time.time(), ACCOUNT_ASK_S)
-                            out.append(f"{ACCOUNT_LABELS.get(query.game, query.game)} 닉 뭐임")  # their next words are the answer
-                        elif query.game:
-                            label = ACCOUNT_LABELS.get(query.game, query.game)
-                            if time.time() - self._acct_asked.get((pid, query.game), 0.0) < ACCOUNT_REASK_S:
-                                out.append(f"{pname} {label} 닉은 아직 모름. 방금 본인한테 물어봤음 기다려보셈")
-                            else:
-                                # nobody knows it: ask the owner himself, and take his next words in this channel as the answer
-                                self._acct_asked[(pid, query.game)] = time.time()
-                                self._acct_pending[(channel_id, pid)] = (query.game, time.time(), ACCOUNT_ASK_FOR_OTHER_S)
-                                out.append(f"<@{pid}> {label} 닉 뭐임")
-                                out.append(f"친구가 궁금해함. '내 {label} 닉은 ○○' 하면 외움")
-                                log.info("asked %s for their %s account on behalf of %s", pname, query.game, speaker[1])
-                        else:
-                            out.append(f"{pname} 계정은 아직 하나도 모름. '내 배틀태그는 ~' 식으로 알려주면 외움")
+                    if not shown and query.game:
+                        out += newcomers.ask(self, (pid, pname), query.game, speaker, channel_id, *page)
+                    elif not shown:
+                        out.append(f"{pname} 계정은 아직 하나도 모름. '{'내' if pid == speaker[0] else pname} 배틀태그는 ~' 식으로 알려주면 외움")
                 out[:0] = learned_lines
                 if pics:
                     who = "·".join(n for _, n in query.people)
                     out += await self._verdict(history, f"{who}의 {ACCOUNT_LABELS.get(query.game, '게임') if query.game else '게임'} 전적", pics)
                 return Outcome(out, None, False, files=pics) if out else None
         return None
+
+    @staticmethod
+    def _plain_query(ask, speaker, roster, names, real) -> Query | None:
+        """What a message that is nothing but a request asks for, when the account of the game is a nickname ("가람이 롤 솔랭 보여줘",
+        "Foo#KR1 발로 전적 보여줘")."""
+        if ask is None or ask.game not in ("lol", "valorant", "overwatch", "maple"):
+            return None
+        if "#" in ask.who:
+            return Query([], ask.game, ask.who) if ask.game != "maple" else None
+        people, strangers = asking.people(ask, speaker, roster, names, real)
+        return None if strangers else Query(people[:3] or [speaker], ask.game)
 
     async def _steam_flow(self, text, said, speaker, roster, names, history) -> tuple[Outcome | None, Query | None]:
         """"가람 스팀 보여줘" needs no link: the name is looked up in the register and among the Steam nicknames of everyone's friends.
@@ -1744,14 +1764,11 @@ class YunsooBot(discord.Client):
         who = steambook.parse_ask(text)
         if who is None:
             return None, None
-        real = self.cfg.target_user_id
-        if real and re.fullmatch(r"(?:우|본체|진짜\s?)?윤수(?:이|의)?|니|네|너|너의", who) or (real and who == "내" and re.search(r"윤수\s*(?:의\s*)?스팀", said)):
-            person = (real, names.get(real) or self.data.people.name_for(real, "우윤수"))
-        elif who == "내":
-            person = speaker
+        real = self.real_person()
+        if real and (asking.REAL.fullmatch(who) or who == "내" and asking.about_real(said)):
+            person = real
         else:
-            pid = next((roster[f] for f in steambook.forms(who) if f in roster), None)
-            person = (pid, names.get(pid, who)) if pid is not None else None
+            person = speaker if who == "내" else asking.whose(who, speaker, roster, names)
         found = await asyncio.to_thread(self._steam_find, who, person)
         if found is None:
             return None, (Query([person], "steam") if person else None)
@@ -1760,7 +1777,7 @@ class YunsooBot(discord.Client):
 
     def _steam_known(self) -> list[str]:
         """Every Steam profile on file, whose friends lists are looked through for a nickname."""
-        return [a["steam"] for a in (self.accounts.accounts(pid) for pid in self.data.people.id_map().values()) if a.get("steam")]
+        return [a["steam"] for a in (self.accounts.accounts(pid) for pid, _ in self.accounts.people()) if a.get("steam")]
 
     def _steam_find(self, who: str, person: tuple[int, str] | None) -> tuple[str, str] | None:
         """(profile, name) of the one asked about: what they were registered under, else a Steam nickname, which for a friend may
@@ -1788,7 +1805,7 @@ class YunsooBot(discord.Client):
         saved, missing = [], []
         links_first = sorted(entries, key=lambda e: not e.is_link)                    # a nickname may be on the friends list of a link in the same message
         for e in links_first:
-            pid = next((speaker[0] if n == "내" else roster[f] for n in e.names for f in steambook.forms(n) if n == "내" or f in roster), None)
+            pid = next((speaker[0] if n == "내" else roster[find_name(n, roster)] for n in e.names if n == "내" or find_name(n, roster)), None)
             person = None if pid is None else speaker[1] if pid == speaker[0] else names.get(pid)
             called = list(dict.fromkeys([*([person] if person else []), *(n for n in e.names if n != "내")]))
             if not called and e.is_link and len(entries) == 1:
@@ -1832,18 +1849,23 @@ class YunsooBot(discord.Client):
         except Exception:
             return None
 
-    async def _show_account(self, name: str, game: str, account: str):
-        """A friend's game account as a stats card where there is data to draw (else the link and why): (lines, [(file name, png)])."""
-        def run():
-            cards.take_facts()
-            extra = ({"nexon_key": self.cfg.nexon_api_key} if game == "maple" and self.cfg.nexon_api_key
-                     else {"steam_key": self.cfg.steam_api_key} if game == "steam" and self.cfg.steam_api_key
-                     else {"riot_key": self.cfg.riot_api_key} if game in ("lol", "riot") and self.cfg.riot_api_key else {})
-            out = gameprofiles.show(name, game, account, self.cfg.henrik_api_key, **extra)
-            if out[1]:
-                self._card_facts += cards.take_facts()
-            return out
-        return await asyncio.to_thread(run)
+    def draw_account(self, name: str, game: str, account: str, tab: str = "all"):
+        """A game account as a stats card where there is data to draw (else the link and why): ((lines, [(file name, png)]), what the card
+        says). tab: the page of the card, see recordtabs.py. Takes a few seconds: run it in a thread."""
+        cards.take_facts()
+        extra = ({"nexon_key": self.cfg.nexon_api_key} if game == "maple" and self.cfg.nexon_api_key
+                 else {"steam_key": self.cfg.steam_api_key} if game == "steam" and self.cfg.steam_api_key
+                 else {"riot_key": self.cfg.riot_api_key} if game in ("lol", "riot") and self.cfg.riot_api_key else {})
+        if tab != "all":
+            extra["tab"] = tab
+        return gameprofiles.show(name, game, account, self.cfg.henrik_api_key, **extra), cards.take_facts()
+
+    async def _show_account(self, name: str, game: str, account: str, tab: str = "all"):
+        """draw_account, with what the card says kept for the verdict under it."""
+        out, facts = await asyncio.to_thread(self.draw_account, name, game, account, tab)
+        if out[1]:
+            self._card_facts += facts
+        return out
 
     async def _verdict(self, history: list[ChatLine], subject: str, pics) -> list[str]:
         """A one-line take on the stats card just posted (a card that came out, not a link or an error). Never raises."""
@@ -1914,9 +1936,11 @@ class YunsooBot(discord.Client):
                 keys = []
             if not keys:
                 label = ACCOUNT_LABELS.get(req.key, "워프")
-                self._acct_pending[(channel_id, pid)] = (f"wfid:{req.key}:{req.kind}", time.time(), ACCOUNT_ASK_FOR_OTHER_S if pid != author_id else ACCOUNT_ASK_S)
-                who = "" if pid == author_id else f"<@{pid}> "
-                out.append(f"{who}{label} 코드(24자리) 아직 모름. 알려주면 바로 뽑아줌 ('내 워프 코드는 ○○')")
+                here = pid > 0                      # somebody known by name only cannot be asked: the one who asks may have the code
+                self._acct_pending[(channel_id, pid if here else author_id)] = newcomers.Asked(
+                    f"wfid:{req.key}:{req.kind}", time.time(), newcomers.ASK_S if pid == author_id else newcomers.ASK_FOR_OTHER_S, None if here else (pid, pname))
+                who = "" if pid == author_id else f"<@{pid}> " if here else f"{pname} "
+                out.append(f"{who}{label} 코드(24자리) 아직 모름. 알려주면 바로 뽑아줌 ('{'내' if here else pname} 워프 코드는 ○○')")
                 out.append("코드는 warframe.com 로그인하고 warframe.com/api/user-data 들어가서 \"user_id\" 뒤 24자리만 복사하면 됨 (PC·모바일 둘 다 됨, 다른 정보는 올리지 마셈)")
                 continue
             for k in keys:
@@ -1962,6 +1986,8 @@ class YunsooBot(discord.Client):
     async def _answer_er(self, history: list[ChatLine], found, channel_id: int = 0) -> Outcome:
         """Look the player(s) up, post the cards, add 윤수's take. Anything that goes wrong is just a shrug."""
         req, line = found
+        if (req.ask_about is not None or req.needs_speaker_nick) and self.registrar is not None:
+            self._acct_pending.pop((channel_id, line.author_id), None)        # one question at a time
         if req.ask_about is not None and self.registrar is not None:
             self.registrar.ask(channel_id, line.author_id, req.view, about=req.ask_about)  # the next thing they say is that friend's nickname
             return self.responder.er_ask_nickname_of(req.ask_about[0])
@@ -1970,7 +1996,7 @@ class YunsooBot(discord.Client):
             return self.responder.er_ask_nickname()
         if req.unresolved or not req.targets:
             log.info("ER request without a known player: %s", line.text[:40])
-            return self.responder.er_refusal()
+            return self.responder.er_nick_unknown() if line.msg_id in self._er_nicks else self.responder.er_refusal()
         started = time.monotonic()
         loop = asyncio.get_running_loop()
         jobs = []                                   # (label, nickname, lookup task, future that fires when its facts are known)
@@ -2003,7 +2029,7 @@ class YunsooBot(discord.Client):
         files: list[tuple[str, bytes]] = []
         for label, nick, task, _ in jobs:
             try:
-                files += (await task).files
+                files += recordtabs.er_pages(await task)
             except (ErError, RenderError) as e:
                 log.warning("ER %s card for %s failed: %s", req.view, nick, e)
             except Exception:
@@ -2067,6 +2093,7 @@ class YunsooBot(discord.Client):
         new_texts = [l.text for l in history if l.new]
         if not new_texts:
             return
+        await newcomers.meet(self, history)
         self._know_accounts(history)
         before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
         question = self._info_question(" ".join(strip_invocation(t) for t in new_texts), before)
@@ -2176,8 +2203,8 @@ class YunsooBot(discord.Client):
                 # someone kept talking while the reply was being written: answer the latest state once,
                 # instead of sending a stale reply and then a second one right after
                 fresh = await self._history(channel, frozenset(batch + late), session.start_id)
-                if needs_own_turn([l for l in fresh if l.msg_id in late],
-                                  self.er_players if self.er_service is not None else None):
+                if needs_own_turn([l for l in fresh if l.msg_id in late], self.er_players if self.er_service is not None else None,
+                                  self.known_people()[0] if self.accounts is not None else None):
                     session.requeue(late)  # the next tick handles it properly: says bye, looks up stats, searches
                 else:
                     history = fresh
@@ -2249,7 +2276,8 @@ def main() -> None:
     if cfg.er_api_key:  # player records come from the official API; without a key the stat cards stay off
         official = OfficialClient(cfg.er_api_key)
         bot.er_service = ErService(official)
-        bot.er_watch = ErWatcher(official, bot.er_players.players, cfg.persona_dir / "er_watch.json",
+        bot.er_watch = ErWatcher(official, lambda: [p for p in bot.er_players.players() if p.discord_id > 0],   # only those who are in here
+                                 cfg.persona_dir / "er_watch.json",
                                  names=official.character_names, killer_names=official.killer_names)
     else:
         log.warning("ER_API_KEY 가 없어 이터널 리턴 전적 카드를 끕니다.")
