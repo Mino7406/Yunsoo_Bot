@@ -82,7 +82,7 @@ def test_an_unknown_name_is_not_found_and_a_missing_part_is_just_empty(monkeypat
 def test_show_uses_the_api_and_falls_back_to_the_ranking_card_when_it_is_down(monkeypatch):
     monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [None] * len(urls))
     lines, files = gameprofiles.show("종률", "maple", "정기검진", get=fake_get, nexon_key="K")
-    assert lines == ["종률 메이플: 정기검진"] and [n for n, _ in files] == ["maple.png"]
+    assert lines == [] and [n for n, _ in files] == ["maple.png"]
     lines, files = gameprofiles.show("종률", "maple", "없음", get=fake_get, nexon_key="K")
     assert files == [] and "전적이 안 나옴" in lines[0]                                    # no such character: said so, no fallback
     monkeypatch.setattr(maplechar, "card_for", lambda *a, **k: (_ for _ in ()).throw(ProfileError("unavailable")))

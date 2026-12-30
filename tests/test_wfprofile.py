@@ -205,7 +205,7 @@ def test_flow_a_code_is_taught_and_shows_the_numbers(tmp_path, monkeypatch):
     calls = fake_fetch(monkeypatch)
     bot = make_bot(tmp_path)
     out = flow(bot, f"내 워프 코드는 {CODE}")
-    assert out.messages == ["ㅇㅋ 김민호 워프레임 코드 외웠음", "_Groovy 워프레임 프로필"] and is_png(out)          # a picture, not a bare link
+    assert out.messages == ["ㅇㅋ 김민호 워프레임 코드 외웠음"] and is_png(out)          # a picture, not a bare link
     assert bot.accounts.ids(2) == {"warframe": CODE} and bot.accounts.accounts(2) == {}
     assert calls == [("warframe", CODE)]
     assert is_png(flow(bot, "내 워프 전적 보여줘"))
@@ -221,7 +221,7 @@ def test_flow_without_a_code_asks_and_the_next_message_is_the_code(tmp_path, mon
     reply = flow(bot, CODE)                                               # the bare code is the answer
     out = reply.messages
     assert is_png(reply)
-    assert out[0] == "ㅇㅋ 김민호 워프레임 코드 외웠음" and out[1] == "_Groovy 워프레임 프로필"
+    assert out == ["ㅇㅋ 김민호 워프레임 코드 외웠음"]
     assert bot.accounts.ids(2) == {"warframe": CODE}
     assert flow(bot, CODE) is None                                        # no longer pending
 
@@ -246,7 +246,7 @@ def test_flow_pc_and_mobile_codes_are_separate(tmp_path, monkeypatch):
     assert both.messages[0] == "[김민호 워프 PC]" and "[김민호 워프 모바일]" in both.messages and len(calls) == 2 and len(both.files) == 2
     calls.clear()
     one = flow(bot, "내 모바일 워프 전적 보여줘")
-    assert one.messages == ["_Groovy 워프레임 프로필"] and is_png(one) and calls == [("warframe_mobile", CODE2)]
+    assert one.messages == [] and is_png(one) and calls == [("warframe_mobile", CODE2)]
 
 
 def test_flow_failures_are_said_not_swallowed(tmp_path, monkeypatch):

@@ -7,6 +7,7 @@ import re
 import time
 from typing import NamedTuple
 
+from bot import holdon
 from bot.er.client import ErError
 from bot.er.intent import ErPlayer
 from bot.er.register import parse_nickname_teaching
@@ -201,6 +202,7 @@ async def answer(bot, asked: Asked, text: str, speaker: tuple[int, str], channel
     for typed in read_answer(asked.game, text, asked.bare):
         account = typed
         if game == "steam" and not typed.isdigit():
+            holdon.begin()
             hit = await asyncio.to_thread(bot.steam_book.by_nickname, typed, bot.cfg.steam_api_key, bot._steam_known())
             if hit is None and " " in typed:
                 continue                                                                         # nobody's nickname: just talk

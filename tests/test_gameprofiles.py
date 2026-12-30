@@ -165,7 +165,7 @@ def test_show_gives_a_picture_when_there_is_data_and_text_with_a_link_when_not(m
     monkeypatch.setattr(gp, "fetch_lol", lambda acct, get=None: gp.parse_lol(DESC))
     monkeypatch.setattr(gp, "card_lol", lambda p, get=None: b"opgg")
     lines, files = gp.show("민호", "lol", "Hide on bush#KR1")
-    assert lines == ["민호 롤: Hide on bush#KR1"] and files == [("lol.png", b"opgg")]               # no Riot key: op.gg's few numbers
+    assert lines == [] and files == [("lol.png", b"opgg")]               # no Riot key: op.gg's few numbers
     monkeypatch.setattr(valorant, "fetch", lambda name, tag, key, get=None: (name, tag, key) if key else fails("no_key")())
     monkeypatch.setattr(valorant, "card", lambda p, get=None: b"val:" + "/".join(p).encode())
     # a Riot ID is both LoL and VALORANT: without a key only LoL is drawn, with one both
@@ -211,7 +211,7 @@ def test_overwatch_failures_say_what_to_do(monkeypatch):
 def test_maple_without_a_key_is_what_the_official_ranking_says():
     cards.take_facts()
     lines, files = gp.show("민호", "maple", "데스녀", get=lambda url, headers=None: MAPLE_ROW)
-    assert lines == ["민호 메이플: 데스녀"] and files[0][0] == "maple.png" and png_ok(files[0][1])
+    assert lines == [] and files[0][0] == "maple.png" and png_ok(files[0][1])
     facts = " ".join(cards.take_facts())
     assert "Lv.298" in facts and "월드 랭킹 2,938위" in facts
     lines, files = gp.show("민호", "maple", "없는닉", get=lambda url, headers=None: MAPLE_ROW)

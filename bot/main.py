@@ -46,7 +46,7 @@ from bot.er.couponquery import CouponArchive, answer_cards as coupon_answer, des
 from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
-from bot import webread
+from bot import holdon, webread
 from bot.games import accounts as accounts_mod, asking, cards, gameprofiles, intent, newcomers, recordmenu, recordtabs, steambook, wfprofile
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, profile_url, _people_in as people_in
@@ -1114,6 +1114,7 @@ class YunsooBot(discord.Client):
                 await recordtabs.post(channel, data)
             else:
                 await channel.send(file=discord.File(io.BytesIO(data), filename=name))
+        await holdon.over()
         usable = self._usable_emoji_ids()
         texts = [t for t in (strip_unusable_emojis(house_style(m), usable) for m in outcome.messages) if t]
         target = channel.get_partial_message(outcome.reply_to_id) if getattr(outcome, "reply_to_id", None) else None
@@ -1745,7 +1746,7 @@ class YunsooBot(discord.Client):
                 if pics:
                     who = "·".join(n for _, n in query.people)
                     out += await self._verdict(history, f"{who}의 {ACCOUNT_LABELS.get(query.game, '게임') if query.game else '게임'} 전적", pics)
-                return Outcome(out, None, False, files=pics) if out else None
+                return Outcome(out, None, False, files=pics) if out or pics else None
         return None
 
     def _accounts_told(self, asked: list[tuple[int, str]]) -> list[str]:
@@ -1784,6 +1785,7 @@ class YunsooBot(discord.Client):
         known (they are then asked), or (None, None) when it is about something else."""
         entries = steambook.parse_register(text)
         if entries:
+            holdon.begin()
             return await asyncio.to_thread(self._steam_register, entries, speaker, roster, names), None
         who = steambook.parse_ask(text)
         if who is None:
@@ -1793,6 +1795,7 @@ class YunsooBot(discord.Client):
             person = real
         else:
             person = speaker if who == "내" else asking.whose(who, speaker, roster, names)
+        holdon.begin()
         found = await asyncio.to_thread(self._steam_find, who, person)
         if found is None:
             return None, (Query([person], "steam") if person else None)
@@ -1886,6 +1889,7 @@ class YunsooBot(discord.Client):
 
     async def _show_account(self, name: str, game: str, account: str, tab: str = "all"):
         """draw_account, with what the card says kept for the verdict under it."""
+        holdon.begin()
         out, facts = await asyncio.to_thread(self.draw_account, name, game, account, tab)
         if out[1]:
             self._card_facts += facts
@@ -1935,11 +1939,12 @@ class YunsooBot(discord.Client):
         except Exception:
             log.exception("warframe card crashed")
             return (wfprofile.weapon_lines(profile, name_of) if kind == "weapons" else wfprofile.summary_lines(profile, name_of)), []
-        return [f"{profile.name or '?'} 워프레임 프로필"], [(f"warframe_{key}.png", png)]
+        return [], [(f"warframe_{key}.png", png)]
 
     async def _wf_save_and_show(self, code, kind: str) -> Outcome:
         await asyncio.to_thread(self.accounts.learn_id, code.person_id, code.person_name, code.key, code.code)
         log.info("warframe code saved for %s (%s)", code.person_name, code.key)
+        holdon.begin()
         lines, files = await asyncio.to_thread(self._wf_fetch, code.key, code.code, kind)
         verdict = await self._verdict(self._acct_history, f"{code.person_name}의 워프레임 프로필", files)
         return Outcome([f"ㅇㅋ {code.person_name} {ACCOUNT_LABELS.get(code.key, code.key)} 코드 외웠음", *lines, *verdict], None, False, files=files)
@@ -1967,6 +1972,7 @@ class YunsooBot(discord.Client):
                 out.append(f"{who}{label} 코드(24자리) 아직 모름. 알려주면 바로 뽑아줌 ('{'내' if here else pname} 워프 코드는 ○○')")
                 out.append("코드는 warframe.com 로그인하고 warframe.com/api/user-data 들어가서 \"user_id\" 뒤 24자리만 복사하면 됨 (PC·모바일 둘 다 됨, 다른 정보는 올리지 마셈)")
                 continue
+            holdon.begin()
             for k in keys:
                 lines, files = await asyncio.to_thread(self._wf_fetch, k, ids[k], req.kind)
                 if len(keys) > 1:
@@ -2021,6 +2027,7 @@ class YunsooBot(discord.Client):
         if req.unresolved or not req.targets:
             log.info("ER request without a known player: %s", line.text[:40])
             return self.responder.er_nick_unknown() if line.msg_id in self._er_nicks else self.responder.er_refusal()
+        holdon.begin()
         started = time.monotonic()
         loop = asyncio.get_running_loop()
         jobs = []                                   # (label, nickname, lookup task, future that fires when its facts are known)
@@ -2097,8 +2104,11 @@ class YunsooBot(discord.Client):
 
     async def _step(self, channel_id: int, session: ChannelSession) -> None:
         channel = self.get_channel(channel_id)
-        if channel is None:
-            return
+        if channel is not None:
+            async with holdon.waiting(channel, self._rng):
+                await self._answer(channel, channel_id, session)
+
+    async def _answer(self, channel, channel_id: int, session: ChannelSession) -> None:
         self._recall(channel_id)
         if session.is_expired() and session.ends_quietly():
             session.end()  # an unprompted post nobody answered: no goodbye to nobody (and nothing to remember)

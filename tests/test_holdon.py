@@ -1,0 +1,110 @@
+"""What the bot says while a record is being looked up."""
+import asyncio
+import random
+import time
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from bot import holdon
+from bot.games import gameprofiles
+from bot.games.accounts import Teaching
+from tests.stage import GARAM, Stage
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(holdon, "AFTER_S", 0.05)
+    monkeypatch.setattr(holdon, "AGAIN_S", 0.05)
+
+
+class Channel:
+    """Writes down what happens in it, in order."""
+
+    def __init__(self, broken=False):
+        self.log, self.broken = [], broken
+
+    @asynccontextmanager
+    async def typing(self):
+        self.log.append("typing")
+        yield
+        self.log.append("typed")
+
+    async def send(self, text):
+        if self.broken:
+            raise RuntimeError("no permission")
+        self.log.append(text)
+        await asyncio.sleep(0.01)                     # the answer may come right while it is being sent
+
+        async def edit(content):
+            self.log.append(content)
+
+        async def delete():
+            self.log.append("gone")
+        return SimpleNamespace(edit=edit, delete=delete)
+
+
+def look_up(channel, seconds, begins=True):
+    async def run():
+        async with holdon.waiting(channel, random.Random(1)):
+            if begins:
+                holdon.begin()
+                holdon.begin()                        # two records in one message: still one word
+            await asyncio.sleep(seconds)
+            await holdon.over()
+            channel.log.append("answer")
+    asyncio.run(run())
+    return channel.log
+
+
+def test_a_word_is_said_when_it_takes_long_and_is_gone_with_the_answer(quick):
+    typing, word, gone, typed, answer = look_up(Channel(), 0.08)
+    assert (typing, gone, typed, answer) == ("typing", "gone", "typed", "answer") and word in holdon.WORDS
+
+
+def test_the_word_changes_while_it_goes_on(quick):
+    log = look_up(Channel(), 0.45)
+    said = log[1:log.index("gone")]
+    assert said[0] in holdon.WORDS and sorted(said[1:]) == sorted(holdon.STILL) and log.count("gone") == 1        # and then stays
+
+
+def test_a_quick_answer_or_ordinary_talk_gets_no_word(quick):
+    assert look_up(Channel(), 0.01) == ["typing", "typed", "answer"] and look_up(Channel(), 0.08, begins=False) == ["answer"]
+
+
+def test_a_word_that_is_just_being_sent_when_the_answer_comes_does_not_stay(quick):
+    log = look_up(Channel(), 0.055)
+    assert log[-3:] == ["gone", "typed", "answer"] or log == ["typing", "typed", "answer"]
+
+
+def test_the_answer_comes_even_if_the_word_cannot_be_said(quick):
+    assert look_up(Channel(broken=True), 0.08)[-1] == "answer"
+    holdon.begin()                                    # outside of a message, as when a button is pressed: nothing
+
+
+def test_the_word_is_gone_when_the_lookup_crashes(quick):
+    channel = Channel()
+
+    async def run():
+        async with holdon.waiting(channel, random.Random(1)):
+            holdon.begin()
+            await asyncio.sleep(0.08)
+            raise ValueError
+    with pytest.raises(ValueError):
+        asyncio.run(run())
+    assert "gone" in channel.log
+
+
+@pytest.mark.parametrize("text", ["윤수봇 가람이 롤 보여줘", "윤수봇 가람이 스팀 보여줘", "윤수봇 가람이 메이플 보여줘", "윤수봇 가람이 이리 전적 보여줘"])
+def test_every_record_asked_for_in_words_says_so_and_posts_only_the_picture(tmp_path, monkeypatch, quick, text):
+    from bot.er.intent import ErPlayer
+    stage = Stage(tmp_path, monkeypatch)
+    for game, account in (("lol", "Foo#KR1"), ("steam", "76561190000000001"), ("maple", "도토리")):
+        stage.bot.accounts.learn(Teaching(GARAM, "박가람", game, account))
+    stage.bot.registrar.save(stage.bot.er_players, ErPlayer(GARAM, "박가람", ["떠돌이"]))
+    show, look = stage.show, stage.bot.er_service.lookup
+    monkeypatch.setattr(gameprofiles, "show", lambda *a, **kw: time.sleep(0.15) or show(*a, **kw))
+    stage.bot.er_service.lookup = lambda *a, **kw: time.sleep(0.15) or look(*a, **kw)
+    out = stage.turn(text)
+    assert len(out) == 2 and out[0] in holdon.WORDS and not any(name in out[1] for name in ("박가람", "잡담")), out

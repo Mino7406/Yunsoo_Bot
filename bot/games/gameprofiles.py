@@ -241,9 +241,9 @@ def _overwatch(account: str, get, tab: str = "all") -> bytes:
 
 def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get, nexon_key: str = "", steam_key: str = "",
          riot_key: str = "", tab: str = "all") -> tuple[list[str], list[tuple[str, bytes]]]:
-    """What a friend sees for "종률이 롤 보여줘": a stats card (one short line with it) wherever there is data to draw, and only when
+    """What a friend sees for "종률이 롤 보여줘": a stats card, which says itself whose it is, wherever there is data to draw, and only when
     there is none the old text with the profile link, plus one line saying why. tab: the page of the card. Never raises."""
-    from bot.games.accounts import LABELS, describe
+    from bot.games.accounts import describe
     files: list[tuple[str, bytes]] = []
     notes: list[str] = []
 
@@ -261,7 +261,7 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         if not steam_key:
             return [_error_line(ProfileError("no_steam_key"))], []
         attempt("steam.png", lambda: steam.card_for(account, steam_key))
-        return ([f"{name} 스팀"], files) if files else (notes, [])        # the account may be a 17-digit id: nothing to read out
+        return notes, files
     if game in ("lol", "riot"):
         attempt("lol.png", lambda: _lol(account, riot_key, get, tab))
     if game == "valorant" or (game == "riot" and henrik_key):
@@ -273,5 +273,5 @@ def show(name: str, game: str, account: str, henrik_key: str = "", get=_fast_get
         if notes and nexon_key and not files:
             return notes, []
     if files:
-        return [f"{name} {LABELS.get(game, game)}: {account}", *notes], files
+        return notes, files
     return [*notes, describe(name, game, account, get)], []
