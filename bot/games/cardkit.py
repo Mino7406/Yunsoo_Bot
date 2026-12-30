@@ -32,6 +32,7 @@ MIN_TEXT = 21                                 # about 10 px on screen on a full-
 X, GAP = 16, 8                                # outer margin, space between panels
 BODY, BOTTOM = 146, 676                       # where the content starts and ends on a full page (the source line sits below)
 SIDE, RX = 306, 16 + 306 + 8                  # width of the left column, x of the list beside it
+BADGE = 56                                    # the small picture after a header's name, no taller than the two lines beside it
 RADIUS = 14
 
 
@@ -347,7 +348,7 @@ class Canvas:
             self.face(emblem, X + 66, cy, 92)
         elif not self.icon(emblem, X + 66, cy, 106):
             tx = X + 30
-        room = right - tx - ((art_w * 0.68 if card else min(240, w * 0.25)) if shown else 20) - (92 if badge else 0)
+        room = right - tx - ((art_w * 0.68 if card else min(240, w * 0.25)) if shown else 20) - (BADGE + 12 if badge else 0)
         corner_w = self.width(corner, 24) + 14 if corner else 0
         low = 0 if line and detail else (13 if line or detail else 31)       # fewer lines sit closer to the middle
         used = self.text((tx, cy - 31 + low), name, 40, True, INK, "lm", room - corner_w)
@@ -358,7 +359,7 @@ class Canvas:
         if detail:
             self.muted((tx, cy + (43 if line else 10 + low)), detail, max_w=room)
         if badge:
-            self.icon(badge, tx + min(room, max(used + corner_w, self.width(detail, 22))) + 52, cy, 80)
+            self.icon(badge, tx + min(room, max(used + corner_w, self.width(detail, 22))) + 12 + BADGE / 2, cy, BADGE)
         if note:
             nw = self.width(note, 22, True) + 28
             self.rect((right - nw - 12, cy + 18, right - 12, cy + 52), "#05080e", 8)
