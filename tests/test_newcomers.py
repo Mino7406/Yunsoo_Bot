@@ -1,4 +1,6 @@
 """Whole turns: a record asked for by name alone, and somebody the bot has not heard of, whose account it asks for and remembers."""
+import asyncio
+
 import pytest
 
 import bot.main as main
@@ -224,3 +226,60 @@ def test_every_page_with_a_button_can_be_followed_up():
     for game, (_, rows) in recordtabs.TABS.items():
         for key in [key for row in rows for key, *_ in row if key != "all"]:
             assert (game, key) in asking._SAID_TAB, (game, key)
+
+
+@pytest.mark.parametrize("text", ["윤수 프로필도 보여줘", "윤수 프로필 보여줘", "윤수 전적도 보여줘", "윤수 정보도 띄워줘", "우윤수 프로필도 보여줘", "윤수 프로필은?"])
+def test_his_profile_after_a_record_is_his_and_not_a_call(played, text):
+    assert after(played, "윤수봇 가람이 스팀 보여줘", text) == ["steam Yunsoo"]
+
+
+def test_it_is_shown_even_when_nobody_spoke_to_the_bot_and_more_was_said_around_it(played, monkeypatch):
+    from bot.engage import should_answer
+    monkeypatch.setattr(main, "should_answer", lambda history, rng, p=0: should_answer(history, rng, 0))
+    played.turn("윤수봇 가람이 스팀 보여줘", who=JIWOO)
+    played.channel.sent.clear()
+    for text in ("꺼드럭보소", "윤수 프로필도 보여줘", "대답."):
+        played.session.on_human_message(played.channel.say(GARAM, "가람", text), invoked=True, direct=False)
+    asyncio.run(played.bot._step(5, played.session))
+    assert [kw["file"].fp.read().decode() for _, kw in played.channel.sent] == ["steam Yunsoo"]
+
+
+def test_calling_the_bot_by_name_is_still_a_call(played):
+    assert after(played, "윤수봇 가람이 스팀 보여줘", "윤수야 프로필도 보여줘") == ["잡담"]
+    assert played.turn("윤수 프로필 사진 바꿨네") == ["잡담"]
+
+
+@pytest.mark.parametrize("say", [
+    "{}도 보여줘", "{}도 전적 보여줘", "{}도 프로필 보여줘", "{}도 정보 보여줘", "{}도 기록 좀 보여줘", "{}도 보여줄래?", "{}도 보여주셈", "{}도 검색해줘", "{}도 전적 검색해줘", "{}도 해줘", "{}도 해주셈",
+    "{}도 찾아줘", "{}도 알려줘", "{}도 띄워줘", "{}도 보자", "{}도 ㄱㄱ", "{} 프로필도 보여줘", "{} 전적도 보여줘", "{} 정보도", "그럼 {}도 전적 보여줘", "윤수봇 {}도 전적 보여줘", "{}도 전적 보여줘 ㅋㅋ"])
+@pytest.mark.parametrize("first, want", [("메이플", "maple {}"), ("스팀", "steam {}"), ("롤 솔랭", "lol: {}#KR1 (solo)"), ("이리", "er: {} (all)")])
+def test_so_and_so_too_however_it_is_asked(played, first, want, say):
+    for who, nick, er in (("가람이", "Garam", "떠돌이"), ("윤수", "Yunsoo", "람쥐"), ("윤수씨", "Yunsoo", "람쥐"), ("나", "Jiwoo", "찌우")):
+        shown = after(played, f"윤수봇 {'가람이' if who == '나' else '내'} {first} 보여줘", say.format(who))
+        assert shown[:1] == [want.format(er if first == "이리" else nick)], say.format(who)
+
+
+@pytest.mark.parametrize("first, text, want", [
+    ("메이플", "가람이도 장비 보여줘", "maple Garam"), ("메이플", "가람이 장비도 보여줘", "maple Garam"), ("메이플", "가람이도 스펙 보여줘", "maple Garam"),
+    ("스팀", "가람이도 게임 보여줘", "steam Garam"), ("스팀", "가람이도 플레이 시간 보여줘", "steam Garam"), ("스팀", "가람이도 플탐 보여줘", "steam Garam"),
+    ("롤", "가람이도 모스트 보여줘", "lol: Garam#KR1 (all)"), ("롤", "가람이도 솔랭 전적 보여줘", "lol: Garam#KR1 (solo)"), ("옵치 빠대", "가람이도 영웅 보여줘", "overwatch: Garam#1234 (quick)"),
+    ("이리", "가람이도 게임 시간 보여줘", "er: 떠돌이 (time)"), ("메이플", "가람이도 롤 전적 보여줘", "lol: Garam#KR1 (all)")])
+def test_so_and_so_too_with_what_is_on_the_card(played, first, text, want):
+    assert after(played, f"윤수봇 내 {first} 보여줘", text) == [want]
+
+
+def test_somebody_new_too_is_asked_for_and_a_thing_too_is_not_somebody(played):
+    assert after(played, "윤수봇 내 메이플 보여줘", "길동이도 전적 보여줘")[0] == UNKNOWN.format("길동", "메이플")
+    for text in ("오늘도 전적 보여줘", "이것도 전적 보여줘", "사진도 해줘", "장비도 보여줘", "가람이도 해봐", "가람이도 게임함", "가람이도 전적 쎄던데"):
+        assert after(played, "윤수봇 내 메이플 보여줘", text) == ["잡담"], text
+
+
+def test_so_and_so_too_without_a_record_before_it_opens_the_menu(played):
+    assert played.turn("윤수봇 가람이도 전적 보여줘") == ["[메뉴]"]
+
+
+@pytest.mark.parametrize("text, want", [
+    ("가람이랑 윤수도 보여줘", ["Garam", "Yunsoo"]), ("가람이랑 윤수씨 메이플 보여줘", ["Garam", "Yunsoo"]), ("나랑 가람이도 보여줘", ["Jiwoo", "Garam"]), ("윤수씨 메이플 보여줘", ["Yunsoo"])])
+def test_the_real_one_and_somebody_else_are_both_shown(played, text, want):
+    after(played, "윤수봇 내 메이플 보여줘", text)
+    assert [kw["file"].fp.getvalue().decode() for _, kw in played.channel.sent if "file" in kw] == [f"maple {nick}" for nick in want]

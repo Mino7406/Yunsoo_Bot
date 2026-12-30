@@ -1688,7 +1688,7 @@ class YunsooBot(discord.Client):
                 return await self._wf_save_and_show(wf_code, ask.kind if ask else "summary")
             wf_req = detect_wf_stats(text, speaker, roster, names, chat_is_warframe=self._chat_is_warframe(history))
             if wf_req is not None:
-                if real and asking.about_real(line.text):  # "니 워프 전적": the real 우윤수's own account
+                if real and real[0] not in dict(wf_req.people) and asking.about_real(line.text):  # "니 워프 전적": the real 우윤수's own account
                     wf_req = type(wf_req)([real], wf_req.key, wf_req.kind)
                 return await self._wf_stats(wf_req, channel_id, line.author_id)
             learned_lines: list[str] = []
@@ -1745,7 +1745,7 @@ class YunsooBot(discord.Client):
                 return Outcome(learned_lines, None, False)
             query = steam_query or find_query(qtext, not learned_lines)   # (a name just taught is not also a lookup)
             page = (ask.tab,) if plain is not None and ask.tab else ()        # "가람이 롤 솔랭 보여줘"
-            if query is not None and real and asking.about_real(line.text):
+            if query is not None and real and real[0] not in dict(query.people) and asking.about_real(line.text):
                 # "윤수 워프 닉 뭐임": the bot is 윤수, but the account is the real 우윤수's (it is his own account, so ask him)
                 query = Query([real], query.game)
             if query is not None and query.nick:   # "오교굣 메이플 전적 보여줘" / a Steam link: the name is said outright, no need to know whose it is

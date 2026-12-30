@@ -28,7 +28,7 @@ _SHOWS = re.compile(r"(?:보여|띄워|뽑아|꺼내|가져와|까봐)")        
 _NICK_VERB = r"뭐(?:임|야|냐|지|였|더라)\S*|뭔데\S*"                        # "가람이 롤 닉 뭐임"
 _AFTER = r"(?:이랑|랑|하고|을|를|이|가|은|는|의|도|만|꺼|거|좀)?"
 _FILLER = re.compile(r"좀|한번|빨리|얼른|지금|그냥|다시|또|제발|혹시|야|아|저기|근데|그럼|그리고|이제|이번엔|우리|윤수봇\S?|[ㅋㅎㅠㅜㅇ]+|ㄱ+")
-_WISH = re.compile(r"(?:줘|주라|주셈|주세요|주삼|내놔|보자|볼래|볼까|보고|싶|궁금|부탁|불러|까줘|까자|고고|플리즈|plz)\S{0,3}", re.I)   # with 전적: "내 롤 전적 볼래"
+_WISH = re.compile(r"(?:줘|주라|주셈|주세요|주삼|내놔|보자|볼래|볼까|보고|싶|궁금|부탁|불러|까줘|까자|해(?=줘|주)|고고|플리즈|plz)\S{0,3}", re.I)   # with 전적: "내 롤 전적 볼래"
 _NOT_ASKING = re.compile(r"수\s?있|가능|할까|될까|되나|말고|왜|하지\s?마|지\s?말|않|못|안\s|https?:|\n|"
                          r"(?:보여|알려|띄워|뽑아|찾아)\s?(?:줄(?!래)|줬|준|주는|줌)")                       # "내가 롤 보여줄게"
 MINE = re.compile(rf"{_SELF}|{SELF_WITH}|{SELF_OWN}|{SELF_BARE}")
@@ -46,6 +46,11 @@ _SAID_TAB = {("lol", "solo"): "솔랭", ("lol", "flex"): "자랭", ("lol", "norm
              ("valorant", "tdm"): "팀데스매치", ("valorant", "dm"): "데스매치", ("overwatch", "comp"): "경쟁", ("overwatch", "quick"): "빠대",
              ("overwatch", "season"): "시즌", ("er", "rank"): "랭크", ("er", "season"): "시즌", ("er", "normal"): "일반", ("er", "cobalt"): "코발트",
              ("er", "chars"): "모스트", ("er", "duo"): "듀오", ("er", "time"): "플탐"}
+# what else somebody may name of the one card a game has ("가람이도 장비 보여줘"); in Eternal Return the time played has a page
+_PLAYED = r"플탐|(?:플레이|게임)\s?(?:타임|시간)"
+_ON_CARD = {"maple": r"장비|템|아이템|스펙|전투력|유니온|무릉(?:도장)?|스타포스|헥사|어빌리티|능력치|심볼|세트|인기도|랭킹",
+            "steam": rf"{_PLAYED}|(?:(?:보유|최근)\s?)?게임(?:\s?목록)?|라이브러리", "lol": r"모스트|챔피언|챔프|숙련도|승률", "valorant": rf"모스트|요원|승률|{_PLAYED}",
+            "overwatch": rf"모스트|영웅|승률|{_PLAYED}", "warframe": rf"마스터리|{_PLAYED}", "er": _PLAYED}
 FOLLOW_S, FOLLOW_SHORT_S = 600, 120           # how long after the record; the short one for "가람이는?", which asks for nothing in words
 _OWNED = r"(?:꺼|거|것|껀|건|껄|걸)(?:도|는|은|만|를|을|로)?"
 _THEIRS = re.compile(rf"{_OWNED}\s*(?:좀|ㄱ+)?[\s?!.~]*$")
@@ -63,9 +68,11 @@ class Ask:
 
 
 def said(line: str) -> str:
-    """What a message says to the bot, without the calling. "윤수 것도 보여줘", "윤수씨 것도" do not call it: they name him."""
+    """What a message says to the bot, without the calling. "윤수 것도 보여줘", "윤수씨 것도", "윤수 프로필도 보여줘" do not call it: they
+    name him."""
     text = strip_invocation(line)
-    return f"윤수씨 {text}" if text != line and re.match(rf"{_OWNED}(?=[\s?!.~]|$)", text) else text
+    his = re.match(rf"{_OWNED}(?=[\s?!.~]|$)", text) or re.match(r"\s*우?윤수(?:씨|님)?\s", line) and re.match(rf"{_STAT}{_AFTER}(?=[\s?!.~]|$)", text)
+    return f"윤수씨 {text}" if text != line and his else text
 
 
 def for_accounts(text: str) -> bool:
@@ -174,14 +181,16 @@ def parse(text: str, known=()) -> Ask | None:
 
 
 def follow_up(text: str, known, last: tuple[str, str, float] | None) -> Ask | None:
-    """"가람이 것도 보여줘", "가람이는?", "내꺼도 ㄱㄱ" after a record: the same game (and mode, unless another is named) of somebody else.
+    """"가람이 것도 보여줘", "가람이도 전적 보여줘", "가람이는?", "내꺼도 ㄱㄱ" after a record: the same game (and mode, unless another is named) of somebody else.
     last: (the game, the mode, when) of that record. None when the message says anything else, or names nobody."""
     age = time.time() - last[2] if last else FOLLOW_S
     if age >= FOLLOW_S or last[0] not in _SAID or len(text) > 30 or re.search(_ANY_GAME, text) or game_in(text) or _NOT_ASKING.search(text):
         return None
-    if re.search(JEONJEOK, text) and not re.search(rf"{JEONJEOK}도", text) or re.search(r"\S(?:한테|에게|께)(?!\S)", re.sub(SELF_TO, "", text)):
+    if re.search(JEONJEOK, text) and not re.search(rf"{JEONJEOK}도|\S도\s", text) or re.search(r"\S(?:한테|에게|께)(?!\S)", re.sub(SELF_TO, "", text)):
         return None                                                 # "가람이 전적 보여줘" opens the menu
     game, tab, _ = last
+    text = re.sub(rf"(?<![가-힣])(?:{_ON_CARD[game]})(?={_AFTER}(?:[\s?!.~]|$)|{_VERB})", "플탐" if game == "er" else "정보", text)
+    named = bool(re.search(_STAT, text))
     text = re.sub(rf"(\S)\s+({_OWNED})(?=[\s?!.~]|$)", r"\1\2", re.sub(rf"{JEONJEOK}도?", "", text).strip())
     other = re.search("|".join(rx for _, rx in _TABS[game]), text) if game in _TABS else None
     mode = other.group(0) if other else _SAID_TAB.get((game, tab), "")
@@ -194,13 +203,17 @@ def follow_up(text: str, known, last: tuple[str, str, float] | None) -> Ask | No
             w = "윤수씨"
         elif not MINE.fullmatch(w):
             owner = re.sub(rf"(?<=\S\S){_OWNED}$", "", w)
-            if not find_name(w, known) and newcomer(owner, known, strict=owner == w, called_only=owner == w) is None:
-                return None                                         # "장비도 보여줘"
+            if not find_name(w, known):
+                name = newcomer(owner, known, strict=owner == w, called_only=owner == w and not named)
+                if name is None:
+                    return None                                     # "장비도 보여줘"
+                if newcomer(owner.removesuffix("도"), known) == name:
+                    owner = owner.removesuffix("도")                # "길동이도": the 도 is no part of who it is
             w = owner
         words.append(w)
     if not re.search(_VERB, text) and not any(_WISH.fullmatch(w) for w in text.split()):
         him = all(MINE.fullmatch(w) or REAL.fullmatch(w) for w in words)
-        if age >= FOLLOW_SHORT_S or not (_THEIRS.search(text) or text.rstrip().endswith("ㄱ") or _ALSO.search(text) and ("?" in text or not him)):
+        if age >= FOLLOW_SHORT_S or not (_THEIRS.search(text) or text.rstrip().endswith("ㄱ") or _ALSO.search(text) and ("?" in text or named or not him)):
             return None                                             # "나도" alone agrees with what was said
     who = " ".join(words)
     return replace(ask, who=who, spelled=re.sub(r"\s+", " ", f"{who} {_SAID[game]} {mode} 전적 보여줘"))
