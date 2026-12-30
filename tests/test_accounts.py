@@ -269,7 +269,7 @@ def test_a_denial_forgets_what_was_saved_wrongly(tmp_path):
     store = GameAccounts(tmp_path / "a.json")
     store.learn(Teaching(2, "김민호", "maple", "정보"))
     store.learn(Teaching(1, "이종률", "maple", "진정"))
-    known = store.accounts
+    known = store.every
     assert detect_denials("내 닉네임이 정보가 아니라 이 씨봉방새끼야", ME, ROSTER, NAMES, known) == [(2, "김민호", "maple", "정보")]
     assert detect_denials("종률이 메이플을 아예안함", ME, ROSTER, NAMES, known) == [(1, "이종률", "maple", "진정")]
     assert detect_denials("아니야", ME, ROSTER, NAMES, known, (2, "maple", "정보", 0)) == [(2, "김민호", "maple", "정보")]

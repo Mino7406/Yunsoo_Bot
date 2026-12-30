@@ -412,7 +412,7 @@ class AccountModal(discord.ui.Modal):
         self._card, self._row, self._have = card, row, have
         self._inputs = {}
         for key, label, example in row[2]:
-            box = discord.ui.TextInput(label=f"{label} · 비우면 지움"[:45], default=have.get(key) or None, placeholder=example, max_length=200, required=False)
+            box = discord.ui.TextInput(label=f"{label} · 비우면 지움"[:45], default=have.get(key) or None, placeholder=example, max_length=400, required=False)
             self._inputs[key] = box
             self.add_item(box)
 

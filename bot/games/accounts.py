@@ -21,7 +21,7 @@ _TERMS: tuple[tuple[str, str, str], ...] = (
     ("riot", r"라이엇\s?(?:계정|아이디|닉네임|닉|id)|라이엇id", "라이엇"),
     ("lol", r"롤\s?(?:닉네임|닉|계정|아이디|이름|네임|id)|소환사\s?(?:명|이름|닉)|리그\s?오브\s?레전드\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "롤"),
     ("valorant", r"발로(?:란트)?\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "발로란트"),
-    ("maple", r"메이플(?:스토리)?\s?(?:닉네임|닉|계정|아이디|이름|네임|본캐|캐릭터|캐릭)|메이플\s?(?=[가-힣A-Za-z0-9_]{2,12}\s?(?:이야|임|이다|야|이에요)\b)", "메이플"),
+    ("maple", r"메이플(?:스토리)?\s?(?:닉네임|닉|계정|아이디|이름|네임|본캐|부캐|캐릭터|캐릭)|메이플\s?(?=[가-힣A-Za-z0-9_]{2,12}\s?(?:이야|임|이다|야|이에요)\b)", "메이플"),
     ("warframe_mobile", r"(?:모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프 모바일"),
     ("warframe_pc", r"(?:(?:[Pp][Cc]|피씨)\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?(?:[Pp][Cc]|피씨))\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프 PC"),
     ("warframe", r"(?:워프레임|워프|와프)\s?(?:닉네임|닉|계정|아이디|이름|네임|id)", "워프레임"),
@@ -257,7 +257,7 @@ def _steam_ref_in(text: str) -> str | None:
     return None
 
 
-_NAME_APART = re.compile(rf"(?:^|\s)(?P<who>\S+?)?\s*(?P<term>닉네임|닉|캐릭터|캐릭|본캐)\s*(?:은|는|이|가|:|=)\s*(?P<id>{_ID_CHARS})")
+_NAME_APART = re.compile(rf"(?:^|\s)(?P<who>\S+?)?\s*(?P<term>닉네임|닉|캐릭터|캐릭|본캐|부캐)\s*(?:은|는|이|가|:|=)\s*(?P<id>{_ID_CHARS})")
 
 
 def _name_apart(text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], game: str | None) -> Teaching | None:
@@ -390,33 +390,31 @@ def detect_denials(text: str, speaker: tuple[int, str], roster: dict[str, int], 
                    known, last_taught: tuple | None = None) -> list[tuple[int, str, str | None, str | None]]:
     """What a friend says is wrong about what the bot remembers: "내 닉네임이 정보가 아니라 …" (the saved name, then a "no"),
     "최재열은 메이플을 아예 안함" (does not play it), or a bare "아니야" right after the bot learned something. `known(pid)` gives a
-    person's accounts. Returns (person id, person name, game, account), game None = nothing specific (never happens here)."""
+    person's accounts as (game, account). Returns (person id, person name, game, account), game None = nothing specific (never happens here)."""
     out: list[tuple[int, str, str | None, str | None]] = []
     people = _people_in(text, speaker, roster, names) or [speaker]
     for pid, pname in people:
-        for game, acc in known(pid).items():
-            if re.search(re.escape(acc) + rf"[이가은는을를로라고]{{0,3}}\s*(?:내\s*)?(?:닉네임|닉|캐릭터|캐릭|계정|아이디|본캐)?[이가은는]?\s*{_DENY}", text):
+        for game, acc in known(pid):
+            if re.search(re.escape(acc) + rf"[이가은는을를로라고]{{0,3}}\s*(?:내\s*)?(?:닉네임|닉|캐릭터|캐릭|계정|아이디|본캐|부캐)?[이가은는]?\s*{_DENY}", text):
                 out.append((pid, pname, game, acc))
     m = _NOT_PLAYING.search(text)
     if m and not re.search(r"\?|뭐|왜", text[m.end():m.end() + 3]):
         key = game_in(m.group("game"))
         for pid, pname in people:
-            for game, acc in known(pid).items():
+            for game, acc in known(pid):
                 if key and (game == key or (key == "warframe" and game in WARFRAME_KEYS) or (key == "riot" and game in ("lol", "valorant"))):
                     out.append((pid, pname, game, acc))
     if not out and last_taught and _BARE_DENIAL.match(text.strip()):
         pid, game, acc = last_taught[:3]
-        if known(pid).get(game) == acc:
+        if (game, acc) in known(pid):
             out.append((pid, names.get(pid, speaker[1]), game, acc))
-    seen, uniq = set(), []
-    for d in out:
-        if d[:3] not in seen:
-            seen.add(d[:3])
-            uniq.append(d)
-    return uniq
+    return list(dict.fromkeys(out))
 
 
 class GameAccounts:
+    """One account for each game, but any number of MapleStory characters: the first one told stands with the other games ("accounts"), the
+    rest of them beside it ("maples")."""
+
     def __init__(self, path):
         self._path = Path(path)
         try:
@@ -432,14 +430,20 @@ class GameAccounts:
             pass
 
     def learn(self, t: Teaching) -> bool:
-        """Remember it. False if nothing changed (already known) or the person is not in the roster."""
+        """Remember it: another MapleStory character joins the ones there are, any other account takes the place of the old one. False if
+        nothing changed (already known) or the person is not in the roster."""
         if t.person_id is None:
             return False
         entry = self._data.setdefault(str(t.person_id), {"name": t.person_name, "accounts": {}})
         entry["name"] = t.person_name
         if entry["accounts"].get(t.game) == t.account:
             return False
-        entry["accounts"][t.game] = t.account
+        if t.game == "maple" and self.characters(t.person_id):
+            if t.account.casefold() in map(str.casefold, self.characters(t.person_id)):
+                return False
+            entry.setdefault("maples", []).append(t.account)
+        else:
+            entry["accounts"][t.game] = t.account
         self._save()
         return True
 
@@ -463,13 +467,26 @@ class GameAccounts:
         return dict(self._data.get(str(person_id), {}).get("ids", {}))
 
     def accounts(self, person_id: int) -> dict[str, str]:
+        """game -> account, the main character for MapleStory."""
         return dict(self._data.get(str(person_id), {}).get("accounts", {}))
 
-    def put(self, person_id: int, person_name: str, accounts: dict[str, str], ids: dict[str, str]) -> None:
-        """Exactly these accounts and Warframe account codes from now on. Nothing left: the person is taken out."""
+    def characters(self, person_id: int) -> list[str]:
+        """Every MapleStory character, the main one first."""
+        entry = self._data.get(str(person_id), {})
+        main = entry.get("accounts", {}).get("maple")
+        return [main, *entry.get("maples", [])] if main else []
+
+    def every(self, person_id: int) -> list[tuple[str, str]]:
+        """Everything on file as (game, account), with every character."""
+        return [(game, account) for game, one in self.accounts(person_id).items() for account in (self.characters(person_id) if game == "maple" else [one])]
+
+    def put(self, person_id: int, person_name: str, accounts: dict[str, str], ids: dict[str, str], characters: list[str] = ()) -> None:
+        """Exactly these accounts, Warframe account codes and MapleStory characters from now on. Nothing left: the person is taken out."""
         self._data.pop(str(person_id), None)
+        accounts = {**{g: a for g, a in accounts.items() if g != "maple"}, **({"maple": characters[0]} if characters else {})}
         if accounts or ids:
-            self._data[str(person_id)] = {"name": person_name, "accounts": dict(accounts), **({"ids": dict(ids)} if ids else {})}
+            self._data[str(person_id)] = {"name": person_name, "accounts": accounts, **({"ids": dict(ids)} if ids else {}),
+                                          **({"maples": list(characters[1:])} if characters[1:] else {})}
         self._save()
 
     def rename(self, person_id: int, new_id: int, name: str) -> None:
@@ -485,11 +502,15 @@ class GameAccounts:
         entry = self._data.get(str(person_id))
         if not entry:
             return []
-        accs = entry.get("accounts", {})
-        gone = [(g, a) for g, a in list(accs.items())
-                if (game is None or g == game) and (account is None or a == account)]
+        gone = [(g, a) for g, a in self.every(person_id) if (game is None or g == game) and (account is None or a == account)]
+        characters = [name for name in self.characters(person_id) if ("maple", name) not in gone]
         for g, _ in gone:
-            del accs[g]
+            entry["accounts"].pop(g, None)
+        entry.pop("maples", None)
+        if characters:                                  # the next one is the main one now
+            entry["accounts"]["maple"] = characters[0]
+            if characters[1:]:
+                entry["maples"] = characters[1:]
         if gone:
             self._save()
         return gone

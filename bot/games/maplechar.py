@@ -1,6 +1,7 @@
 """MapleStory characters from Nexon's Open API (needs NEXON_API_KEY): level, combat power, stats, union, Mu Lung, popularity,
 ability, equipment with star force and potential, set effects, HEXA cores. One card (maplecard.py). Every failure is a ProfileError."""
 import json
+import logging
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -9,6 +10,7 @@ from bot.games.common import Cache, http_text
 from bot.games.maplecard import short_ability, short_set
 from bot.games.wfprofile import ProfileError
 
+log = logging.getLogger(__name__)
 BASE = "https://open.api.nexon.com/maplestory/v1"
 _cache = Cache()
 _PART_CALLS = ("basic", "stat", "popularity", "dojang", "ability", "item-equipment", "set-effect", "hexamatrix", "skill")
@@ -73,6 +75,30 @@ def fetch(name: str, key: str, get=http_text) -> dict:
         parts["stat"] = {s["stat_name"]: s["stat_value"] for s in parts.get("stat", {}).get("final_stat", [])}
         return parts
     return _cache.get("maplechar:" + name, 300, load)
+
+
+def exists(name: str, key: str, get=http_text) -> bool:
+    """Does Nexon know a character of this name? Raises when it could not be asked."""
+    try:
+        return bool(_call("id", key, get, character_name=name).get("ocid"))
+    except ProfileError as e:
+        if e.kind == "not_found":
+            return False
+        raise
+
+
+def others(name: str, key: str, get=http_text) -> list[str]:
+    """Other characters of whoever has this one. The key opens nobody's account, but the champions of a union are characters of the same
+    person (level 260 and up in the same world, five at most). [] when there are none or it could not be asked."""
+    def load():
+        ocid = _call("id", key, get, character_name=name).get("ocid")
+        found = _call("user/union-champion", key, get, ocid=ocid).get("union_champion") if ocid else None
+        return list(dict.fromkeys(c["champion_name"] for c in found or [] if c.get("champion_name")))
+    try:
+        return [n for n in _cache.get("maplechampions:" + name, 3600, load) if n.casefold() != name.casefold()]
+    except Exception as e:
+        log.warning("could not read the union champions of a character: %s", e)
+        return []
 
 
 def _int(value) -> int:

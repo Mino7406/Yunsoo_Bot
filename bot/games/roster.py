@@ -18,7 +18,7 @@ CODE = "code:"                   # before the platform: the 24 characters the Wa
 ROWS = (("er", "이터널 리턴", (("er", "닉네임 (여러 개면 쉼표로)", "닉네임"),)),
         ("riot", "롤 · 발로란트", (("lol", "롤", "닉네임#KR1"), ("valorant", "발로란트", "닉네임#KR1"))),
         ("overwatch", "오버워치", (("overwatch", "배틀태그", "닉네임#1234"),)),
-        ("maple", "메이플", (("maple", "캐릭터 이름", "캐릭터 이름"),)),
+        ("maple", "메이플", (("maple", "캐릭터 이름 (여러 개면 쉼표로)", "캐릭터 이름"),)),
         ("warframe", "워프레임", (("warframe", "닉네임", "닉네임"), ("warframe_pc", "PC 닉네임 (따로 있으면)", "닉네임"),
                               ("warframe_mobile", "모바일 닉네임 (따로 있으면)", "닉네임"))),
         ("warframe_code", "워프레임 계정 코드", tuple((f"{CODE}{key}", f"{what}계정 코드{more}", "영어·숫자 24자리") for key, what, more in (
@@ -27,7 +27,7 @@ ROWS = (("er", "이터널 리턴", (("er", "닉네임 (여러 개면 쉼표로)"
 _SHAPES = {"lol": (r"[^#]{2,22}#[0-9A-Za-z가-힣]{2,6}", "롤 닉은 닉네임#KR1 모양이어야 함"),
            "valorant": (r"[^#]{2,22}#[0-9A-Za-z가-힣]{2,6}", "발로란트 닉은 닉네임#KR1 모양이어야 함"),
            "overwatch": (r"[^#\s]{2,24}#\d{3,8}", "배틀태그는 닉네임#1234 모양이어야 함"),
-           "maple": (r"[가-힣A-Za-z0-9]{2,12}", "메이플 캐릭터 이름은 띄어쓰기 없이 2~12자"),
+           "maple": (r"[가-힣A-Za-z0-9]{2,12}", "메이플 캐릭터 이름은 띄어쓰기 없이 2~12자 (여러 개면 쉼표로)"),
            **dict.fromkeys(("warframe", "warframe_pc", "warframe_mobile"), (r"\S{2,30}", "워프레임 닉은 띄어쓰기 없이 2~30자"))}
 
 
@@ -47,8 +47,10 @@ def _steam(bot, who: Who) -> str:
 
 
 def on_file(bot, who: Who) -> dict[str, str]:
-    """{key: account} as it is shown and typed: several nicknames with commas, Steam as a link."""
+    """{key: account} as it is shown and typed: several nicknames or characters with commas, Steam as a link."""
     out = {game: account for game, account in bot.accounts.accounts(who[0]).items() if game not in ("riot", "steam")}
+    if out.get("maple"):
+        out["maple"] = ", ".join(bot.accounts.characters(who[0]))
     out |= {f"{CODE}{key}": code for key, code in bot.accounts.ids(who[0]).items()}
     both = bot.accounts.accounts(who[0]).get("riot")
     if both:
@@ -98,6 +100,9 @@ async def save(bot, who: Who, typed: dict[str, str]) -> str:
     if not new:
         return ""
     nicks: list[str] = []
+    characters = bot.accounts.characters(who[0])
+    if "maple" in new:
+        characters = list({n.strip().casefold(): n.strip() for n in new["maple"].split(",") if n.strip()}.values())
     for key, value in new.items():
         if key == "er" and (bot.er_players is None or bot.registrar is None or bot.er_service is None):
             return "이터널 리턴 기능이 꺼져 있어서 고칠 수 없음"
@@ -111,7 +116,7 @@ async def save(bot, who: Who, typed: dict[str, str]) -> str:
             new[key] = profile_in(value) or ""
             if not new[key]:
                 return "스팀은 프로필 링크나 7656으로 시작하는 17자리 번호로 적어야 함"
-        elif not re.fullmatch(_shape(key)[0], value):
+        elif not all(re.fullmatch(_shape(key)[0], one) for one in (characters if key == "maple" else [value])):
             return _shape(key)[1]
     if "er" in new:
         if nicks:
@@ -134,7 +139,7 @@ async def save(bot, who: Who, typed: dict[str, str]) -> str:
         accounts |= {"riot": both["lol"], "lol": "", "valorant": ""} if same else {"riot": "", **both}
     accounts |= {key: value for key, value in new.items() if key not in ("er", *RIOT) and not key.startswith(CODE)}
     codes = bot.accounts.ids(who[0]) | {key[len(CODE):]: value.lower() for key, value in new.items() if key.startswith(CODE)}
-    bot.accounts.put(who[0], who[1], {game: account for game, account in accounts.items() if account}, {key: code for key, code in codes.items() if code})
+    bot.accounts.put(who[0], who[1], {game: account for game, account in accounts.items() if account}, {key: code for key, code in codes.items() if code}, characters)
     for key in new:
         newcomers.settle(bot, who[0], key)
     return ""

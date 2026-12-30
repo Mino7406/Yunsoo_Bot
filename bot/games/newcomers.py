@@ -16,6 +16,7 @@ from bot.games.accounts import LABELS, WAITING, Teaching, owners_in, platform_ke
 from bot.names import SURNAMES, guest_id, has_title, newcomer, sayable
 from bot.persona import ChatLine, line_called
 from bot.responder import Outcome
+from bot.trigger import strip_invocation
 
 log = logging.getLogger(__name__)
 ASK_S = 180                 # how long "롤 닉 뭐임?" waits for the answer
@@ -36,6 +37,7 @@ class Asked(NamedTuple):
     bare: bool = True                       # one word will do; else it takes a full account or the wording ("닉은 ○○")
     tab: str = ""                           # the page of the record they wanted
     tries: int = 0
+    picks: tuple[str, ...] = ()             # a numbered list to pick from instead (maplepick.py)
 
 
 def _given(name: str) -> str:
@@ -123,6 +125,8 @@ async def meet(bot, history: list[ChatLine], channel_id: int = 0) -> None:
     on = bot.data.settings.get("stats_enabled", True)
     real = bot.real_person()
     for line in [l for l in history if l.new and l.kind != "bot"]:
+        if pick(bot, channel_id, line) is not None:
+            continue                                                                             # "김치전 보여줘" off the list is nobody new
         text = asking.said(line.text)
         me = (line.author_id, line.author)
         roster, names = known(bot)
@@ -190,6 +194,14 @@ def pending(bot, channel_id: int, author_id: int) -> Asked | None:
         del bot._acct_pending[(channel_id, author_id)]
         return None
     return asked
+
+
+def pick(bot, channel_id: int, line: ChatLine) -> int | None:
+    """What this message picks off the list its author was given, see asking.picked(). After the first pick it has to be "3번도"."""
+    asked, text = pending(bot, channel_id, line.author_id), strip_invocation(line.text)
+    if asked is None or not asked.picks or not asked.bare and not re.search(r"\S도(?=[\s?!.~]|$)", text):
+        return None
+    return asking.picked(text, asked.picks)
 
 
 def settle(bot, pid: int, game: str) -> None:

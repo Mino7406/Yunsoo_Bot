@@ -17,7 +17,7 @@ MIN_CONFIDENCE = 0.7
 SURE = 0.85            # a teaching between the two is asked back ("맞음?") instead of saved
 MAX_TOKENS = 400
 # a message with none of these has nothing to do with game accounts: no model call
-GATE = re.compile(r"메이플|옵치|오버워치|배틀\s?태그|배넷|롤(?![가-힣])|리그\s?오브|소환사|발로|라이엇|스팀|[Ss]team|워프|와프|닉네임|닉|계정|캐릭|본캐|아이디|전투력|유니온|무릉|헥사|스타포스|플탐|플레이\s?타임")
+GATE = re.compile(r"메이플|옵치|오버워치|배틀\s?태그|배넷|롤(?![가-힣])|리그\s?오브|소환사|발로|라이엇|스팀|[Ss]team|워프|와프|닉네임|닉|계정|캐릭|본캐|부캐|아이디|전투력|유니온|무릉|헥사|스타포스|플탐|플레이\s?타임")
 # short denials that need no game word when the bot has just learned something
 BARE_DENIAL = re.compile(r"아니|아냐|아님|틀렸|틀림|잘못|그거\s?말고|그게\s?아니")
 
@@ -30,6 +30,7 @@ SYSTEM = (
     "저장된 친구 것이면 owner에 \"self\" 또는 이름, 친구가 아닌 공개 닉네임을 직접 말했으면 owner=null에 account에 그 닉네임.\n"
     "- action=deny: 봇이 외운 것이 틀렸다고 말한다(\"내 닉네임이 정보가 아니라 …\", \"그거 아니야\", \"재열이 메이플 안 함\"). "
     "owner와 game을 채우고, 어떤 계정인지 말했으면 account도.\n"
+    "- 메이플은 한 사람이 캐릭터를 여러 개 가진다. 새 캐릭터를 알려주면 teach 하나뿐이고, 전에 외운 캐릭터가 틀렸다는 말(deny)이 아니다.\n"
     "- game: maple(메이플) overwatch(옵치·배틀태그) lol(롤) valorant(발로란트) riot(라이엇 계정) steam(스팀) warframe(워프레임) "
     "warframe_pc warframe_mobile 중 하나. 대화 흐름상 분명하면 메시지에 게임 이름이 없어도 된다.\n"
     "- owner: 말한 본인 얘기면 \"self\", 다른 사람이면 [사람들]에 있는 이름 그대로.\n"
@@ -40,6 +41,7 @@ SYSTEM = (
     "\"내 메이플 캐릭터 조회해줘 닉네임은 반마겸상안함 이야\" → teach(maple, self, 반마겸상안함) + query(maple, self, null)\n"
     "\"내 메이플 캐릭터 정보 알려줘\" → query(maple, self, null)  (정보는 이름이 아님)\n"
     "\"내 닉네임이 정보가 아니라 내 캐릭터는 반마겸상안함이야\" → deny(maple, self, 정보) + teach(maple, self, 반마겸상안함)\n"
+    "\"내 메이플 부캐는 불꽃머리야\" → teach(maple, self, 불꽃머리)  (이미 외운 캐릭터가 있어도 deny는 없음)\n"
     "\"최재열은 메이플을 아예안함\" → deny(maple, 최재열, null)\n"
     "\"진정\" (봇이 누구에게 닉을 물은 뒤) → 빈 목록\n"
     "\"오늘 점심 뭐먹지\" → 빈 목록"
@@ -80,7 +82,7 @@ def _parse(raw: str) -> list[dict] | None:
 
 
 def validate(items: list[dict], text: str, speaker: tuple[int, str], roster: dict[str, int], names: dict[int, str], known) -> Plan:
-    """Keep only what the message really backs up. `known(pid)` gives the accounts on file for a person."""
+    """Keep only what the message really backs up. `known(pid)` gives the accounts on file for a person as (game, account)."""
     teachings: list[Teaching] = []
     unsure: list[Teaching] = []
     denials: list[tuple[int, str, str, str | None]] = []
@@ -123,10 +125,10 @@ def validate(items: list[dict], text: str, speaker: tuple[int, str], roster: dic
                 continue                              # it named something the message never said
             acc = acc_raw if isinstance(acc_raw, str) and acc_raw.strip() and acc_raw.strip() in text else None   # (a saved name may be a word like 정보)
             if game is None and acc:
-                game = next((g for g, a in on_file.items() if a == acc), None)
+                game = next((g for g, a in on_file if a == acc), None)
             if game is None:
                 continue
-            if game in on_file and (acc is None or on_file[game] == acc):
+            if any(g == game and acc in (None, a) for g, a in on_file):
                 denials.append((owner[0], owner[1], game, acc))
         elif action == "query" and query is None:
             if owner is not None:
@@ -158,7 +160,7 @@ def classify(complete, text: str, speaker: tuple[int, str], roster: dict[str, in
     people = _people_in(text, speaker, roster, names)
     known_lines = []
     for pid, pname in {speaker, *people}:
-        for g, a in known(pid).items():
+        for g, a in known(pid):
             known_lines.append(f"{pname}: {LABELS.get(g, g)}({g}) = {a}")
     prompt = _prompt(text, speaker[1], sorted({n for n in names.values()}), recent, known_lines, last_bot)
     try:

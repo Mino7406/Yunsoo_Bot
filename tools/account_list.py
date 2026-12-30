@@ -34,6 +34,8 @@ def collect(folder: Path) -> tuple[dict[str, str], dict[str, dict[str, list[str]
             of = [g for g in RIOT if g not in accounts] if game == "riot" else ["warframe" if game.startswith("warframe") else game]
             for g in of:
                 games.setdefault(g, {}).setdefault(pid, []).append(account)
+        if entry.get("maples"):                  # one person has several characters
+            games["maple"].setdefault(pid, []).extend(entry["maples"])
         if entry.get("ids"):
             games["warframe"].setdefault(pid, []).append("(계정 코드 등록됨)")
     by_name: dict[str, str] = {}

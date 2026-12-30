@@ -75,6 +75,25 @@ def said(line: str) -> str:
     return f"윤수씨 {text}" if text != line and his else text
 
 
+_ORDINALS = ("첫", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열")
+_PICKED = (r"^(?:(?:음+|아+|ㅇㅇ|그럼|그냥|난|나는?)[\s,]+)?(?:{})\s*(?:캐릭터|캐릭|꺼|거|것|걸|껄)?(?:으로|로|을|를|요|이요|이|임|도)?"
+           rf"(?:\s*(?:좀|한번|{_STAT}(?:을|를|도)?|{_VERB}|ㄱ+|고고|부탁\S*|해줘|주셈|줘|볼래|보자|골라\S*|[ㅋㅎㅇ]+))*[\s.!~?]*$")
+
+
+def picked(text: str, names) -> int | None:
+    """Which of the numbered names a message picks ("2", "2번꺼 ㄱㄱ", "두번째", "불꽃머리로"): its place from 0, -1 for a number that is not on
+    the list, None when the message says anything else."""
+    text = text.strip()
+    for at in sorted(range(len(names)), key=lambda i: -len(names[i])):
+        if re.search(_PICKED.replace("{}", re.escape(names[at]), 1), text, re.I):
+            return at
+    m = re.search(_PICKED.replace("{}", rf"(?P<n>\d{{1,2}})\s*(?:번째|번|\.)?|(?P<nth>{'|'.join(_ORDINALS)})\s?번째", 1), text)
+    if m is None:
+        return None
+    at = int(m.group("n")) - 1 if m.group("n") else _ORDINALS.index(m.group("nth"))
+    return at if 0 <= at < len(names) else -1
+
+
 def for_accounts(text: str) -> bool:
     """Are the accounts themselves asked for, without saying of which game ("가람이랑 지우 계정 알려줘", "내 닉 뭐임")?"""
     return bool(_ACCOUNTS.search(text)) and "#" not in text and not re.search(_ANY_GAME, text) and game_in(text) is None and not _NOT_ASKING.search(text)
@@ -184,7 +203,7 @@ def follow_up(text: str, known, last: tuple[str, str, float] | None) -> Ask | No
     """"가람이 것도 보여줘", "가람이도 전적 보여줘", "가람이는?", "내꺼도 ㄱㄱ" after a record: the same game (and mode, unless another is named) of somebody else.
     last: (the game, the mode, when) of that record. None when the message says anything else, or names nobody."""
     age = time.time() - last[2] if last else FOLLOW_S
-    if age >= FOLLOW_S or last[0] not in _SAID or len(text) > 30 or re.search(_ANY_GAME, text) or game_in(text) or _NOT_ASKING.search(text):
+    if age >= FOLLOW_S or last[0] not in _SAID or len(text) > 30 or for_accounts(text) or re.search(_ANY_GAME, text) or game_in(text) or _NOT_ASKING.search(text):
         return None
     if re.search(JEONJEOK, text) and not re.search(rf"{JEONJEOK}도|\S도\s", text) or re.search(r"\S(?:한테|에게|께)(?!\S)", re.sub(SELF_TO, "", text)):
         return None                                                 # "가람이 전적 보여줘" opens the menu

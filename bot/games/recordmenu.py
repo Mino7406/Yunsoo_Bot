@@ -8,7 +8,7 @@ import re
 import discord
 
 from bot.er.intent import JEONJEOK, ErPlayer, ErRequest
-from bot.games import card as card_mod, steam
+from bot.games import card as card_mod, maplepick, steam
 from bot.games.accounts import WARFRAME_KEYS, Teaching
 from bot.names import HANGING, find as find_name, join_titles, plain_self
 from bot.responder import Outcome
@@ -73,9 +73,10 @@ def on_file(bot, person: tuple[int, str]) -> dict[str, tuple[str, str]]:
         account = mine.get(game) or mine.get("riot")
         if account:
             out[game] = (account, account)
-    for game in ("overwatch", "maple"):
-        if mine.get(game):
-            out[game] = (mine[game], mine[game])
+    if mine.get("overwatch"):
+        out["overwatch"] = (mine["overwatch"], mine["overwatch"])
+    if mine.get("maple"):                        # one person has several characters
+        out["maple"] = (", ".join(bot.accounts.characters(pid)), mine["maple"])
     codes = bot.accounts.ids(pid) if bot.accounts else {}
     key = next((k for k in WARFRAME_KEYS if k in codes), None)
     if key:
@@ -199,13 +200,13 @@ class RecordMenu(discord.ui.LayoutView):
             box.add_item(discord.ui.Separator())
         for game in (g for g in self.games if g in known):
             show = discord.ui.Button(label="보기", style=discord.ButtonStyle.primary)
-            show.callback = self._show(game, known[game][1])
+            show.callback = self._which if game == "maple" else self._show(game, known[game][1])
             box.add_item(discord.ui.Section(f"{logo(game)} **{GAMES[game][0]}**\n-# {discord.utils.escape_markdown(known[game][0])}", accessory=show))
         box.add_item(discord.ui.Separator())
-        missing = [g for g in self.games if g not in known]
+        missing = [g for g in self.games if g not in known or g == "maple"]
         if missing:
             add = discord.ui.Select(placeholder=f"➕ {self.person[1]} 계정 추가", options=[
-                discord.SelectOption(label=GAMES[g][0], value=g, description=GAMES[g][3], emoji=logo(g)) for g in missing])
+                discord.SelectOption(label="메이플 캐릭터 더 추가" if g in known else GAMES[g][0], value=g, description=GAMES[g][3], emoji=logo(g)) for g in missing])
             add.callback = self._add(add)
             box.add_item(discord.ui.ActionRow(add))
         others = [p for p in friends(self.bot) if p[0] != self.person[0]][:MAX_FRIENDS]
@@ -222,6 +223,23 @@ class RecordMenu(discord.ui.LayoutView):
         box.add_item(discord.ui.ActionRow(find, close))
         self.add_item(box)
 
+    def draw_characters(self, names: list[str]) -> None:
+        """Which of the person's characters? A button for each."""
+        self.clear_items()
+        box = discord.ui.Container(discord.ui.TextDisplay(f"## {logo('maple')} {self.person[1]} 메이플\n{self.bot._rng.choice(maplepick.ASKS)}"),
+                                   accent_colour=discord.Colour(COLOR))
+        buttons = []
+        for i, name in enumerate(names, 1):
+            button = discord.ui.Button(label=f"{i}. {name}", style=discord.ButtonStyle.primary)
+            button.callback = self._show("maple", name, name)
+            buttons.append(button)
+        for at in range(0, len(buttons), 5):
+            box.add_item(discord.ui.ActionRow(*buttons[at:at + 5]))
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = self._back
+        box.add_item(discord.ui.ActionRow(back))
+        self.add_item(box)
+
     def _wait(self, game: str, what: str) -> None:
         self.clear_items()
         self.add_item(discord.ui.Container(discord.ui.TextDisplay(f"{logo(game)} **{GAMES[game][0]}** 찾는 중\n-# {discord.utils.escape_markdown(what)} · 잠만"),
@@ -234,10 +252,12 @@ class RecordMenu(discord.ui.LayoutView):
         return False
 
     # --- what the buttons and lists do ---------------------------------------------------------------------------------
-    async def run(self, interaction: discord.Interaction, game: str, what: str, job) -> None:
-        """Say it is looking, then post the record and take the card down, or bring the card back with what went wrong."""
-        self._wait(game, what)
-        await interaction.response.edit_message(view=self)
+    async def run(self, interaction: discord.Interaction, game: str, what: str, job, waiting: bool = False) -> None:
+        """Say it is looking (unless the card is waiting already), then post the record and take the card down, or bring the card back with
+        what went wrong."""
+        if not waiting:
+            self._wait(game, what)
+            await interaction.response.edit_message(view=self)
         try:
             out, problem = await job(self)
         except Exception:
@@ -253,14 +273,29 @@ class RecordMenu(discord.ui.LayoutView):
         if session is not None and session.active:
             session.mark_replied()
 
-    def _show(self, game: str, account: str):
+    def _show(self, game: str, account: str, what: str = "", waiting: bool = False):
         async def job(menu):
             out = await record(self.bot, self.person, game, account, self.line, self.history, self.channel.id)
             return (out, "") if out.files else (None, out.messages[0] if out.messages else "전적을 못 가져옴")
 
         async def callback(interaction: discord.Interaction) -> None:
-            await self.run(interaction, game, self.person[1], job)
+            await self.run(interaction, game, what or self.person[1], job, waiting)
         return callback
+
+    async def _which(self, interaction: discord.Interaction) -> None:
+        """The only character is shown at once, of several one is picked first. Looking for them may take longer than a press can wait."""
+        self._wait("maple", self.person[1])
+        await interaction.response.edit_message(view=self)
+        names = await maplepick.characters(self.bot, self.person[0])
+        if len(names) == 1:
+            await self._show("maple", names[0], waiting=True)(interaction)
+            return
+        self.draw_characters(names) if names else self.draw()
+        await interaction.edit_original_response(view=self)
+
+    async def _back(self, interaction: discord.Interaction) -> None:
+        self.draw()
+        await interaction.response.edit_message(view=self)
 
     def _add(self, menu: discord.ui.Select):
         async def callback(interaction: discord.Interaction) -> None:

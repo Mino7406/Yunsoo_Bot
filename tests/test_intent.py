@@ -23,7 +23,7 @@ def item(action, game=None, owner="self", account=None, conf=0.95):
 
 def read(complete, text, known=None, speaker=ME):
     known = known or {}
-    return intent.classify(complete, text, speaker, ROSTER, NAMES, lambda pid: known.get(pid, {}), [])
+    return intent.classify(complete, text, speaker, ROSTER, NAMES, lambda pid: list(known.get(pid, {}).items()), [])
 
 
 def test_a_request_is_not_a_name_and_the_name_said_apart_is_taught():
