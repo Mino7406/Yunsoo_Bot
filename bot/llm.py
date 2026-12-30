@@ -1,14 +1,16 @@
 """LLM provider behind one small interface, so Gemini can be swapped for Claude later."""
 import json
 import logging
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Protocol
 
 from config import Config
 
 log = logging.getLogger("yunsoo.llm")
-MAX_MESSAGES = 3
+MAX_MESSAGES = 4          # what an answer may need at most (Warframe builds); ordinary chat is cut shorter by the responder
 # Marks where the part of a system prompt that never changes between calls ends. Claude caches everything before it
 # (a cache read costs a tenth of normal input), Gemini just ignores the mark.
 CACHE_BREAK = "\n\n<<<CACHE_BREAK>>>\n\n"
@@ -29,9 +31,71 @@ class LLMReply:
 
 
 @dataclass
-class SearchAnswer:
-    messages: list[str]
-    source: str | None  # first cited/visited URL, shown so friends can check
+class Finding:
+    """One thing a web page was cited for."""
+    text: str
+    url: str
+    title: str = ""
+    quote: str = ""          # the words on the page it rests on
+    day: date | None = None  # when the page was last changed, if the search knows
+
+
+@dataclass
+class Research:
+    findings: list[Finding]
+    unknown: list[str] = field(default_factory=list)  # what it looked for and could not confirm
+    text: str = ""
+
+
+UNCONFIRMED = "확인 못 함:"  # how a line starts that says what could not be confirmed
+_AGO_RE = re.compile(r"(\d+)\s+(hour|day|week|month|year)s?\s+ago", re.I)
+_AGO_DAYS = {"hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def page_day(age: str | None) -> date | None:
+    """The day in a search result's page_age ("April 30, 2025", "2025-04-30", "3 days ago")."""
+    age = (age or "").strip()
+    ago = _AGO_RE.fullmatch(age)
+    if ago:
+        return date.today() - timedelta(days=int(ago.group(1)) * _AGO_DAYS[ago.group(2).lower()])
+    for text, form in ((age, "%B %d, %Y"), (age, "%b %d, %Y"), (age[:10], "%Y-%m-%d")):
+        try:
+            return datetime.strptime(text, form).date()
+        except ValueError:
+            pass
+    return None
+
+
+def read_research(blocks: list) -> Research:
+    """The lines of a searched answer that cite a page, each with that page. A line without a citation is the model's own word (or a
+    page that merely came up in the results), so it is no finding."""
+    days: dict[str, date | None] = {}
+    lines: list[tuple[str, list]] = [("", [])]
+    for b in blocks:
+        if getattr(b, "type", "") != "text":
+            failed = getattr(getattr(b, "content", None), "error_code", None)
+            if failed:
+                log.warning("web search error: %s", failed)
+            for r in b.content if isinstance(getattr(b, "content", None), list) else []:
+                if getattr(r, "url", None):
+                    days[r.url] = page_day(getattr(r, "page_age", None))
+            lines.append(("", []))   # what is said after a search is a new line
+            continue
+        cites = [c for c in getattr(b, "citations", None) or [] if getattr(c, "url", None)]
+        for i, part in enumerate(b.text.split("\n")):
+            if i:
+                lines.append(("", []))
+            text, had = lines[-1]
+            lines[-1] = (text + part, had + (cites if part.strip() else []))
+    out = Research([], [], "\n".join(t.strip() for t, _ in lines if t.strip()))
+    for text, cites in lines:
+        text = text.strip().lstrip("-*• ").strip()
+        if text.startswith(UNCONFIRMED):
+            out.unknown.append(text[len(UNCONFIRMED):].strip())
+        elif text and cites:
+            c = cites[0]
+            out.findings.append(Finding(text, c.url, getattr(c, "title", None) or "", getattr(c, "cited_text", None) or "", days.get(c.url)))
+    return out
 
 
 class LLMBlocked(Exception):
@@ -47,6 +111,9 @@ class LLMUnavailable(Exception):
 
 
 SERVER_RETRY_DELAYS = (2.0, 5.0)
+MAX_SEARCHES = 4          # per question: enough to look a name up and check it on a second page
+MAX_RESUMES = 2
+RESEARCH_TIMEOUT_S = 60   # several searches in one call take longer than a chat reply
 CAPTION_PROMPT = ("디스코드 단톡방에 올라온 이미지(사진·짤·스티커·이모지)다. 뭐가 보이는지, 무슨 밈·분위기인지, "
                   "글자가 있으면 그 글자까지 한국어 한 줄(40자 이내)로만 설명해라. 설명만 출력.")
 
@@ -252,48 +319,37 @@ class ClaudeProvider:
         self._log_usage(resp)
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
 
-    def search_answer(self, system: str, prompt: str, domains: tuple[str, ...]) -> SearchAnswer:
-        """Answer a factual question with Claude's web search (trusted domains first when given)."""
+    def research(self, system: str, prompt: str, domains: tuple[str, ...] = ()) -> Research:
+        """Look something up with Claude's web search (the whole web, or only the given sites) and keep what the pages are cited for."""
         import anthropic
 
         # basic tool: the 20260209 variant spent its first search on an invalid_tool_input error every time (tested)
-        tool = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+        tool = {"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES}
         if domains:
             tool["allowed_domains"] = list(domains)
+        messages: list[dict] = [{"role": "user", "content": prompt}]
+        blocks: list = []
         try:
-            resp = self._client.messages.create(
-                model=self._model, max_tokens=2048, system=system,
-                messages=[{"role": "user", "content": prompt}],
-                tools=[tool], output_config={"effort": "low"},
-            )
+            for _ in range(MAX_RESUMES + 1):
+                resp = self._client.messages.create(
+                    model=self._model, max_tokens=8000, system=system, messages=messages,
+                    tools=[tool], output_config={"effort": "medium"}, timeout=RESEARCH_TIMEOUT_S,
+                )
+                if resp.stop_reason == "refusal":
+                    raise LLMBlocked("refusal")
+                blocks += resp.content
+                if resp.stop_reason != "pause_turn":
+                    break
+                messages = [*messages, {"role": "assistant", "content": resp.content}]   # a long search is handed back halfway
         except anthropic.RateLimitError as e:
             raise LLMRateLimited(str(e)) from e
         except anthropic.BadRequestError as e:
             if "credit balance" in str(e).lower():
                 raise LLMRateLimited(str(e)) from e
-            raise
+            raise LLMUnavailable(str(e)) from e   # e.g. a site that does not let the search in: the caller goes on without it
         except (anthropic.InternalServerError, anthropic.APIConnectionError) as e:
             raise LLMUnavailable(str(e)) from e
-        if resp.stop_reason == "refusal":
-            raise LLMBlocked("refusal")
-        texts, final, source = [], [], None
-        for b in resp.content:
-            btype = getattr(b, "type", "")
-            if btype == "text":
-                texts.append(b.text)
-                final.append(b.text)
-                for c in getattr(b, "citations", None) or []:
-                    source = source or getattr(c, "url", None)
-            elif btype == "web_search_tool_result":
-                final = []  # whatever was said before/between searches ("검색해볼게") is not part of the answer
-                if source is None:
-                    results = b.content if isinstance(getattr(b, "content", None), list) else []
-                    source = next((getattr(r, "url", None) for r in results if getattr(r, "url", None)), None)
-        lines = [l.strip() for l in "".join(final or texts).splitlines() if l.strip()]
-        if not lines:
-            raise LLMBlocked("empty output")
-        return SearchAnswer(lines[:MAX_MESSAGES], source)
-
+        return read_research(blocks)
 
     def describe_image(self, url: str, prompt: str = CAPTION_PROMPT) -> str:
         """One short Korean caption for a photo/sticker/emoji/GIF preview, written into the chat history."""

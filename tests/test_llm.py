@@ -12,9 +12,9 @@ def test_parse_reply_json():
     assert r == LLMReply(True, ["ㅇㅇ"], None)
 
 
-def test_parse_reply_truncates_to_3():
-    r = parse_reply('{"reply": true, "messages": ["a","b","c","d"], "gif": "https://tenor.com/view/x-1"}')
-    assert r.messages == ["a", "b", "c"]
+def test_parse_reply_truncates_to_4():
+    r = parse_reply('{"reply": true, "messages": ["a","b","c","d","e"], "gif": "https://tenor.com/view/x-1"}')
+    assert r.messages == ["a", "b", "c", "d"]
     assert r.gif == "https://tenor.com/view/x-1"
 
 
@@ -23,7 +23,7 @@ def test_parse_reply_false_has_no_messages():
 
 
 def test_parse_reply_plain_text_fallback():
-    assert parse_reply("엄준\n\n흠.\nㅋㅋ\n넷째") == LLMReply(True, ["엄준", "흠.", "ㅋㅋ"], None)
+    assert parse_reply("엄준\n\n흠.\nㅋㅋ\n넷째\n다섯째") == LLMReply(True, ["엄준", "흠.", "ㅋㅋ", "넷째"], None)
 
 
 def test_parse_reply_empty_raises_blocked():

@@ -1617,6 +1617,7 @@ class YunsooBot(discord.Client):
 
     async def _search(self, channel, history: list[ChatLine], question: InfoQuestion) -> Outcome | None:
         started = time.monotonic()
+        holdon.begin()
         async with channel.typing():  # web search takes a few seconds
             outcome = await asyncio.to_thread(self.responder.answer_game, history, question)
         log.info("game search (%s) took %.1fs%s", question.game, time.monotonic() - started, "" if outcome else ": nothing was asked")

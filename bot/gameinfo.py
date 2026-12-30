@@ -1,5 +1,6 @@
 """Spot game-info questions (워프레임, 이터널리턴, 오버워치, or anything with '검색') that deserve a web search."""
 import re
+import urllib.parse
 from dataclasses import dataclass
 
 
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 class Game:
     name: str               # how the prompt refers to it
     keywords: tuple[str, ...]
-    domains: tuple[str, ...]  # trusted sites searched first (subdomains included)
+    domains: tuple[str, ...]  # official sites, wikis and stat sites, searched when the open web confirms nothing (subdomains included)
 
 
 GAMES: dict[str, Game] = {
@@ -15,28 +16,48 @@ GAMES: dict[str, Game] = {
                                          # in-game terms, so "바불 토리드 세팅 알려줘" counts as Warframe
                                          "바불", "토리드", "아케인", "리븐", "인카논", "헬민스", "레일잭", "듀비리",
                                          "스틸패스", "프라임 파츠", "에이도론", "아르콘", "엑실러스", "갈바나이즈"),
-                     ("namu.wiki", "gall.dcinside.com", "wiki.warframe.com", "www.warframe.com")),
+                     ("namu.wiki", "wiki.warframe.com", "www.warframe.com")),
     "eternal_return": Game("이터널 리턴 (Eternal Return)", ("이터널리턴", "이터널 리턴", "이리", "이터", "eternal return",
                                                          "실험체", "루미아", "코발트", "레니", "샬럿", "마커스",
                                                          "블레어", "카티아", "츠바메", "시렌", "리오"),
-                           ("namu.wiki", "gall.dcinside.com", "dak.gg", "playeternalreturn.com")),
+                           ("namu.wiki", "dak.gg", "playeternalreturn.com")),
     "overwatch": Game("오버워치 2 (Overwatch 2)", ("오버워치", "옵치", "overwatch", "메르시", "경쟁전", "겐지",
                                                  "트레이서", "라인하르트", "키리코", "솔져", "소전", "엠레", "시에라"),
-                      ("namu.wiki", "gall.dcinside.com", "op.gg", "overwatch.blizzard.com")),
+                      ("namu.wiki", "op.gg", "overwatch.blizzard.com")),
     "lol": Game("리그 오브 레전드 (League of Legends)", ("롤", "리그오브레전드", "리그 오브 레전드", "칼바람", "소환사의 협곡",
                                                        "롤체", "롤토체스", "lol", "league of legends"),
-                ("namu.wiki", "gall.dcinside.com", "op.gg", "www.leagueoflegends.com", "lol.fandom.com")),
+                ("namu.wiki", "op.gg", "www.leagueoflegends.com", "lol.fandom.com")),
     "maple": Game("메이플스토리 (MapleStory)", ("메이플스토리", "메이플", "maplestory", "엠플", "메이플m"),
-                  ("namu.wiki", "gall.dcinside.com", "maplestory.nexon.com", "www.inven.co.kr")),
+                  ("namu.wiki", "maplestory.nexon.com")),
     "valorant": Game("발로란트 (VALORANT)", ("발로란트", "발로", "valorant", "스파이크 설치"),
-                     ("namu.wiki", "gall.dcinside.com", "op.gg", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
+                     ("namu.wiki", "op.gg", "playvalorant.com", "valorant.fandom.com", "blitz.gg")),
     "zzz": Game("젠레스 존 제로 (Zenless Zone Zero)", ("젠레스 존 제로", "젠레스존제로", "젠레스", "젠존제", "젠존", "zenless"),
-                ("namu.wiki", "gall.dcinside.com", "zenless.hoyoverse.com")),
+                ("namu.wiki", "zenless.hoyoverse.com")),
     "wuwa": Game("명조 (Wuthering Waves)", ("명조", "워더링 웨이브", "워더링웨이브", "wuthering waves", "wuwa"),
-                 ("namu.wiki", "gall.dcinside.com", "wutheringwaves.kurogames.com")),
+                 ("namu.wiki", "wutheringwaves.kurogames.com")),
     "pokemon_champions": Game("포켓몬 챔피언스 (Pokémon Champions)", ("포켓몬 챔피언스", "포켓몬챔피언스", "포챔", "포켓몬", "pokemon champions"),
-                              ("namu.wiki", "gall.dcinside.com", "op.gg", "pokemon.com")),
+                              ("namu.wiki", "op.gg", "pokemon.com")),
 }
+# What a page is worth as a source, best first. A post on a board is one person's word; an old revision of a wiki page was replaced.
+SOURCE_KINDS = ("공식", "통계 사이트", "위키", "커뮤니티 글", "웹 글", "위키 옛날 판")
+_SITES = (("위키", ("namu.wiki", "wiki.warframe.com", "fandom.com", "wikipedia.org")),
+          ("통계 사이트", ("op.gg", "dak.gg", "blitz.gg")),
+          ("커뮤니티 글", ("dcinside.com", "inven.co.kr", "arca.live", "fmkorea.com", "ruliweb.com", "reddit.com", "forums.warframe.com")),
+          ("공식", ("nexon.com", "warframe.com", "playeternalreturn.com", "blizzard.com", "leagueoflegends.com", "riotgames.com",
+                  "playvalorant.com", "hoyoverse.com", "kurogames.com", "pokemon.com")))
+
+
+def source_kind(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    kind = next((k for k, sites in _SITES if any(host == s or host.endswith("." + s) for s in sites)), "웹 글")
+    if kind == "공식" and "/community" in parts.path.lower():
+        return "커뮤니티 글"   # the board on the official site
+    if host.endswith("namu.wiki") and "uuid=" in parts.query:
+        return "위키 옛날 판"
+    return kind
+
+
 # short nicknames that are also the start of ordinary words ("롤케이크", "발로차다"): only the word itself or with a particle
 _STRICT_SHORT = {"롤", "발로", "명조"}  # "명조체" is a typeface
 

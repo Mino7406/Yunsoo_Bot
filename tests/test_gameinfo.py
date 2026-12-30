@@ -1,6 +1,6 @@
 import pytest
 
-from bot.gameinfo import GAMES, detect_info_question
+from bot.gameinfo import GAMES, detect_info_question, source_kind
 
 
 @pytest.mark.parametrize("text,game", [
@@ -35,9 +35,10 @@ def test_other_games_only_when_asked_to_search():
     assert detect_info_question("엘든링 재밌냐") is None
 
 
-def test_korean_community_sources_first():
+def test_the_trusted_sites_of_a_game_are_no_message_boards():
     for g in GAMES.values():
-        assert g.domains[:2] == ("namu.wiki", "gall.dcinside.com")
+        kinds = {source_kind(f"https://{d}/") for d in g.domains}
+        assert "공식" in kinds and kinds <= {"공식", "통계 사이트", "위키"}, g.name
 
 
 def test_lol_and_valorant_questions_are_game_questions():
@@ -54,17 +55,16 @@ def test_lol_and_valorant_questions_are_game_questions():
 def test_every_named_game_gets_the_expert_brief_and_three_lines():
     import random
     from bot.gameinfo import detect_info_question
-    from bot.llm import SearchAnswer
-    from tests.test_responder import FakeSearch, _game_history, responder
+    from tests.test_responder import FakeSearch, _game_history, looked_up, responder, told
     raw = ["하나", "둘", "셋", "넷"]
     for text, game in (("롤 이번 패치 뭐 바뀜", "lol"), ("옵치 이번 업뎃 뭐임", "overwatch"), ("이리 이번 업뎃 뭐임", "eternal_return")):
-        p = FakeSearch(search=SearchAnswer(raw, None))
+        p = FakeSearch(told(*raw), search=looked_up("이번 업데이트 내용"))
         out = responder(p).answer_game(_game_history(), detect_info_question(text))
         assert out.messages == raw[:3], game
-        assert "게임 전문가 모드" in p.last_system and "워프레임 전문가 모드" not in p.last_system
-    p = FakeSearch(search=SearchAnswer(raw, None))
+        assert "게임 전문가 모드" in p.systems[0] and "워프레임 전문가 모드" not in p.systems[0]
+    p = FakeSearch(told(*raw), search=looked_up("이번 업데이트 내용"))
     assert responder(p).answer_game(_game_history(), detect_info_question("이번 업뎃 검색해줘")).messages == raw[:2]  # no game: as before
-    assert "전문가 모드" not in p.last_system
+    assert "전문가 모드" not in p.systems[0]
 
 
 def test_things_that_change_daily_are_searched_and_maple_is_a_game():

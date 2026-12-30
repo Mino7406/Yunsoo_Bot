@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 
 from typing import TYPE_CHECKING
 
-from bot.gameinfo import InfoQuestion
+from bot.gameinfo import SOURCE_KINDS, InfoQuestion, source_kind
 from bot.games import versus
-from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
+from bot.llm import UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail, is_flowing, QUESTION_EMOJI)
 from bot.trigger import is_called, refers_to_real, strip_invocation
@@ -94,7 +94,7 @@ _ASKING_WHY_RE = re.compile(
     r"[\s,]*(?:근데|그런데|아니)?\s*(?:왜|뭘|뭐)\s*(?:그렇게\s*)?(?:물음|물어봄|물어보냐|물어봐|물어|묻냐|묻는데|궁금해함|궁금함|궁금해|궁금하냐)[?!~ㅋ\s]*$")
 # replies that pick a fight or turn the question around instead of answering ("어제자는 왜 찾음", "먼저 까고 얘기하셈")
 _UNKNOWN_RE = re.compile(r"모르겠|모름|몰라|처음\s?(?:들|봄|듣)|뭔지\s?모|잘\s?모|그\s?얘기는\s?안|얘기는\s?안\s?함|패치\s?노트나|찾아\s?봐라|검색\s?해\s?봐라|뭔\s?소린지|무슨\s?말인지|뭔데\s?[?？]?$")
-_NOT_FOUND_RE = re.compile(r"모르겠|모름|못\s?찾|없음|확인\s?못")
+_NOT_FOUND_RE = re.compile(r"모르겠|모름|못\s?찾|확인\s?(?:못|안)")
 _ASKING_RE = re.compile(r"[?？]|뭐|뭔|뭘|누구|언제|어디|왜|어떻게|알아|몰라|인지|뜻|무슨|몇|얼마")
 
 
@@ -221,12 +221,75 @@ _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 3
 SOURCE_HEAD = "\n-# 출처: "  # small print under the last line of an answer from the web
 NOT_ASKED = "PASS"       # what the search answers when the message was no question
+UNSURE = ("그건 확실하게 모르겠음", "찾아봐도 확실한 게 없어서 모르겠음", "그건 정확히 모르겠음")   # nothing on the web backs an answer
+MAX_FINDINGS = 8
+PRICE_DAYS = 60          # a price in a game is worth nothing after this long
+_PRICE_RE = re.compile(r"시세|가격|얼마에|환율|주가|비트코인")
+_SHAKY = ("커뮤니티 글", "웹 글", "위키 옛날 판")
+_OWN_RECORD_RE = re.compile(r"사용\s?빈도|사용률|킬\s?수|사용\s?시간")
+OWN_RECORD = Finding("무기별 사용 빈도·킬 수·사용 시간 같은 내 계정 기록은 외부 사이트가 아니라 게임 안 프로필의 통계 화면에서 본다", "")
+# The two ways an answer goes wrong that can be checked word for word: a number, or an "only there", that no source gave
+_QUANTITY_RE = re.compile(r"\d+(?:[.,]\d+)*|[수몇]\s?[십백천만](?=\s?(?:[억만조개번원명판배]|시간|메소))")
+_ONLY_RE = re.compile(r"에서만|에게만|한테만|유일|밖에\s?(?:안|못)\s?(?:나|얻|구|드|주|줌)")
+_ONLY_BACKED_RE = re.compile(r"(?<![\d십백천지다])만(?=[\s.,)]|$)|유일|밖에|전용")   # not the 만 of "하지만", "다만"
+_SWEAR_NUMBER_RE = re.compile(r"(?<=[시씨븅병빙개새지좆조존꺼애느이염엠])\d{1,2}(?=[가-힣])(?![억만천백조개번원명판배초분시월일층성강렙퍼])")   # "시1발", "븅1신"
+
+
+def _numbers(text: str) -> set[str]:
+    out = set()
+    for token in re.findall(r"\d+(?:[.,]\d+)*", text):
+        token = token.replace(",", "")
+        for part in token.split(".") if token.count(".") > 1 else [token]:   # 2026.03.08 is three numbers, 14.3 is one
+            whole, _, rest = part.partition(".")
+            rest = rest.rstrip("0")
+            out.add((whole.lstrip("0") or "0") + (f".{rest}" if rest else ""))
+    return out
+
+
+def unbacked(line: str, backing: str, dates: str = "") -> list[str]:
+    """The numbers ("250억", "수백 억") and exclusive claims ("~에서만") of an answer that are nowhere in what it was answered from.
+    dates: today and the days of the sources, which back a date only ("12월 30일", not "30억")."""
+    line = _SWEAR_NUMBER_RE.sub("", _CUSTOM_EMOJI_RE.sub(" ", line))
+    known, days, flat = _numbers(backing), _numbers(dates.replace("-", " ")), re.sub(r"\s", "", backing)
+    out = []
+    for m in _QUANTITY_RE.finditer(line):
+        said = m.group()
+        backed = known | days if re.match(r"\s?[년월일]", line[m.end():]) else known
+        if not (_numbers(said) <= backed if said[0].isdigit() else re.sub(r"\s", "", said) in flat):
+            out.append(said)
+    if not _ONLY_BACKED_RE.search(backing):
+        out += [m.group() for m in _ONLY_RE.finditer(line)]
+    return out
+
+
+def _usable(findings: list[Finding], question: str) -> list[Finding]:
+    """The findings an answer may rest on, best source first. For a price, figures from an old page are left out, and those from a post
+    nobody knows the day of."""
+    if _PRICE_RE.search(question):
+        oldest = datetime.date.today() - datetime.timedelta(days=PRICE_DAYS)
+        old = lambda f: f.day < oldest if f.day else source_kind(f.url) in ("커뮤니티 글", "위키 옛날 판")
+        findings = [f for f in findings if not re.search(r"\d", f.text) or not old(f)]
+    return sorted(findings, key=lambda f: SOURCE_KINDS.index(source_kind(f.url)))[:MAX_FINDINGS]
+
+
+def _finding_line(f: Finding) -> str:
+    if not f.url:
+        return f"- {f.text}"
+    return f"- [{source_kind(f.url)}, {f.day or '날짜 모름'}] {f.text}" + (f' (원문: "{f.quote}")' if f.quote else "")
+
+
+def _source_of(messages: list[str], findings: list[Finding]) -> str | None:
+    """The page the answer came from: the finding that shares the most with what was said."""
+    said = _bigrams(" ".join(messages))
+    score, best = max(((len(said & _bigrams(f"{f.text} {f.quote}")), -i) for i, f in enumerate(findings)), default=(0, 0))
+    return findings[-best].url or None if score else None
+
+
 MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
 MAX_WARFRAME_LINES = 4  # Warframe is 윤수's life: his answers there are allowed to be fuller
 MAX_GAME_LINES = 3      # any other named game (Eternal Return, Overwatch, LoL, Valorant...): room for exact numbers
 GAME_EXPERT = (
     "\n\n[게임 전문가 모드] — 이 게임은 잘 아는 사람처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 3줄까지 풀린다)\n"
-    "- 공식 사이트·공식 패치노트·위키로 수치와 날짜를 확인해라. 커뮤니티는 용어와 메타 확인용이다.\n"
     "- 캐릭터·무기·아이템·스킬은 정확한 이름과 숫자로 말해라 ('쿨다운 10초에서 9초로', '체력 930에서 900으로'). 뭉뚱그리지 마라.\n"
     "- 지금 패치 기준인지 확인해라. 패치가 바뀌면 달라지는 정보(티어, 밸런스, 메타)는 어느 패치 기준인지 짧게 밝혀라.\n"
     "- 한 줄은 55자 안팎, 최대 3줄. 확실하지 않은 수치는 쓰지 말고 '정확한 수치는 모르겠음'이라고 해라.\n"
@@ -234,7 +297,6 @@ GAME_EXPERT = (
 )
 WARFRAME_EXPERT = (
     "\n\n[워프레임 전문가 모드] — 워프레임은 윤수가 6천 시간 넘게 한 게임이다. 이 질문엔 전문가처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 풀린다)\n"
-    "- 영어 위키(wiki.warframe.com)와 공식 패치노트로 수치·드랍처·확률을 확인해라. 한국어 커뮤니티는 용어와 메타 확인용이다.\n"
     "- 모드·아케인·무기·워프레임·젠·리븐·헬민스·인카논·파밍 루트 같은 건 정확한 이름과 숫자로 말해라 (모드 이름, 랭크 최대 수치, 드랍처와 확률, 필요 재료 개수).\n"
     "- 내 계정의 개인 기록(무기별 사용 빈도·킬 수·사용 시간 등)은 외부 사이트가 아니라 게임 안 프로필의 통계 화면에서 본다. 이런 질문엔 전적 사이트를 대지 말고 그렇게 알려줘라.\n"
     "- 한 줄은 60자 안팎까지, 최대 4줄. 빌드를 물으면 핵심 모드 구성과 이유를 말하고, 파밍을 물으면 어디서 뭘 돌리는 게 빠른지 말해라.\n"
@@ -712,51 +774,101 @@ class Responder:
         return fresh[0] if fresh else self._fresh_signature(recent)
 
     def search_instead(self, history: list[ChatLine]) -> Outcome | None:
-        """The chat model did not know (or asked what the friend meant): look it up on the web and answer from that. Returns
-        None if the search finds nothing, and the normal reply goes on from there."""
-        if getattr(self._provider, "search_answer", None) is None or getattr(self, "_searched_for", None) == _search_key(history):
+        """The chat model did not know (or asked what the friend meant): look it up on the web and answer from that. If the search
+        finds nothing either, that is said plainly, once. None when it could not search, and the normal reply goes on from there."""
+        if getattr(self._provider, "research", None) is None or getattr(self, "_searched_for", None) == _search_key(history):
             return None
         self._searched_for = _search_key(history)  # once per message: a search is the expensive call
         self.stats["searched_instead"] = self.stats.get("searched_instead", 0) + 1
         log.info("did not know: searching the web instead")
         out = self.answer_game(history, InfoQuestion("other", "", ()), fallback=False)
-        if out is None or not out.messages:
-            return None
-        if any(_NOT_FOUND_RE.search(m) for m in out.messages):
-            return Outcome([out.messages[0].split(SOURCE_HEAD)[0]], None, False)  # it looked and still does not know: say so plainly, once
-        return out
+        return out if out is not None and out.messages else None
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True) -> Outcome | None:
-        """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat (or, with
-        fallback=False, returns None so the caller can decide). None as well when the model sees that nothing was asked."""
-        search = getattr(self._provider, "search_answer", None)
-        if search is None:
+        """Factual question, in two steps so 윤수's voice cannot bend the facts: a plain search that keeps only what a page is cited for,
+        then the answer told from those findings alone, with the link it came from. Falls back to chat (or, with fallback=False,
+        returns None so the caller can decide). None as well when the model sees that nothing was asked."""
+        if getattr(self._provider, "research", None) is None:
             return self.respond(history) if fallback else None
-        today = datetime.date.today().isoformat()
-        game = f"게임: {q.game_name}\n" if q.game_name else ""
-        head = (
-            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 게임 정보를 물었다. "
-            "웹 검색으로 사실을 확인하되, 답은 검색 결과를 읽어 주는 게 아니라 게임 잘 아는 친구가 채팅에서 툭 말해 주는 것처럼 해라.\n"
-            f"오늘 날짜: {today}. 최신 정보를 찾아라.\n" + game +
+        question = retrieval_query(history)
+        try:
+            findings, unknown = self._look_up(history, q, question)
+            if findings is None:
+                log.info("no question after all")
+                return None
+            if q.game == "warframe" and _OWN_RECORD_RE.search(question):
+                findings.append(OWN_RECORD)
+            messages = self._voice_findings(history, q, question, findings, unknown) if findings else []
+        except LLMRateLimited:
+            self.stats["rate_limited"] += 1
+            return Outcome([QUOTA_MESSAGE], None, True)
+        except (LLMBlocked, LLMUnavailable) as e:
+            log.warning("search failed, chatting instead: %s", e)
+            return self.respond(history) if fallback else None
+        if not messages:
+            return Outcome([self._rng.choice(UNSURE)], None, False)
+        source = None if all(_NOT_FOUND_RE.search(m) for m in messages) else _source_of(messages, findings)
+        if source:
+            messages[-1] += f"{SOURCE_HEAD}<{source}>"  # on its own it came late, under whatever was said meanwhile
+        return Outcome(messages, None, False)
+
+    def _look_up(self, history: list[ChatLine], q: InfoQuestion, question: str) -> tuple[list[Finding] | None, list[str]]:
+        """(what the web confirms, what it does not), the findings None when nothing was asked. The whole web first; when that confirms
+        nothing, once more on the game's official site, wikis and stat sites only."""
+        system = (
+            "너는 게임 정보를 확인하는 조사원이다. ▶ 새 메시지가 묻는 것을 웹 검색으로 확인해서 확인된 사실만 적어라. "
+            "네 글은 그대로 보여 주지 않고, 다른 사람이 이것만 보고 답한다.\n"
+            f"오늘 날짜: {datetime.date.today().isoformat()}\n" + (f"게임: {q.game_name}\n" if q.game_name else "") +
             "\n[검색]\n"
-            "- 나무위키(namu.wiki)를 제일 먼저 봐라. 게임·서브컬처 정보(캐릭터, 스토리, 시스템, 공략, 용어)를 제일 잘 정리해 둔 곳이다. 그다음 디시인사이드 해당 게임 갤러리, 필요하면 공식 사이트로 확인해라.\n"
-            "- 전적·티어·메타·승률·픽률은 op.gg(op.gg/ko/<게임명>, 예: op.gg/ko/overwatch, op.gg/ko/pokemon-champions)나 dak.gg 같은 전적 사이트를 봐라. 어떤 게임을 물어도 막힘없이 아는 것처럼 답해야 하니, 모르는 게임이면 검색으로 파고들어라.\n"
-            "- 검색어는 한국어로 짧게 (예: 워프레임 토리드 빌드, 이터널리턴 1티어 실험체). site: 같은 연산자는 쓰지 마라.\n"
-            "- 글 날짜를 꼭 봐라. 오늘 기준 1년 넘은 패치노트·빌드는 최신인 척 쓰지 마라. 최신 걸 못 찾으면 모른다고 해라.\n"
-            "- 정보는 정확하게. 검색으로 확인 못 한 건 지어내지 마라.\n"
-            "\n[말하는 법] — 이게 제일 중요하다\n"
-            "- 검색 전후의 중간 멘트 없이 최종 답만 써라.\n"
-            "- 검색한 티를 내지 마라. '검색해보니', '찾아보니', '~에 따르면', '알려줄게', '정보는 다음과 같다' 같은 말 금지. 원래 알던 것처럼 말해라.\n"
+            "- 검색어에는 줄임말 대신 게임 이름과 아이템·보스·캐릭터의 정식 이름을 같이 써라 (예: '칠흑 시세'가 아니라 '메이플스토리 칠흑의 보스 세트 시세'). "
+            "정식 이름을 모르면 그것부터 찾아라.\n"
+            "- 믿는 순서는 공식 사이트·공식 패치노트, 전적·통계 사이트, 위키, 커뮤니티 글이다. 커뮤니티 글은 글쓴이 한 사람의 말이니 다른 출처로 한 번 더 확인해라.\n"
+            "- 나무위키 결과 중 제목에 '(r123 판)'이 붙은 건 옛날 판이다. 최신 문서나 공식 공지로 다시 확인해라.\n"
+            "- 시세·티어·메타처럼 계속 바뀌는 건 가장 최근 글만 쓰고, 언제 기준인지 같이 적어라.\n"
+            + ("- 워프레임의 수치·드랍처·확률은 영어 위키(wiki.warframe.com)와 공식 패치노트로 확인해라.\n" if q.game == "warframe" else "") +
+            "\n[적는 법]\n"
+            "- 한 줄에 사실 하나, 묻는 것과 관계있는 것만 최대 6줄. 이름과 숫자는 출처에 적힌 그대로.\n"
+            "- 출처가 말한 범위를 넓히지 마라. 부위 하나 얘기를 세트 전체 얘기로 바꾸지 말고, '~에서만', '유일하게'는 출처가 그렇게 말할 때만 써라.\n"
+            "- 출처끼리 말이 다르면 둘 다 적어라. 검색 결과에 없는데 네 기억으로 아는 것은 적지 마라.\n"
+            f"- 물었는데 확인하지 못한 것은 '{UNCONFIRMED} 무엇' 한 줄로 적어라.\n"
+            f"- 먼저 ▶ 새 메시지가 정말 정보를 묻는 말인지 봐라. 자기가 하는 일 얘기('업뎃 돌려놨지', '티어 떡락함')나 혼잣말, 친구끼리 하는 잡담이면 "
+            f"검색하지 말고 {NOT_ASKED} 한 단어만 써라."
+        )
+        prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n▶ 새 메시지가 묻는 것을 확인해라."
+        unknown: list[str] = []
+        for domains in ((), q.domains) if q.domains else ((),):
+            self.stats["calls"] += 1
+            r = self._provider.research(system, prompt, domains)
+            if any(l.strip(" .`*\"'") == NOT_ASKED for l in r.text.splitlines()):
+                return None, []
+            findings, unknown = _usable(r.findings, question), r.unknown
+            log.info("research (%s): %d cited, %d usable, unknown: %s", "trusted sites" if domains else "web", len(r.findings), len(findings), unknown)
+            if findings:
+                return findings, unknown
+        return [], unknown
+
+    def _voice_findings(self, history: list[ChatLine], q: InfoQuestion, question: str, findings: list[Finding], unknown: list[str]) -> list[str]:
+        """The findings told by 윤수. A line with a number or an "only there" that no finding gives is redone once, then left out."""
+        head = (
+            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 정보를 물었고, 답에 쓸 사실은 [확인된 사실]에 다 있다. "
+            "그걸 읽어 주는 게 아니라 잘 아는 친구가 채팅에서 툭 말해 주는 것처럼 해라.\n"
+            f"오늘 날짜: {datetime.date.today().isoformat()}.\n" + (f"게임: {q.game_name}\n" if q.game_name else "") +
+            "\n[사실] — 이게 제일 중요하다\n"
+            "- [확인된 사실]에 있는 것만 말해라. 네 기억에서 이름·숫자·조건·이유를 덧붙이지 마라. 그럴듯해도 거기 없으면 틀린 말이다.\n"
+            "- 숫자와 이름은 적힌 그대로 옮기고, 범위를 넓히지 마라. 하나에 대한 얘기를 전체 얘기로 바꾸거나 '~에서만', '무조건'을 붙이지 마라.\n"
+            f"- 공식·통계 사이트·위키에서 나온 건 단정해도 된다. {'·'.join(_SHAKY)}에서만 나온 건 글쓴이 말이니 '~라던데', '~라는 글 있음'처럼 말하고, "
+            "오래됐으면 '3월 글 기준'처럼 언제 얘기인지 붙여라. 서로 다르면 공식을 따라라.\n"
+            "- 물은 것의 답이 거기 없으면 아는 데까지만 말하고 나머지는 '그건 모르겠음'이라고 해라. 변명이나 사과는 하지 마라.\n"
+            "\n[말하는 법]\n"
+            "- 검색한 티를 내지 마라. '검색해보니', '찾아보니', '~에 따르면', '알려줄게', '정보는 다음과 같다' 같은 말 금지.\n"
             "- 물은 것의 핵심(이름·수치·날짜) 하나만 툭. 한 줄은 40자 안팎, 많아야 2줄. 아는 걸 전부 쏟아내지 마라 — 더 궁금하면 친구가 또 물어본다.\n"
             "- 목록·번호·마크다운·괄호 해설·영어 원문·🦆 금지.\n"
             "- 앞 대화 흐름에 이어서 말해라. 윤수봇(너)이 한 말이 있으면 그 연장선으로 받아라. 질문한 사람 이름을 굳이 부르지 마라.\n"
-            "- 정보만 읽지 말고, 윤수식으로 짧게 한마디 얹어도 된다 (핀잔, 딴지, 고지식한 정정). 단, 정보보다 길면 안 된다.\n"
-            "- 츤데레 스타일: 겉으론 귀찮다는 듯 퉁명스럽게 핀잔을 주지만(\"이것도 모르냐\", \"내가 왜 알려줘야 하는데\"), 정보는 정확하고 확실하게 다 챙겨 준다. 핀잔은 한 마디, 정보가 본론이다. 매번 같은 핀잔을 반복하지 마라.\n"
-            "- 확인 못 했으면 '그건 모르겠음'처럼 윤수답게 짧게 인정해라. 변명이나 사과는 하지 마라.\n"
+            "- 츤데레 스타일: 겉으론 귀찮다는 듯 퉁명스럽게 핀잔을 주지만(\"이것도 모르냐\", \"내가 왜 알려줘야 하는데\"), 정보는 정확하고 확실하게 챙겨 준다. "
+            "핀잔은 한 마디, 정보가 본론이다. 매번 같은 핀잔을 반복하지 마라.\n"
             "- 반말·음슴체, 무심하게. 존댓말·친절한 설명조 금지.\n"
             "- 출처 링크는 쓰지 마라 (따로 붙인다).\n"
-            f"- 먼저 ▶ 새 메시지가 정말 정보를 묻는 말인지 봐라. 자기가 하는 일 얘기('업뎃 돌려놨지', '티어 떡락함')나 혼잣말, 친구끼리 하는 잡담이면 "
-            f"검색하지 말고 {NOT_ASKED} 한 단어만 써라."
+            '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}'
         )
         if q.game == "warframe":
             head += WARFRAME_EXPERT
@@ -765,25 +877,26 @@ class Responder:
         known = getattr(self, "_accounts", None)
         if known:
             head += "\n\n" + ACCOUNTS_HEAD + "\n".join(f"- {a}" for a in known)
-        parts = [head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history))]
-        system = "\n\n".join(parts)
-        prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n▶ 새 메시지의 게임 질문에 윤수로서 답해라."
-        self.stats["calls"] += 1
-        try:
-            ans = search(system, prompt, q.domains)
-        except LLMRateLimited:
-            self.stats["rate_limited"] += 1
-            return Outcome([QUOTA_MESSAGE], None, True)
-        except (LLMBlocked, LLMUnavailable) as e:
-            log.warning("search failed, chatting instead: %s", e)
-            return self.respond(history) if fallback else None
-        if any(m.strip(" .`*\"'") == NOT_ASKED for m in ans.messages):
-            log.info("no question after all")
-            return None
-        msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES]
-        if ans.source and msgs:
-            msgs[-1] += f"{SOURCE_HEAD}<{ans.source}>"  # on its own it came late, under whatever was said meanwhile
-        return Outcome(msgs, None, False)
+        system = "\n\n".join([head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, question)])
+        facts = "\n".join(map(_finding_line, findings))
+        if unknown:
+            facts += "\n\n[확인 못 한 것]\n" + "\n".join(f"- {u}" for u in unknown)
+        prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n[확인된 사실]\n{facts}\n\n▶ 새 메시지의 질문에 윤수로서 답해라."
+        backing = " ".join([*(f"{f.text} {f.quote} {f.title}" for f in findings), *unknown, question, *(known or [])])
+        dates = " ".join(d.isoformat() for d in (datetime.date.today(), *(f.day for f in findings if f.day)))
+        limit = MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES
+        again = ""
+        for _ in range(2):
+            self.stats["calls"] += 1
+            r = self._provider.generate(system, prompt + again)
+            messages = [m for m in (_plain_chat_line(m) for m in r.messages) if m][:limit] if r.reply else []
+            wrong = [w for m in messages for w in unbacked(m, backing, dates)]
+            if not wrong:
+                return messages
+            log.info("not in the findings: %s in %s", wrong, messages)
+            again = f"\n\n방금 쓴 답의 {', '.join(repr(w) for w in dict.fromkeys(wrong))} 은(는) [확인된 사실]에 없다. 그 말은 빼고 다시 답해라."
+        self.stats["unbacked"] = self.stats.get("unbacked", 0) + 1
+        return [m for m in messages if not unbacked(m, backing, dates)]
 
     def er_nick_taken(self, owner: str) -> Outcome:
         return Outcome([f"그건 {owner} 닉인데"], None, False)

@@ -7,7 +7,7 @@ import pytest
 import bot.main as main
 from bot.engage import should_answer
 from bot.gameinfo import detect_info_question
-from bot.llm import SearchAnswer
+from bot.llm import Research
 from bot.persona import ChatLine, _render_line
 from bot.responder import NOT_ASKED, Outcome
 from bot.trigger import typed
@@ -111,7 +111,7 @@ def test_nobody_is_answered_when_all_was_said_to_a_friend():
 
 def test_the_search_can_say_that_nothing_was_asked():
     question = detect_info_question("워프 이번 업뎃 뭐임")
-    assert responder(FakeSearch(search=SearchAnswer([NOT_ASKED], "https://namu.wiki/w/x"))).answer_game(_game_history(), question) is None
+    assert responder(FakeSearch(search=Research([], text=NOT_ASKED))).answer_game(_game_history(), question) is None
 
 
 def test_then_it_is_ordinary_talk(st):

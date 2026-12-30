@@ -1,8 +1,8 @@
 import random
 
-from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable
+from bot.llm import Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Research
 from bot.persona import ChatLine, ExampleIndex
-from bot.responder import QUOTA_MESSAGE, Responder
+from bot.responder import QUOTA_MESSAGE, UNSURE, Responder
 from tests.test_persona import data
 
 HIST = [ChatLine("철수", "하이 윤수", "human")]
@@ -151,32 +151,47 @@ def test_catalog_url_inside_messages_becomes_the_gif():
 
 
 class FakeSearch(Fake):
+    """search: what every lookup comes back with, or a list with one answer for each."""
+
     def __init__(self, *results, search=None):
         super().__init__(*results)
         self.search = search
-        self.search_calls = []
+        self.search_calls, self.search_systems, self.systems = [], [], []
 
-    def search_answer(self, system, prompt, domains):
-        self.last_system = system
+    def research(self, system, prompt, domains=()):
+        self.search_systems.append(system)
         self.search_calls.append((prompt, domains))
-        if isinstance(self.search, Exception):
-            raise self.search
-        return self.search
+        found = self.search.pop(0) if isinstance(self.search, list) else self.search
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    def generate(self, system, prompt):
+        self.systems.append(system)
+        return super().generate(system, prompt)
+
+
+def looked_up(*lines, url="https://namu.wiki/w/x"):
+    """A lookup that found these facts."""
+    return Research([Finding(line, url) for line in lines])
+
+
+def told(*lines):
+    return LLMReply(True, list(lines), None)
 
 
 def test_game_answer_includes_source_link():
     from bot.gameinfo import detect_info_question
-    from bot.llm import SearchAnswer
-    p = FakeSearch(search=SearchAnswer(["이번 건 Icebind임"], "https://wiki.warframe.com/w/U41"))
+    p = FakeSearch(told("이번 건 Icebind임"), search=looked_up("이번 업데이트는 Icebind다", url="https://wiki.warframe.com/w/U41"))
     out = responder(p).answer_game([ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True)],
                                    detect_info_question("워프 이번 업뎃 뭐임"))
     assert out.messages == ["이번 건 Icebind임\n-# 출처: <https://wiki.warframe.com/w/U41>"]
-    assert p.search_calls[0][1][:2] == ("namu.wiki", "gall.dcinside.com")
+    assert p.search_calls[0][1] == ()      # the whole web, not a list of sites
 
 
 def test_game_answer_falls_back_to_chat_when_provider_cannot_search():
     from bot.gameinfo import detect_info_question
-    p = Fake(LLMReply(True, ["몰라 시1발"], None))  # no search_answer method (e.g. Gemini)
+    p = Fake(LLMReply(True, ["몰라 시1발"], None))  # it has no research method (e.g. Gemini)
     out = responder(p).answer_game([ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True)],
                                    detect_info_question("워프 이번 업뎃 뭐임"))
     assert out.messages == ["몰라 시1발"]
@@ -322,12 +337,6 @@ def test_reaction_prefers_models_situational_pick_over_duck():
     assert ducks < 80   # was ~50%; a fitting pick should win most of the time
 
 
-class CaptureSearch(FakeSearch):
-    def search_answer(self, system, prompt, domains):
-        self.systems = getattr(self, "systems", []) + [system]
-        return super().search_answer(system, prompt, domains)
-
-
 def _game_history():
     return [ChatLine("민호", "하이 윤수", "human", msg_id=1), ChatLine("윤수봇", "왜", "bot", msg_id=2),
             ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True, msg_id=3)]
@@ -335,10 +344,10 @@ def _game_history():
 
 def test_game_answer_speaks_with_the_persona_and_sees_the_conversation():
     from bot.gameinfo import detect_info_question
-    from bot.llm import SearchAnswer
-    p = CaptureSearch(search=SearchAnswer(["이번 건 Icebind임"], None))
+    p = FakeSearch(told("이번 건 Icebind임"), search=looked_up("이번 업데이트는 Icebind다"))
     responder(p).answer_game(_game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
-    system, prompt = p.systems[0], p.search_calls[0][0]
+    system, prompt = p.systems[0], p.prompts[0]
+    assert "윤수봇(너): 왜" in p.search_calls[0][0]   # the lookup sees what "이번" and "그거" are about
     assert "STYLE_GUIDE_TEXT" in system              # same voice as normal chat, not a bare instruction
     assert "ㅇㅇ" in system                           # his real short replies
     assert "검색해보니" in system and "금지" in system  # told not to narrate the lookup
@@ -347,33 +356,31 @@ def test_game_answer_speaks_with_the_persona_and_sees_the_conversation():
 
 def test_game_answer_is_cleaned_to_plain_chat_lines():
     from bot.gameinfo import detect_info_question
-    from bot.llm import SearchAnswer
     raw = ["- **이번 업뎃은 Icebind임** https://x.example/a", "검색해보니 3월 패치라고 함", "2. 근데 별로임"]
-    p = FakeSearch(search=SearchAnswer(raw, None))
+    p = FakeSearch(told(*raw), search=looked_up("3월 업데이트의 이름은 Icebind다"))
     out = responder(p).answer_game(_game_history(), detect_info_question("이번 업뎃 검색해줘"))
-    assert out.messages == ["이번 업뎃은 Icebind임", "3월 패치라고 함"]   # capped at two lines
+    assert out.messages == ["이번 업뎃은 Icebind임", "3월 패치라고 함\n-# 출처: <https://namu.wiki/w/x>"]   # capped at two lines
 
 
 def test_game_answer_at_most_two_lines_and_no_duck_in_text():
     from bot.gameinfo import detect_info_question
-    from bot.llm import SearchAnswer
     raw = ["이번 업뎃은 Icebind임 🦆 추가된 건 많음", "핫픽스도 나옴", "다음은 12월임"]
-    out = responder(FakeSearch(search=SearchAnswer(raw, "https://namu.wiki/w/x"))).answer_game(
+    out = responder(FakeSearch(told(*raw), search=looked_up("이번 업데이트는 Icebind다"))).answer_game(
         _game_history(), detect_info_question("이번 업뎃 검색해줘"))
     assert out.messages == ["이번 업뎃은 Icebind임 추가된 건 많음", "핫픽스도 나옴\n-# 출처: <https://namu.wiki/w/x>"]
 
 
 def test_warframe_answers_may_run_to_four_lines_and_get_the_expert_brief():
     from bot.gameinfo import detect_info_question
-    from bot.llm import SearchAnswer
     raw = ["토리드는 이번에 바뀜", "아케인 에너자이즈 12스택임", "파밍은 사냥터가 빠름", "정확한 수치는 모르겠음", "다섯째 줄"]
-    p = FakeSearch(search=SearchAnswer(raw, None))
+    facts = looked_up("토리드가 이번 업데이트에서 바뀌었다", "아케인 에너자이즈는 12스택이다")
+    p = FakeSearch(told(*raw), search=facts)
     out = responder(p).answer_game(_game_history(), detect_info_question("워프 이번 업뎃 뭐임"))
-    assert out.messages == raw[:4]
-    assert "워프레임 전문가 모드" in p.last_system
-    p2 = FakeSearch(search=SearchAnswer(raw, None))
+    assert out.messages == [*raw[:3], raw[3] + "\n-# 출처: <https://namu.wiki/w/x>"]
+    assert "워프레임 전문가 모드" in p.systems[0]
+    p2 = FakeSearch(told(*raw), search=facts)
     responder(p2).answer_game(_game_history(), detect_info_question("이번 업뎃 검색해줘"))
-    assert "워프레임 전문가 모드" not in p2.last_system  # only Warframe gets it
+    assert "워프레임 전문가 모드" not in p2.systems[0]  # only Warframe gets it
 
 
 def test_game_answer_drops_quoted_english_but_keeps_names():
@@ -477,36 +484,32 @@ def test_echo_question_is_caught_even_behind_a_laugh():
 
 
 def test_not_knowing_means_searching_first_and_only_then_saying_so():
-    from bot.llm import LLMReply, SearchAnswer
     from bot.persona import ChatLine
     hist = [ChatLine("민호", "마커스 매그너스 맷돌 돌리기가 뭔지알아?", "human", new=True, msg_id=7)]
 
-    class Brain(FakeSearch):
-        pass
-
     # the chat model brushes it off -> the web is asked instead, and its answer is what goes out
-    p = Brain(LLMReply(True, ["ㅋㅋ 그 얘기는 안 함", "패치노트나 보셈"], None), search=SearchAnswer(["매그너스 스킬을 연속으로 써서 도는 거임"], "https://namu.wiki/w/x"))
+    p = FakeSearch(told("ㅋㅋ 그 얘기는 안 함", "패치노트나 보셈"), told("매그너스 스킬을 연속으로 써서 도는 거임"), search=looked_up("매그너스 스킬을 연속으로 써서 도는 것을 말한다"))
     out = responder(p).respond(hist)
     assert out.messages[0].startswith("매그너스 스킬을 연속으로 써서 도는 거임\n") and p.search_calls    # searched, and answered from it
 
     # the search finds nothing: it is said plainly, once
-    p2 = Brain(LLMReply(True, ["모르겠음"], None), search=SearchAnswer(["그건 모르겠음"], "https://namu.wiki/w/x"))    # and with no source for it
+    p2 = FakeSearch(told("모르겠음"), search=looked_up())    # and with no source for it
     out2 = responder(p2).respond(hist)
-    assert out2.messages == ["그건 모르겠음"] and len(p2.search_calls) == 1
+    assert len(out2.messages) == 1 and out2.messages[0] in UNSURE and len(p2.search_calls) == 1
 
     # a failed search never loops: the original reply stands
-    p3 = Brain(LLMReply(True, ["ㅋㅋ 그 얘기는 안 함"], None), LLMReply(True, ["ㅋㅋ 그 얘기는 안 함"], None), search=LLMUnavailable("down"))
+    p3 = FakeSearch(told("ㅋㅋ 그 얘기는 안 함"), told("ㅋㅋ 그 얘기는 안 함"), search=LLMUnavailable("down"))
     out3 = responder(p3).respond(hist)
     assert out3.messages and len(p3.search_calls) == 1
 
     # plain chatter that is not a question is not searched, even if the reply is dismissive
     chat = [ChatLine("민호", "ㅋㅋ 오늘 피곤", "human", new=True, msg_id=8)]
-    p4 = Brain(LLMReply(True, ["모르겠음 ㅋㅋ"], None), search=SearchAnswer(["x"], None))
+    p4 = FakeSearch(told("모르겠음 ㅋㅋ"), search=looked_up("x"))
     responder(p4).respond(chat)
     assert not p4.search_calls
 
     # once per message
-    p5 = Brain(LLMReply(True, ["그 얘기는 안 함"], None), search=SearchAnswer(["그건 모르겠음"], None))
+    p5 = FakeSearch(told("그 얘기는 안 함"), search=looked_up())
     r5 = responder(p5)
     r5.respond(hist)
     assert r5.search_instead(hist) is None and len(p5.search_calls) == 1

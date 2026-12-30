@@ -108,3 +108,11 @@ def test_every_record_asked_for_in_words_says_so_and_posts_only_the_picture(tmp_
     stage.bot.er_service.lookup = lambda *a, **kw: time.sleep(0.15) or look(*a, **kw)
     out = stage.turn(text)
     assert len(out) == 2 and out[0] in holdon.WORDS and not any(name in out[1] for name in ("박가람", "잡담")), out
+
+
+def test_a_question_that_is_searched_on_the_web_says_so_too(tmp_path, monkeypatch, quick):
+    from bot.responder import Outcome
+    stage = Stage(tmp_path, monkeypatch)
+    stage.bot.responder.answer_game = lambda *a, **kw: time.sleep(0.15) or Outcome(["하드 스우가 줌"], None, False)
+    out = stage.turn("윤수봇 메이플 이번 업뎃 뭐임")
+    assert len(out) == 2 and out[0] in holdon.WORDS and out[1] == "하드 스우가 줌", out
