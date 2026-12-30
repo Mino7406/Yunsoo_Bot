@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from bot.names import find as find_name
+from bot.names import SELF_BARE, SELF_OWN, SELF_WITH, find as find_name
 from bot.trigger import is_called, mentions_bot, strip_invocation
 
 BOT_NAME_PART = "윤수"  # "윤수" alone is the bot's own name, never an alias for the real 윤수
@@ -30,7 +30,8 @@ _DAYS: tuple[tuple[str, re.Pattern], ...] = (
     ("yesterday", re.compile(r"어제|어젯")),
     ("today", re.compile(r"오늘")),
 )
-_SELF_RE = re.compile(r"(?<![가-힣])(?:내|나의|나|제|저의|본인)(?![가-힣])")
+_SELF_RE = re.compile(rf"(?<![가-힣])(?:{SELF_WITH}|{SELF_OWN}|나|본인)(?![가-힣])")
+_SELF_BARE_RE = re.compile(rf"(?<![가-힣]){SELF_BARE}(?![가-힣])")          # "나도 이리 전적 보여줘", but "내가 가람이 이리 …" is about 가람
 # "you" is the bot, and the bot is 우윤수: "윤수 너 이리 전적 어때" asks about HIS stats
 _YOU_RE = re.compile(r"(?<![가-힣])(?:너|니|네|넌|너의)(?![가-힣])|니가|네가|너가")
 _CORRECTION_RE = re.compile(r"말고|아니고|아니라")  # "내 전적말고 성준이 전적": only what follows counts
@@ -174,7 +175,7 @@ def detect_er_request(text: str, speaker_id: int, players: ErPlayers, context_ga
     focus = text[corr.end():] if corr else text  # after "말고" only the corrected request counts
     named = players.mentioned(focus)
     asks_you = bool(_YOU_RE.search(focus))
-    wants_self = bool(_SELF_RE.search(focus))
+    wants_self = bool(_SELF_RE.search(focus) or not named and _SELF_BARE_RE.search(focus))
     if not named and players.mentions_unmapped_person(focus):
         return ErRequest(view, [], day=day, unresolved=True, ask_about=players.unmapped_person_in(focus))
     targets = list(named)

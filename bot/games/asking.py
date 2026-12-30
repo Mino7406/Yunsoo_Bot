@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from bot.er.intent import JEONJEOK
 from bot.games.accounts import _RIOT_ID, _SELF, game_in
-from bot.names import HANGING, find as find_name, join_titles
+from bot.names import HANGING, SELF_BARE, SELF_OWN, SELF_TO, SELF_WITH, find as find_name, join_titles, plain_self
 from bot.trigger import is_invocation, strip_invocation
 
 _GAMES = (("warframe_mobile", r"모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일"),
@@ -27,8 +27,10 @@ _SHOWS = re.compile(r"(?:보여|띄워|뽑아|꺼내|가져와|까봐)")        
 _NICK_VERB = r"뭐(?:임|야|냐|지|였|더라)\S*|뭔데\S*"                        # "가람이 롤 닉 뭐임"
 _AFTER = r"(?:이랑|랑|하고|을|를|이|가|은|는|의|도|만|꺼|거|좀)?"
 _FILLER = re.compile(r"좀|한번|빨리|얼른|지금|그냥|다시|또|제발|혹시|야|아|저기|근데|그럼|그리고|이제|이번엔|우리|윤수봇\S?|[ㅋㅎㅠㅜㅇ]+|ㄱ+")
-_NOT_ASKING = re.compile(r"수\s?있|가능|할까|될까|되나|말고|왜|하지\s?마|지\s?말|않|못|안\s|https?:|\n")
-MINE = re.compile(_SELF)
+_WISH = re.compile(r"(?:줘|주라|주셈|주세요|주삼|내놔|보자|볼래|볼까|보고|싶|궁금|부탁|불러|까줘|까자|고고|플리즈|plz)\S{0,3}", re.I)   # with 전적: "내 롤 전적 볼래"
+_NOT_ASKING = re.compile(r"수\s?있|가능|할까|될까|되나|말고|왜|하지\s?마|지\s?말|않|못|안\s|https?:|\n|"
+                         r"(?:보여|알려|띄워|뽑아|찾아)\s?(?:줄(?!래)|줬|준|주는|줌)")                       # "내가 롤 보여줄게"
+MINE = re.compile(rf"{_SELF}|{SELF_WITH}|{SELF_OWN}|{SELF_BARE}")
 REAL = re.compile(rf"(?:니|네|너|너의|본체)(?:꺼|거|것|의)?|(?:진짜|본체|우)?\s?윤수{HANGING}")
 _REAL_NAMED = rf"(?<![가-힣])(?:진짜|본체|우)?\s?윤수{HANGING}"               # "윤수씨 롤": him. In "윤수야", "윤수봇", "엄윤수" the bot is spoken to
 _ABOUT_REAL = re.compile(rf"(?:{_REAL_NAMED}|(?<![가-힣])(?:(?:니|네|너)(?:의|꺼|거|것|껀|건)?|[니네]가\s?쓰는))\s*"
@@ -45,7 +47,7 @@ class Ask:
     tab: str            # the mode named with it, "" for all of them
     worded: bool        # 전적 or the like was said
     shows: bool         # "보여줘" and the like, not "알려줘"
-    spelled: str        # the message with the word 전적 in it
+    spelled: str        # the message as every part of the bot understands it: with the word 전적 and the asking in it, "내꺼" as "내"
 
 
 def for_accounts(text: str) -> bool:
@@ -100,6 +102,8 @@ def parse(text: str, known=()) -> Ask | None:
         return None
     text = _GLUED.sub(lambda m: f"{m.group(1)} {m.group(2)}" if MINE.fullmatch(m.group(1)) or REAL.fullmatch(m.group(1)) or find_name(m.group(1), known)
                       else m.group(0), text)
+    text = plain_self(re.sub(rf"(?<!\S){SELF_TO}(?!\S)", " ", text)).strip()
+    records = bool(re.search(JEONJEOK, text))
     game, at, end = "", 0, 0
     for key, rx in _WORDS:
         m = rx.search(text)
@@ -122,7 +126,7 @@ def parse(text: str, known=()) -> Ask | None:
         piece = re.sub(rf"(?<!\S)(?:{'|'.join(rx for _, rx in tabs)})(?!\S)", lambda m: re.sub(r"\s", "", m.group(0)), piece) if tabs else piece
         for word in re.split(r"[\s,.!~?;]+", piece):
             m = known_words.fullmatch(word)
-            if not word or _FILLER.fullmatch(word):
+            if not word or _FILLER.fullmatch(word) or records and _WISH.fullmatch(word):
                 continue
             if m is None:
                 rest.append(word)
@@ -133,6 +137,13 @@ def parse(text: str, known=()) -> Ask | None:
         return None                                                 # words on both sides of the game
     who = " ".join(sum(left, []))
     worded = bool(re.search(_STAT, said))
+    if len(who.split()) == 2 and re.search(r"(?<!\S)나(?!\S)", who) and not re.search(r"(?:랑|하고)(?=\s)", who):
+        who = " ".join(w for w in who.split() if w != "나")          # "나 가람이 롤 보여줘": to me, not mine too
+        text, spelled = (re.sub(r"(?<!\S)나(?!\S)\s*", "", t) for t in (text, spelled))
+    if not verb and game and re.search(JEONJEOK, said) and not re.search(r"[ㅋㅎㅠㅜ]", text) and (
+            "#" in who or all(MINE.fullmatch(w) or REAL.fullmatch(w) or find_name(w, known) for w in who.split())):
+        verb = "보여줘"                                              # "내 롤 전적", "가람이 옵치 전적 ㄱㄱ": nothing else can be meant
+        text = f"{text} {verb}"
     if not verb or (re.fullmatch(_NICK_VERB, verb) and not worded) or not (game or re.search(JEONJEOK, said)):
         return None
     if "#" in who:

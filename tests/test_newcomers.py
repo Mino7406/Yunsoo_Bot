@@ -2,7 +2,7 @@
 import pytest
 
 import bot.main as main
-from bot.games.accounts import GameAccounts
+from bot.games.accounts import GameAccounts, Teaching
 from bot.games.gameprofiles import ERRORS
 from tests.stage import GARAM, JIWOO, REAL, Stage
 
@@ -119,3 +119,41 @@ def test_with_records_switched_off_nobody_is_asked_anything(stage):
     stage.bot.data.settings["stats_enabled"] = False
     stage.turn("길동이 롤 보여줘")
     assert not stage.bot._guests and not stage.bot._acct_pending
+
+
+SELF = ("나", "내", "내꺼", "내거", "내것", "내껀", "내 거", "내 꺼", "내꺼만", "나도", "난", "나는", "내가", "나꺼", "제", "제꺼", "제 거", "저", "저도", "나의", "나의 거", "본인", "본인꺼")
+
+
+@pytest.mark.parametrize("game, want", [("오버워치", "overwatch: Jiwoo#1234 (all)"), ("롤", "lol: Jiwoo#KR1 (all)"), ("메이플", "maple 지우개"),
+                                        ("스팀", "steam 76561190000000002"), ("이리", "er: 찌우 (all)")])
+def test_the_one_who_asks_is_meant_however_they_say_it(stage, game, want):
+    """Never the real 윤수, who has records in every game too."""
+    from bot.er.intent import ErPlayer
+    for g, account in (("overwatch", "Jiwoo#1234"), ("lol", "Jiwoo#KR1"), ("maple", "지우개"), ("steam", "76561190000000002")):
+        stage.bot.accounts.learn(Teaching(JIWOO, "김지우", g, account))
+        stage.bot.accounts.learn(Teaching(REAL, "우윤수", g, account.replace("Jiwoo", "Yunsoo").replace("2", "3").replace("지우개", "연필")))
+    stage.bot.registrar.save(stage.bot.er_players, ErPlayer(REAL, "우윤수", ["떠돌이"]))
+    stage.bot.er_players._persona_id = REAL
+    said = [f"{me} {game} 전적보여줘" for me in SELF] + [f"{game} {me} 보여줘" for me in SELF] + [f"{me} {game} 전적" for me in SELF]
+    for text in [*said, f"{game} 전적보여줘", f"{game} 보여줘", f"{game} 전적", f"{game} 전적 ㄱㄱ", f"{game} 전적 좀 줘봐", f"내꺼{game} 보여줘", f"{game} 전적 보여줘 내꺼", f"나 {game} 전적 볼래"]:
+        assert stage.turn(f"윤수봇 {text}")[0] == want, text
+        stage.bot._er_last.clear()
+    assert stage.turn(f"윤수봇 니꺼 {game} 전적 보여줘")[0] != want and stage.turn(f"윤수씨 {game} 전적 보여줘")[0] != want
+
+
+def test_me_along_with_somebody_else(stage):
+    for pid, name in ((JIWOO, "김지우"), (GARAM, "박가람")):
+        stage.bot.accounts.learn(Teaching(pid, name, "lol", f"{name}#KR1"))
+    mine, theirs = "lol: 김지우#KR1 (all)", "lol: 박가람#KR1 (all)"
+    assert stage.turn("윤수봇 나랑 가람이 롤 보여줘")[:2] == [mine, theirs] and stage.turn("윤수봇 내꺼랑 가람이꺼 롤 전적")[:2] == [mine, theirs]
+    assert stage.turn("윤수봇 가람이랑 나 롤 보여줘")[:2] == [theirs, mine]
+    for text in ("나 가람이 롤 보여줘", "나한테 가람이 롤 보여줘", "가람이 롤 전적", "가람 롤 전적 ㄱㄱ"):                 # to me, of 가람
+        assert stage.turn(f"윤수봇 {text}") == [theirs], text
+
+
+@pytest.mark.parametrize("text", ["나 롤 전적 망함", "내 롤 전적 왜 안 나옴", "내 롤 전적 ㅋㅋㅋ", "내가 롤 보여줄게", "나 롤 볼래", "롤 전적 초기화됨", "나 옵치 전적 봤음", "나도 전적으로 동의함"])
+def test_talk_about_records_is_no_request(stage, text):
+    for game in ("lol", "overwatch"):
+        stage.bot.accounts.learn(Teaching(JIWOO, "김지우", game, "Jiwoo#1234"))
+    assert stage.turn("윤수봇 내 이리 전적 보여줘")[0] == "er: 찌우 (all)"                     # the chat was just on Eternal Return: still not about that
+    assert stage.turn(f"윤수봇 {text}") == ["잡담"]

@@ -10,7 +10,7 @@ import discord
 from bot.er.intent import JEONJEOK, ErPlayer, ErRequest
 from bot.games import card as card_mod, steam
 from bot.games.accounts import WARFRAME_KEYS, Teaching
-from bot.names import HANGING, find as find_name, join_titles
+from bot.names import HANGING, find as find_name, join_titles, plain_self
 from bot.responder import Outcome
 
 log = logging.getLogger(__name__)
@@ -44,7 +44,8 @@ def parse_ask(text: str, speaker: tuple[int, str], roster: dict[str, int], names
     anything else is said (a game, a day, a nickname): those have their own answers. Just "전적" is enough when said to the bot."""
     if not re.search(JEONJEOK, text) or len(text) > 40 or _NOT_ASKING.search(text):
         return None
-    who, asked = None, addressed
+    text = plain_self(text)
+    who, asked = None, addressed or bool(re.search(r"(?<!\S)(?:내|나)(?!\S)", text)) and not re.search(r"[ㅋㅎㅠㅜ]", text)      # "내 전적"
     for word in re.split(r"[\s,.!~?;]+", join_titles(re.sub(rf"(?:{JEONJEOK})(?:을|를|이|도)?(?![가-힣]*적)", " ", text), roster)):
         if not word or _FILLER.fullmatch(word):
             continue

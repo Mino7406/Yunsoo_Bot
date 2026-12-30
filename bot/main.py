@@ -1278,7 +1278,7 @@ class YunsooBot(discord.Client):
         if self.registrar is None or self.er_players is None or self.er_service is None:
             return None
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            teaching = parse_nickname_teaching(line.text, context_game=self._game_chat(history, channel_id))
+            teaching = parse_nickname_teaching(line.text, context_game=self._game_chat(history, channel_id) and accounts_mod.game_in(line.text) is None)
             if teaching is None:
                 continue
             who = (line.author, line.author_id) if teaching.about_self else self.er_players.id_for_name(teaching.who)
@@ -1412,8 +1412,8 @@ class YunsooBot(discord.Client):
             return None
         context_targets = self._er_context_targets(history, channel_id)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
-            req = detect_er_request(line.text, line.author_id, self.er_players, context_game=self._game_chat(history, channel_id),
-                                    context_targets=context_targets)
+            about_it = self._game_chat(history, channel_id) and accounts_mod.game_in(line.text) is None      # not "내 롤 전적 망함"
+            req = detect_er_request(line.text, line.author_id, self.er_players, context_game=about_it, context_targets=context_targets)
             if req is not None and line.msg_id in self._er_nicks:      # "페이커 이리 전적": a player who is nobody in here
                 nick = self._er_nicks[line.msg_id]
                 req = ErRequest(req.view, [nick] if nick else [], day=req.day, unresolved=nick is None)

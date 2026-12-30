@@ -39,6 +39,23 @@ _TITLED = re.compile(rf"(\S{{2,8}}?)이?\s*{_TITLE}(?:이|의|네)?{_OWN}?{_PART
 _NAME = re.compile(r"[가-힣A-Za-z0-9_]{2,16}")
 
 
+# The one who is speaking, as they may put it: what is theirs ("내", "내꺼", "내 거", "제 꺼"), them along with somebody ("나랑", "내꺼랑") and
+# just them ("나", "나도", "난", "내가"). Not "저거" (that one) or "나와" (come out).
+SELF_OWN = (r"(?:(?:(?:내|나의|저의|본인|나)\s?(?:꺼|거|것|껀|껄)|(?:내|나의|저의|본인)\s?(?:건|걸)|(?:제|저)\s?(?:꺼|껀|껄)|제\s?것|제\s(?:거|건|걸))"
+            r"(?:으로|로|이|은|는|을|를|도|만|부터)?|내|제|나의|저의)")
+SELF_WITH = rf"(?:{SELF_OWN}|나|저|본인)(?:이랑|랑|하고)"
+SELF_BARE = r"(?:(?:나|저|본인)(?:는|은|도|만|부터)?|난|내가|제가)"
+SELF_TO = r"(?:(?:나|저|본인)(?:한테|에게)(?:도|만)?|내게|제게)"          # "나한테 가람이 롤 보여줘": to whom, not whose
+_SELF_SAID = [(re.compile(rf"(?<!\S){said}(?=[\s,.!~?;]|$)"), plain) for said, plain in ((SELF_WITH, "나랑"), (SELF_OWN, "내"), (SELF_BARE, "나"))]
+
+
+def plain_self(text: str) -> str:
+    """The one who is speaking said in one way only: "내" (theirs), "나랑" (with somebody) or "나"."""
+    for said, plain in _SELF_SAID:
+        text = said.sub(plain, text)
+    return text
+
+
 def forms(word: str) -> list[str]:
     """The word as it was said, then every shorter one it may be with what hangs behind a name taken off, the longest first."""
     return [word, *(word[:i] for i in range(len(word) - 1, 1, -1) if _TAIL.fullmatch(word[i:]))]

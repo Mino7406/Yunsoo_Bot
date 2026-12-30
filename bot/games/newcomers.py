@@ -139,14 +139,18 @@ async def meet(bot, history: list[ChatLine]) -> None:
                 ask = asking.parse(text, roster) if ask else None
                 if ask is None or not asking.people(ask, me, roster, names, real)[1]:
                     break
-        if ask is None or not ask.game or ask.worded:
+        if ask is None or not ask.game:
             continue
         if asking.people(ask, me, roster, names, real)[1] and not bot._er_nicks.get(line.msg_id):
             continue                                                                             # "롤 패치 보여줘"
         here = re.match(r"\s*이리\s", text) and not (line.to_bot or line_called(line))           # "이리 보여줘" may just mean "show it to me"
-        if ask.who or asking.about_real(line.text) or (ask.shows and not here):
-            at = line.text.rfind(text)
-            line.text = line.text[:max(at, 0)] + ask.spelled
+        about_real = asking.about_real(line.text)
+        if ask.worded or ask.who or about_real or (ask.shows and not here):
+            spelled = ask.spelled
+            if ask.game == "er" and not ask.who and not about_real and (line.to_bot or line_called(line)):
+                spelled = f"내 {spelled}"                                                        # "윤수봇 이리 전적 보여줘": the bot is only spoken to
+            if spelled != text:
+                line.text = line.text[:max(line.text.rfind(text), 0)] + spelled
     if bot.er_players is not None:
         bot.er_players.know(*known(bot))
 
