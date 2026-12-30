@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, replace
 
 from bot.er.intent import JEONJEOK
-from bot.games.accounts import _RIOT_ID, _SELF, game_in
+from bot.games.accounts import _BARE_CHAT, _BARE_ENDING, _NICK_STOP, _NO_IDEA, _NOT_IDS, _RIOT_ID, _SELF, _is_request_word, game_in
 from bot.names import HANGING, SELF_BARE, SELF_OWN, SELF_TO, SELF_WITH, find as find_name, join_titles, newcomer, plain_self
 from bot.trigger import is_invocation, strip_invocation
 
@@ -94,6 +94,31 @@ def picked(text: str, names) -> int | None:
     return at if 0 <= at < len(names) else -1
 
 
+_ANY_GAME = "|".join(rx for _, rx in _GAMES)
+_NO_NAME = re.compile(rf"이[거건것]\S*|그[거건것]\S*|저[거건것]\S*|다른\s?[거것]|나[도는]?|너도?|대박|땡큐|ㄳ|안녕\S*|배고파|좋아|와우?|오+|헐|굿+|최고|미친|쩔어|"
+                      rf"목록|리스트|메뉴|설정|도움말|날씨|패치\S*|쿠폰\S*|공지\S*|뉴스|이벤트|사진|그림|이미지|영상|움?짤|"
+                      rf"이따가?|지금|내일|바로|빨리|얼른|점심|저녁|\d+(?:시|분|번|명|개|일|월|판)\S*|{_STAT}|{_ANY_GAME}")
+
+
+def typed(text: str, roster: dict[str, int]) -> tuple[list[str], bool]:
+    """The character somebody writes who does not find it on the list ("토끼굴탐험대", "토끼굴탐험대로 ㄱㄱ"): (how the name may be spelled,
+    whether it cannot be meant as anything else). ([], False) when it is no single name."""
+    m = re.search(_PICKED.replace("{}", r"(?P<n>[가-힣A-Za-z0-9]{2,12})", 1), text.strip(), re.I)
+    if m is None:
+        return [], False
+    name, rest = m.group("n"), text.strip()[m.end("n"):]
+    asks = bool(re.search(rf"\s(?:{_STAT}|{_VERB}|ㄱ+|고고|해줘|부탁|주셈|줘)", rest))
+    bare = re.sub(r"(?:으로|로|을|를|이?요|이?야|임|도)$", "", name)
+    out = [n for n in dict.fromkeys((name, bare)) if len(n) >= 2]
+    if not asks and ("?" in text or re.search(r"\s[^\sㅋㅎㅇ]", rest)):                    # "2시에 보자"
+        return [], False
+    if any(_NO_NAME.fullmatch(n) or MINE.fullmatch(n) or find_name(n, roster) or _is_request_word(n) or n in _BARE_CHAT | _NOT_IDS | _NICK_STOP for n in out):
+        return [], False
+    if not asks and (_BARE_ENDING.search(name) or _NO_IDEA.search(name)):              # "이쁘다" is talk, "사냥보다좋다" may be somebody
+        return (out, False) if len(name) >= 5 else ([], False)
+    return out, True
+
+
 def for_accounts(text: str) -> bool:
     """Are the accounts themselves asked for, without saying of which game ("가람이랑 지우 계정 알려줘", "내 닉 뭐임")?"""
     return bool(_ACCOUNTS.search(text)) and "#" not in text and not re.search(_ANY_GAME, text) and game_in(text) is None and not _NOT_ASKING.search(text)
@@ -135,7 +160,6 @@ def _game_word(game: str, rx: str) -> re.Pattern:
 
 
 _WORDS = [(game, _game_word(game, rx)) for game, rx in _GAMES]
-_ANY_GAME = "|".join(rx for _, rx in _GAMES)
 _GLUED = re.compile(rf"(?<!\S)([가-힣A-Za-z0-9_]+?)((?:{_ANY_GAME})\S*)")
 
 

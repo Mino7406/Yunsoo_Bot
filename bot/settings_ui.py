@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 import discord
 
 from bot import version
-from bot.games import roster as roster_mod
+from bot.games import maplepick, roster as roster_mod
 from bot.settings import NEWS_GAMES, apply_changes, is_admin
 from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS, kind_weights
 from tools import account_list
@@ -212,8 +212,11 @@ def source_line(name: str, st: dict | None) -> str:
 
 
 class _AdminView(discord.ui.LayoutView):
+    used = False            # something on it was pressed
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if is_admin(interaction.user.id):
+            self.used = True
             return True
         await interaction.response.send_message("이 설정은 관리자만 쓸 수 있음", ephemeral=True)
         return False
@@ -284,10 +287,16 @@ def roster_pages(people: dict, games: dict, limit: int = ROSTER_CHARS) -> list[l
 
 
 def _open_roster(settings: dict, save: Save, ctx, page: int = 0):
-    """Reads the files anew every time: somebody may just have been registered."""
+    """Reads the files anew every time: somebody may just have been registered. Then it is seen who has more MapleStory characters than are on
+    file, and if so drawn again, unless the admin has moved on."""
+    async def draw() -> RosterView:
+        return RosterView(_current(ctx, settings), save, ctx, await asyncio.to_thread(account_list.collect, ctx.cfg.persona_dir), page)
+
     async def callback(interaction: discord.Interaction) -> None:
-        found = await asyncio.to_thread(account_list.collect, ctx.cfg.persona_dir)
-        await interaction.response.edit_message(view=RosterView(_current(ctx, settings), save, ctx, found, page))
+        view = await draw()
+        await interaction.response.edit_message(view=view)
+        if await maplepick.find_all(ctx) and not view.used:
+            await interaction.edit_original_response(view=await draw())
     return callback
 
 

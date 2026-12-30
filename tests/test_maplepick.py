@@ -59,7 +59,7 @@ def test_one_character_is_shown_at_once(stage):
 def test_several_are_listed_with_numbers_and_the_number_shows_one(stage):
     learn(stage, *NAMES)
     out = stage.turn("윤수봇 내 메이플 전적 보여줘")
-    assert len(out) == 1 and out[0].split("\n")[0] in maplepick.ASKS and out[0].split("\n")[1:] == ["1. 도토리", "2. 불꽃머리", "3. Acorn12"]
+    assert out[0] == "김지우: 1.도토리 2.불꽃머리 3.Acorn12" and len(out) == 2 and out[1] in maplepick.ASKS       # the picture, then the question
     assert stage.turn("2") == ["maple 불꽃머리"]
     assert stage.turn("2") == ["잡담"]                              # picked: the question is over
 
@@ -96,13 +96,13 @@ def test_the_question_does_not_wait_forever(stage, monkeypatch):
 
 def test_a_friends_characters_are_listed_too_and_a_name_in_the_request_needs_no_list(stage):
     learn(stage, "도토리", "불꽃머리", pid=GARAM, who="박가람")
-    assert stage.turn("윤수봇 가람이 메이플 보여줘")[0].endswith("1. 도토리\n2. 불꽃머리") and stage.turn("2") == ["maple 불꽃머리"]
+    assert stage.turn("윤수봇 가람이 메이플 보여줘")[0] == "박가람: 1.도토리 2.불꽃머리" and stage.turn("2") == ["maple 불꽃머리"]
     assert stage.turn("윤수봇 가람이 메이플 불꽃머리 보여줘") == ["maple 불꽃머리"]
 
 
 def test_a_character_called_like_its_owner_is_not_picked_by_saying_whose_it_is(stage):
     learn(stage, "도토리", "가람", pid=GARAM, who="박가람")
-    assert "2. 가람" in stage.turn("윤수봇 가람이 메이플 보여줘")[0]
+    assert "2.가람" in stage.turn("윤수봇 가람이 메이플 보여줘")[0]
 
 
 # --- teaching ----------------------------------------------------------------------------------------------------------------
@@ -155,8 +155,35 @@ def test_they_are_listed_after_the_ones_told_and_only_with_a_key(stage, monkeypa
     learn(stage, "도토리")
     assert stage.turn("윤수봇 내 메이플 보여줘") == ["maple 도토리"]
     monkeypatch.setattr(stage.bot, "cfg", dataclasses.replace(stage.bot.cfg, nexon_api_key="K"))
-    assert stage.turn("윤수봇 내 메이플 보여줘")[0].endswith("1. 도토리\n2. 불꽃머리")
-    assert stage.bot.accounts.characters(JIWOO) == ["도토리"]       # looked up every time, not written down
+    assert stage.turn("윤수봇 내 메이플 보여줘")[0] == "김지우: 1.도토리 2.불꽃머리"
+    assert stage.bot.accounts.characters(JIWOO) == ["도토리", "불꽃머리"]       # on file from now on, so that every other list has them too
+    assert "도토리, 불꽃머리" in stage.turn("윤수봇 내 계정 알려줘")[0]
+
+
+def test_a_character_that_was_taken_out_does_not_come_back_by_itself(stage, monkeypatch):
+    monkeypatch.setattr(maplechar, "others", lambda name, key: ["불꽃머리", "Acorn12", "acorn12"])
+    monkeypatch.setattr(stage.bot, "cfg", dataclasses.replace(stage.bot.cfg, nexon_api_key="K"))
+    store, find = stage.bot.accounts, lambda: asyncio.run(maplepick.find(stage.bot, JIWOO))
+    learn(stage, "도토리")
+    assert find() and store.characters(JIWOO) == list(NAMES) and [NAMES[0], NAMES[1], NAMES[2]] == GameAccounts(store._path).characters(JIWOO)
+    store.forget(JIWOO, "maple", "불꽃머리")
+    assert not find() and store.characters(JIWOO) == ["도토리", "Acorn12"]
+    assert asyncio.run(roster.save(stage.bot, (JIWOO, "김지우"), {"maple": "도토리"})) == "" and not find() and store.characters(JIWOO) == ["도토리"]
+    assert not GameAccounts(store._path).add_characters(JIWOO, ["불꽃머리", "Acorn12"])         # nor after a restart
+    learn(stage, "불꽃머리")                                                                    # told again: it is theirs after all
+    assert not find() and store.characters(JIWOO) == ["도토리", "불꽃머리"]
+    assert asyncio.run(roster.save(stage.bot, (JIWOO, "김지우"), {"maple": "도토리, Acorn12"})) == ""
+    assert store.characters(JIWOO) == ["도토리", "Acorn12"] and not find()
+    store.forget(JIWOO, "maple")
+    assert not find() and store.characters(JIWOO) == []                                         # who plays no more is not looked up
+
+
+def test_one_union_is_asked_for_once_and_every_world_is(stage, monkeypatch):
+    unions, asked = {"도토리": ["불꽃머리"], "단풍잎": ["슬라임"]}, []
+    monkeypatch.setattr(maplechar, "others", lambda name, key: asked.append(name) or unions[name])
+    monkeypatch.setattr(stage.bot, "cfg", dataclasses.replace(stage.bot.cfg, nexon_api_key="K"))
+    learn(stage, "도토리", "불꽃머리", "단풍잎")
+    assert asyncio.run(maplepick.characters(stage.bot, JIWOO)) == ["도토리", "불꽃머리", "단풍잎", "슬라임"] and asked == ["도토리", "단풍잎"]
 
 
 # --- the other places that show or change them ------------------------------------------------------------------------------
@@ -212,7 +239,7 @@ def test_looking_for_them_says_so_when_it_takes_long(stage, monkeypatch):
     monkeypatch.setattr(stage.bot, "cfg", dataclasses.replace(stage.bot.cfg, nexon_api_key="K"))
     learn(stage, "도토리")
     out = stage.turn("윤수봇 내 메이플 보여줘")
-    assert out[0] in holdon.WORDS and "2. 불꽃머리" in out[1]
+    assert out[0] in holdon.WORDS and "2.불꽃머리" in out[1]
 
 
 def test_the_menu_shows_the_only_character_at_once_and_goes_back_from_the_list(stage, monkeypatch):
@@ -242,7 +269,7 @@ def test_so_and_so_too_lists_the_characters_of_that_one(stage):
     learn(stage, "도토리")
     learn(stage, "불꽃머리", "Acorn12", pid=GARAM, who="박가람")
     stage.turn("윤수봇 내 메이플 보여줘")
-    assert stage.turn("가람이도 보여줘")[0].endswith("1. 불꽃머리\n2. Acorn12") and stage.turn("2번") == ["maple Acorn12"]
+    assert stage.turn("가람이도 보여줘")[0] == "박가람: 1.불꽃머리 2.Acorn12" and stage.turn("2번") == ["maple Acorn12"]
 
 
 def test_a_character_named_like_a_person_can_be_picked_by_its_name(stage):
@@ -303,3 +330,122 @@ def test_the_accounts_can_be_asked_for_right_after_a_record(stage):
     learn(stage, "도토리")
     stage.turn("윤수봇 내 메이플 보여줘")
     assert "메이플 도토리" in stage.turn("내 계정 알려줘")[0]
+
+
+# --- the picture of the list --------------------------------------------------------------------------------------------------
+def test_without_a_picture_the_list_is_written_out(stage, monkeypatch):
+    learn(stage, *NAMES)
+    monkeypatch.setattr(maplepick, "pictures", lambda *a: (_ for _ in ()).throw(RuntimeError("no font")))
+    for _ in range(2):
+        out = stage.turn("윤수봇 내 메이플 보여줘")
+        assert len(out) == 1 and out[0].split("\n")[0] in maplepick.ASKS and out[0].split("\n")[1:] == ["1. 도토리", "2. 불꽃머리", "3. Acorn12"]
+        monkeypatch.setattr(maplepick, "pictures", lambda *a: ([], []))                      # nothing is known of any of them
+    assert stage.turn("2") == ["maple 불꽃머리"]
+
+
+def test_a_list_that_takes_too_long_is_written_out(stage, monkeypatch):
+    monkeypatch.setattr(maplepick, "DRAW_S", 0.05)
+    monkeypatch.setattr(maplepick, "pictures", lambda *a: maplepick.time.sleep(0.3) or (["도토리"], [("characters1.png", b"late")]))
+    learn(stage, "도토리", "불꽃머리")
+    assert stage.turn("윤수봇 내 메이플 보여줘")[-1].endswith("1. 도토리\n2. 불꽃머리")
+
+
+def test_ten_go_on_a_picture_and_none_of_them_counts_as_a_record(monkeypatch):
+    from bot.games import maplecard, recordtabs
+    drawn = []
+    monkeypatch.setattr(maplechar, "lineup", lambda names, key: [{"name": n, "level": "", "job": "비숍", "world": "", "sprite": None} for n in names])
+    monkeypatch.setattr(maplecard, "draw_list", lambda people, owner, first: drawn.append((first, len(people), owner)) or b"png")
+    shown, files = maplepick.pictures("김지우", [f"캐릭{i}" for i in range(14)], "K")
+    assert shown == [f"캐릭{i}" for i in range(14)] and drawn == [(1, 10, "김지우"), (11, 4, "김지우")] and len({n for n, _ in files}) == 2
+    assert not any(recordtabs.game_of(*f) for f in files)
+    monkeypatch.setattr(maplechar, "lineup", lambda names, key: [{"name": n, "level": "", "job": "", "world": "", "sprite": None} for n in names])
+    assert maplepick.pictures("김지우", ["도토리", "불꽃머리"], "") == ([], [])             # a picture of nobody says less than the names
+
+
+def test_a_character_nothing_is_known_of_is_left_out_and_the_numbers_close_up(stage, monkeypatch):
+    from bot.games import maplecard
+    monkeypatch.undo()
+    drawn, known = [], {"불꽃머리", "Acorn12"}
+    monkeypatch.setattr(maplechar, "lineup", lambda names, key: [{"name": n, "level": "", "job": "비숍" if n in known else "", "world": "", "sprite": None} for n in names])
+    monkeypatch.setattr(maplecard, "draw_list", lambda people, owner, first: drawn.append([p["name"] for p in people]) or b"png")
+    assert maplepick.pictures("김지우", list(NAMES)) == (["불꽃머리", "Acorn12"], [("characters1.png", b"png")]) and drawn == [["불꽃머리", "Acorn12"]]
+
+
+def test_the_number_picks_what_the_picture_shows(stage, monkeypatch):
+    learn(stage, *NAMES)
+    monkeypatch.setattr(maplepick, "pictures", lambda *a: (["불꽃머리", "Acorn12"], [("characters1.png", b"png")]))
+    stage.turn("윤수봇 내 메이플 보여줘")
+    assert stage.turn("1") == ["maple 불꽃머리"]
+    monkeypatch.setattr(maplepick, "pictures", lambda *a: (["Acorn12"], []))                   # the only one there is anything to show of
+    assert stage.turn("윤수봇 내 메이플 보여줘") == ["maple Acorn12"]
+
+
+# --- a character that is not on the list: its name is written ------------------------------------------------------------------
+@pytest.mark.parametrize("text", ["토끼굴탐험대", "토끼굴탐험대 보여줘", "토끼굴탐험대 ㄱㄱ", "토끼굴탐험대로", "토끼굴탐험대요", "토끼굴탐험대 전적 보여줘", "윤수봇 토끼굴탐험대",
+                                  "그럼 토끼굴탐험대 보여줘", "토끼굴탐험대도 보여줘", "토끼굴탐험대!"])
+def test_a_name_that_is_not_on_the_list_is_looked_up(stage, text):
+    learn(stage, "도토리", "불꽃머리")
+    stage.missing |= {"토끼굴탐험대로", "토끼굴탐험대요", "토끼굴탐험대도"}
+    stage.turn("윤수봇 내 메이플 보여줘")
+    out = stage.turn(text)
+    assert out[0] == "maple 토끼굴탐험대" and "목록에" in out[-1]
+    assert stage.bot.accounts.characters(JIWOO) == ["도토리", "불꽃머리"]                     # not before it is said to be theirs
+
+
+@pytest.mark.parametrize("name", ["사냥보다좋다", "버섯반찬안함", "달l팽l이l집", "Foo12", "눈오는날이당"])
+def test_names_that_read_like_talk_are_names_too(stage, name):
+    learn(stage, "도토리", "불꽃머리")
+    stage.turn("윤수봇 내 메이플 보여줘")
+    assert stage.turn(name)[0] == f"maple {name}"
+
+
+@pytest.mark.parametrize("yes", ["ㅇㅇ", "응", "ㅇㅋ", "ㅇㅇ 맞음", "맞아", "넵", "그래", "응 넣어줘", "ㄱㄱ", "네네"])
+def test_a_yes_puts_it_on_the_list_and_anything_else_does_not(stage, yes):
+    learn(stage, "도토리", "불꽃머리", pid=GARAM, who="박가람")
+    stage.turn("윤수봇 가람이 메이플 보여줘")
+    stage.turn("토끼굴탐험대")
+    assert stage.turn("예쁘네") == ["잡담"] and stage.turn("ㅇㅇ") == ["잡담"] and stage.bot.accounts.characters(GARAM) == ["도토리", "불꽃머리"]
+    stage.turn("윤수봇 가람이 메이플 보여줘")
+    stage.turn("토끼굴탐험대")
+    assert stage.turn(yes) == ["ㅇㅋ 박가람 메이플 토끼굴탐험대 외웠음"]
+    assert stage.bot.accounts.characters(GARAM) == ["도토리", "불꽃머리", "토끼굴탐험대"] and stage.bot.accounts.characters(JIWOO) == []
+
+
+def test_a_character_of_somebody_else_is_shown_but_not_offered_for_the_list(stage):
+    learn(stage, "도토리", "불꽃머리")
+    learn(stage, "단풍잎", pid=GARAM, who="박가람")
+    stage.turn("윤수봇 내 메이플 보여줘")
+    assert stage.turn("단풍잎") == ["maple 단풍잎"]
+
+
+def test_a_name_nobody_has_is_said_and_can_be_written_again(stage):
+    learn(stage, "도토리", "불꽃머리")
+    stage.missing |= {"토끼굴탐험되"}
+    stage.turn("윤수봇 내 메이플 보여줘")
+    assert "전적이 안 나옴" in stage.turn("토끼굴탐험되")[0]
+    assert stage.turn("토끼굴탐험대")[0] == "maple 토끼굴탐험대"
+
+
+@pytest.mark.parametrize("text", ["대박", "ㅋㅋㅋ", "안녕", "이쁘다", "좋다", "배고파", "땡큐", "나도", "몰라", "아니", "밥 먹자", "뭐야 이게", "누구임", "이거 뭐임?", "잠만", "다른거", "나중에",
+                                  "좀 이따 보여줘", "사진 보여줘", "메뉴 보여줘", "2시에 보자", "영화 볼래", "지금 ㄱㄱ", "발로 ㄱㄱ", "레벨 보여줘"])
+def test_talk_is_not_taken_for_a_name(stage, text):
+    learn(stage, "도토리", "불꽃머리")
+    stage.turn("윤수봇 내 메이플 보여줘")
+    assert not any(m.startswith("maple ") for m in stage.turn(text))
+
+
+def test_a_sentence_in_one_word_that_is_nobody_is_just_talk(stage):
+    learn(stage, "도토리", "불꽃머리")
+    stage.missing |= {"진짜잘만들었네"}
+    stage.turn("윤수봇 내 메이플 보여줘")
+    assert stage.turn("진짜잘만들었네") == ["잡담"]
+
+
+def test_a_single_word_later_on_is_no_name_any_more(stage):
+    learn(stage, "도토리", "불꽃머리")
+    stage.turn("윤수봇 내 메이플 보여줘")
+    stage.turn("밥 먹고 옴")
+    assert stage.turn("치킨먹음") == ["잡담"]
+    assert stage.turn("토끼굴탐험대 보여줘")[0] == "maple 토끼굴탐험대" and stage.turn("치킨 보여줘") == ["잡담"]
+    assert stage.turn("눈오는날이당도 보여줘")[0] == "maple 눈오는날이당"
+    assert stage.turn("토끼굴탐험대 보여줘", who=GARAM) == ["잡담"]

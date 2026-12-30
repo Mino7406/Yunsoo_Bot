@@ -12,7 +12,7 @@ from bot.games.wfprofile import ProfileError
 
 log = logging.getLogger(__name__)
 BASE = "https://open.api.nexon.com/maplestory/v1"
-_cache = Cache()
+_cache, _looks = Cache(), Cache()
 _PART_CALLS = ("basic", "stat", "popularity", "dojang", "ability", "item-equipment", "set-effect", "hexamatrix", "skill")
 
 
@@ -99,6 +99,33 @@ def others(name: str, key: str, get=http_text) -> list[str]:
     except Exception as e:
         log.warning("could not read the union champions of a character: %s", e)
         return []
+
+
+def lineup(names: list[str], key: str = "", get=http_text) -> list[dict]:
+    """What the character list shows of each: {"name", "level", "job", "world", "sprite"}, empty where nothing can be had. From Nexon with a
+    key, else (or when that fails) from the official ranking page."""
+    from bot.games.accounts import maple_data
+
+    def by_key(name):
+        ocid = _call("id", key, get, character_name=name).get("ocid")
+        b = _call("character/basic", key, get, ocid=ocid)
+        return {"level": b["character_level"], "job": b.get("character_class") or "", "world": b.get("world_name") or "", "avatar": b.get("character_image")}
+
+    def by_ranking(name):
+        d = maple_data(name, get)
+        return {"level": d["level"], "job": d["job"], "world": "", "avatar": d.get("avatar")}
+
+    def one(name):
+        for load in ([by_key] if key else []) + [by_ranking]:
+            try:
+                return _looks.get(name, 600, lambda: load(name))
+            except Exception as e:
+                log.info("nothing for the list on a character: %r", e)
+        return {"level": "", "job": "", "world": "", "avatar": None}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        found = list(pool.map(one, names))
+    sprites = cards.fetch_icons([f["avatar"] for f in found])
+    return [{"name": n, "level": f["level"], "job": f["job"], "world": f["world"], "sprite": s} for n, f, s in zip(names, found, sprites)]
 
 
 def _int(value) -> int:

@@ -36,6 +36,7 @@ def fake_get(url, headers=None):
 
 def setup_function(_):
     maplechar._cache._data.clear()
+    maplechar._looks._data.clear()
 
 
 def test_combat_power_reads_like_a_korean_player_says_it():
@@ -68,6 +69,56 @@ def test_no_text_on_the_maple_cards_is_too_small_to_read(monkeypatch):
                    "cores": [{"name": long, "type": "스킬 코어", "level": 30, "icon": None}] * 12, "gear": {}}):
         maplecard.draw(ch, None, {}, {})
     maplecard.draw_ranking({"name": long, "rank": "1", "job": long, "level": "300"}, None)
+    assert not small
+
+
+RANKING = """<table><tr><td>2938 -44</td><td><img src="https://avatar.maplestory.nexon.com/Character/A.png"> 도토리</td><td>아델</td><td>Lv.298</td></tr></table>"""
+
+
+def test_the_ranking_is_read_whether_the_place_went_up_down_or_stayed():
+    from bot.games import accounts
+    row = '<tr><td><p>{}</p><p class="flu"><img src="https://x/l_round.png" alt="" />{}</p></td><td><img src="https://avatar.maplestory.nexon.com/A.png">도토리</td><td>비숍</td><td>Lv.301</td></tr>'
+    for place, change, rank in (("2,938", "-44", "2,938"), ("8", '<img src="https://x/up.png" alt="" />1', "8"), ("4", "-", "4"),
+                                ('<img src="https://x/ranking_num01.png" alt="1등" />', "-", "1")):
+        accounts._cache._data.clear()
+        assert accounts.maple_data("도토리", lambda url: row.format(place, change)) == {
+            "name": "도토리", "rank": rank, "job": "비숍", "level": "301", "avatar": "https://avatar.maplestory.nexon.com/A.png"}
+    accounts._cache._data.clear()
+
+
+def look(name, level=284, job="라라", world="오로라", sprite=None):
+    return {"name": name, "level": level, "job": job, "world": world, "sprite": sprite}
+
+
+def test_a_lineup_knows_level_job_and_picture_of_every_character(monkeypatch):
+    monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [u and b"png" for u in urls])
+    monkeypatch.setitem(REPLIES, "character/basic", {**BASIC, "character_image": "https://x/me.png"})
+    assert maplechar.lineup(["정기검진", "없음"], "K", fake_get) == [look("정기검진", sprite=b"png"), look("없음", "", "", "")]      # one unknown name spoils nothing
+
+
+def test_without_a_key_or_an_api_the_lineup_comes_from_the_ranking(monkeypatch):
+    monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: [u and b"png" for u in urls])
+
+    def get(url, headers=None):
+        if "/maplestory/v1/" in url:
+            raise RuntimeError("HTTP Error 429")
+        return RANKING if url.endswith("%EB%8F%84%ED%86%A0%EB%A6%AC") else "<html></html>"
+    for key in ("", "K"):
+        maplechar._looks._data.clear()
+        assert maplechar.lineup(["도토리", "불꽃머리"], key, get) == [look("도토리", "298", "아델", "", b"png"), look("불꽃머리", "", "", "")]
+
+
+def test_the_list_of_characters_fits_what_discord_shows_whatever_is_known_of_them(monkeypatch):
+    small, said, write = [], [], cardkit.Canvas._write
+    monkeypatch.setattr(cardkit.Canvas, "_write", lambda self, xy, s, size, *a: (said.append(s), small.append(s) if size < cardkit.MIN_TEXT else None, write(self, xy, s, size, *a))[2])
+    sprite = io.BytesIO()
+    Image.new("RGBA", (300, 300), "#ff00ff").save(sprite, "PNG")                                 # as large as a picture gets
+    people = [look("아주긴이름의캐릭터" * 3, job="아크메이지(불,독)" * 3, world=w, sprite=s) for w, s in (("오로라", sprite.getvalue()), ("스카니아", b"broken"))]
+    for n in (1, 2, 3, 5, 6, 10):
+        img = Image.open(io.BytesIO(maplecard.draw_list([*people, look("없음", "", "", "")][:n] + people[:1] * (n - 3), "아주 긴 이름 " * 9, 11)))
+        assert img.width <= 1120 and img.height <= 712, n
+        assert any("직접" in s for s in said) and any("서체" in s for s in said) and "11" in said, n
+        said.clear()
     assert not small
 
 

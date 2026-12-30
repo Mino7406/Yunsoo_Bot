@@ -130,6 +130,8 @@ async def meet(bot, history: list[ChatLine], channel_id: int = 0) -> None:
         text = asking.said(line.text)
         me = (line.author_id, line.author)
         roster, names = known(bot)
+        if typed(bot, channel_id, line, roster)[0]:
+            continue
         last = bot._last_record.get(channel_id) if on else None
         further = asking.follow_up(text, roster, last)
         ask = further or asking.parse(text, roster)
@@ -202,6 +204,18 @@ def pick(bot, channel_id: int, line: ChatLine) -> int | None:
     if asked is None or not asked.picks or not asked.bare and not re.search(r"\S도(?=[\s?!.~]|$)", text):
         return None
     return asking.picked(text, asked.picks)
+
+
+def typed(bot, channel_id: int, line: ChatLine, roster: dict[str, int]) -> tuple[list[str], bool]:
+    """The character this message names that is not on the list its author was given, see asking.typed(). One word alone will only do right
+    after the list, and after the first pick it has to be "○○도"."""
+    asked, text = pending(bot, channel_id, line.author_id), strip_invocation(line.text)
+    if asked is None or not asked.picks or not asked.bare and not re.search(r"\S도(?=[\s?!.~]|$)", text):
+        return [], False
+    names, sure = asking.typed(text, roster)
+    if asked.tries and len(text.split()) == 1:
+        return [], False
+    return names if asked.bare else names[::-1], sure
 
 
 def settle(bot, pid: int, game: str) -> None:

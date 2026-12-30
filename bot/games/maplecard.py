@@ -12,6 +12,9 @@ YELLOW, SOFT, EXP, EXP_BACK = "#ffd94a", "#a9b7c9", "#c3e02c", "#39432a"
 GRADES = {"레전드리": "#8fdc4f", "유니크": "#ffbe2e", "에픽": "#a77bff", "레어": "#55c4f2"}    # the game's colours of the potential grades
 LEFT, RIGHT, CELL = 272, 324, 80                        # widths of the character and number columns, size of an equipment slot
 FOOTER = "데이터: 넥슨 오픈 API (게임 반영까지 약 15분) · 메이플스토리 서체: 넥슨"
+LIST_HINT = "번호나 이름으로 고르면 됨 · 여기 없는 캐릭터는 이름을 직접 써주셈"
+LIST_FOOTER = "데이터: 넥슨 · 메이플스토리 서체: 넥슨"
+LIST_CELL, LIST_ROW, LIST_PAGE = 214, 282, 10           # the character list: one place, how high a row is, how many go on a picture
 RANK_FOOTER = "데이터: 메이플스토리 공식 랭킹 · 메이플스토리 서체: 넥슨"
 # the equipment window of the game, row by row: (slot in the API, name shown while it is empty)
 WINDOW_SLOTS = ((("반지4", "반지"), None, ("모자", "모자"), None, ("엠블렘", "엠블렘")),
@@ -86,28 +89,42 @@ def _pixels(data: bytes | None, room: float, most: int) -> Image.Image | None:
     return img.resize((img.width * k, img.height * k), Image.NEAREST)
 
 
+def _meadow(w: int, h: int, ground: int, across: int | None = None) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    """A meadow under a blue sky. across: how wide one set of clouds and hills is (else all of it); a wider meadow repeats them."""
+    across = across or w
+    top, low = rgb("#5fb0ef"), rgb("#d9f2ff")
+    view = Image.frombytes("RGB", (1, h), bytes(round(a + (b - a) * min(1, j / ground)) for j in range(h) for a, b in zip(top, low))).resize((w, h))
+    d = ImageDraw.Draw(view)
+    for at in range(0, w, across):
+        for cx, cy, k in ((0.80, 0.36, 1.0), (0.13, 0.50, 0.8)):                          # clouds
+            for dx, dy, r in ((-0.10, 0.012, 0.055), (0, -0.012, 0.085), (0.10, 0.008, 0.06), (0.04, 0.03, 0.06), (-0.05, 0.03, 0.06)):
+                d.ellipse((at + (cx + (dx - r) * k) * across, cy * h + (dy - r) * k * across, at + (cx + (dx + r) * k) * across, cy * h + (dy + r) * k * across), fill="#ffffff")
+    for cx, top_y, rx, color in ((0.18, 0.60, 0.55, "#a5dba0"), (0.86, 0.64, 0.60, "#86cb86")):   # hills
+        for at in range(0, w, across):
+            d.ellipse((at + (cx - rx) * across, top_y * h, at + (cx + rx) * across, (top_y + 0.9) * h), fill=color)
+    d.rectangle((0, ground, w, h), fill="#7a5233")                                        # soil with its grass edge
+    d.rectangle((0, ground + round(0.13 * h), w, h), fill="#6a4529")
+    blade = round(across / 22)
+    for i in range(-1, w // blade + 2):
+        d.ellipse((i * blade, ground - round(0.02 * h), (i + 1.25) * blade, ground + round(0.055 * h) + (i % 3) * 3), fill="#5aa630")
+    d.rectangle((0, ground - round(0.012 * h), w, ground + round(0.018 * h)), fill="#7fce45")
+    return view, d
+
+
+def _body(img: Image.Image) -> tuple[int, int, int, int]:
+    """Where the character itself is in its picture, without glows around it."""
+    return img.getchannel("A").point(lambda a: 255 if a > 200 else 0).getbbox() or (0, 0, *img.size)
+
+
 def _scene(c: Canvas, box, sprite: bytes | None, level: str, line: str, name: str, guild: str = "") -> None:
     """The character on a meadow under a blue sky: level and job in the sky, name tag at their feet as in the game."""
     x0, y0, x1, y1 = (round(v * S) for v in box)
     w, h = x1 - x0, y1 - y0
     ground = round(h * 0.76)
-    top, low = rgb("#5fb0ef"), rgb("#d9f2ff")
-    view = Image.frombytes("RGB", (1, h), bytes(round(a + (b - a) * min(1, j / ground)) for j in range(h) for a, b in zip(top, low))).resize((w, h))
-    d = ImageDraw.Draw(view)
-    for cx, cy, k in ((0.80, 0.36, 1.0), (0.13, 0.50, 0.8)):                              # clouds
-        for dx, dy, r in ((-0.10, 0.012, 0.055), (0, -0.012, 0.085), (0.10, 0.008, 0.06), (0.04, 0.03, 0.06), (-0.05, 0.03, 0.06)):
-            d.ellipse(((cx + (dx - r) * k) * w, cy * h + (dy - r) * k * w, (cx + (dx + r) * k) * w, cy * h + (dy + r) * k * w), fill="#ffffff")
-    for cx, top_y, rx, color in ((0.18, 0.60, 0.55, "#a5dba0"), (0.86, 0.64, 0.60, "#86cb86")):   # hills
-        d.ellipse(((cx - rx) * w, top_y * h, (cx + rx) * w, (top_y + 0.9) * h), fill=color)
-    d.rectangle((0, ground, w, h), fill="#7a5233")                                        # soil with its grass edge
-    d.rectangle((0, ground + round(0.13 * h), w, h), fill="#6a4529")
-    blade = round(w / 22)
-    for i in range(-1, 24):
-        d.ellipse((i * blade, ground - round(0.02 * h), (i + 1.25) * blade, ground + round(0.055 * h) + (i % 3) * 3), fill="#5aa630")
-    d.rectangle((0, ground - round(0.012 * h), w, ground + round(0.018 * h)), fill="#7fce45")
+    view, d = _meadow(w, h, ground)
     img = open_image(sprite)
     if img is not None:
-        solid = img.getchannel("A").point(lambda a: 255 if a > 200 else 0).getbbox() or (0, 0, *img.size)       # the body, without glows around it
+        solid = _body(img)
         room = ground - 84 * S                                                            # below the two lines of text
         k = max(1, min(6, int(room / (solid[3] - solid[1])), int(0.94 * w / (solid[2] - solid[0]))))
         img = img.resize((img.width * k, img.height * k), Image.NEAREST)
@@ -235,3 +252,55 @@ def draw_ranking(d: dict, sprite: bytes | None) -> bytes:
         c.text((w - X - 28, cy), value, 27, True, YELLOW if i == 3 else INK, "rm", w - 2 * X - LEFT - GAP - used - 76)
     c.text((w / 2, foot + 18), RANK_FOOTER, 21, False, SOFT, "mm", w - 24)
     return c.png()
+
+
+def draw_list(people: list[dict], owner: str, first: int = 1) -> bytes:
+    """Whose character is it to be? They stand in rows as on the game's character selection, each with a number on a wooden sign.
+    people: maplechar.lineup()'s records, LIST_PAGE at most; first: the number of the first one."""
+    cols = len(people) if len(people) <= 5 else (len(people) + 1) // 2
+    rows = [people[i:i + cols] for i in range(0, len(people), cols)]
+    inner = max(cols, 3) * LIST_CELL
+    w, foot = inner + 18 + 2 * X, X + 46 + len(rows) * (LIST_ROW + GAP) + 1
+    c = Canvas(w, foot + 62, PAGE, "maple")
+    y = _window(c, (X, X, w - X, foot), c.fit(f"{owner} 캐릭터 선택", 23, True, inner - 40))
+    worlds = len({p["world"] for p in people if p["world"]}) > 1                          # said only where it tells them apart
+    for r, line in enumerate(rows):
+        _stand(c, (X + 9, y + r * (LIST_ROW + GAP)), inner, line, first + r * cols, worlds)
+    c.text((w / 2, foot + 19), LIST_HINT, 22, True, YELLOW, "mm", w - 24)
+    c.text((w / 2, foot + 46), LIST_FOOTER, 21, False, SOFT, "mm", w - 24)
+    return c.png()
+
+
+def _stand(c: Canvas, at: tuple[float, float], inner: float, line: list[dict], first: int, worlds: bool) -> None:
+    """One row of the character list on its meadow."""
+    x0, top = at
+    ground = round(LIST_ROW * 0.80 * S)
+    view, d = _meadow(inner * S, LIST_ROW * S, ground, round(1.5 * LIST_CELL * S))
+    left = (inner - len(line) * LIST_CELL) / 2
+    for i, p in enumerate(line):
+        mid = round((left + (i + 0.5) * LIST_CELL) * S)
+        d.ellipse((mid - 56 * S, ground - 5 * S, mid + 56 * S, ground + 7 * S), fill="#5b9f2f")
+        img = open_image(p["sprite"])
+        if img is None:
+            continue
+        solid = _body(img)
+        k = min(3, (ground - 10 * S) / (solid[3] - solid[1]), 1.1 * LIST_CELL * S / (solid[2] - solid[0]))   # all of them as large as each other, as in the game
+        size = round(img.width * k), round(img.height * k)
+        img = img.resize(size, Image.NEAREST) if k == 3 else img.convert("RGBa").resize(size, Image.LANCZOS).convert("RGBA")
+        view.paste(img, (round(mid - (solid[0] + solid[2]) / 2 * k), round(ground + 2 * S - solid[3] * k)), img)
+    c.img.paste(view, (round(x0 * S), round(top * S)), c._mask(inner * S, LIST_ROW * S, 9))
+    for i, p in enumerate(line):
+        x, number = x0 + left + i * LIST_CELL, str(first + i)
+        mid = x + LIST_CELL / 2
+        c.rect((x + 10, top + 10, x + 54, top + 50), "#5a3a1e", 8)                        # the sign
+        c.rect((x + 12, top + 12, x + 52, top + 48), "#a8713a", 7)
+        c.rect((x + 12, top + 12, x + 52, top + 30), "#b98046", 7)
+        _outlined(c, x + 32 - c.width(number, 25, True) / 2, top + 30, number, 25, "#fff3c4", "#4a2d14")
+        known = [(f"Lv.{p['level']}", 25)] if p["level"] else []
+        known += [(text, 21) for text in (p["job"], p["world"] if worlds else "") if text]
+        for j, (text, size) in enumerate(known):
+            _outlined(c, x + 62, top + 23 + 25 * j, c.fit(text, size, True, LIST_CELL - 68), size)
+        name = c.fit(p["name"], 22, True, LIST_CELL - 26)
+        half = c.width(name, 22, True) / 2 + 9
+        _shade(c, (mid - half, top + LIST_ROW - 42, mid + half, top + LIST_ROW - 12), "#000000", 0.66, 5)
+        c.text((mid, top + LIST_ROW - 27), name, 22, True, INK, "mm")

@@ -9,7 +9,7 @@ from bot.er.client import ErError
 from bot.er.intent import ErPlayer, ErPlayers
 from bot.er.register import NicknameRegistrar
 from bot.er.service import ErResult
-from bot.games import gameprofiles
+from bot.games import gameprofiles, maplepick
 from bot.games.accounts import GameAccounts
 from bot.games.steambook import SteamBook
 from bot.people import People, Person
@@ -134,12 +134,16 @@ class Stage:
         monkeypatch.setattr(main, "TYPING_BEFORE_FIRST_S", 0)
         monkeypatch.setattr(main, "should_answer", lambda *a: True)
         monkeypatch.setattr(gameprofiles, "show", self.show)
+        monkeypatch.setattr(maplepick, "pictures", self.pictures)
 
     def show(self, name, game, account, henrik_key="", get=None, tab="all", **keys):
         if account in self.missing:
             return [gameprofiles.ERRORS["not_found"]], []
         png = f"{game} {account}".encode()
         return [], [(f"{game}.png", gameprofiles.Page(png, game, tab, account) if game in ("lol", "valorant", "overwatch") else png)]
+
+    def pictures(self, owner, names, key=""):
+        return names, [("characters1.png", f"{owner}: {' '.join(f'{i}.{n}' for i, n in enumerate(names, 1))}".encode())]
 
     def turn(self, text, who=JIWOO):
         name = {JIWOO: "지우", GARAM: "가람", REAL: "윤수"}.get(who, "손님")

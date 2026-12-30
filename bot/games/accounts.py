@@ -413,7 +413,7 @@ def detect_denials(text: str, speaker: tuple[int, str], roster: dict[str, int], 
 
 class GameAccounts:
     """One account for each game, but any number of MapleStory characters: the first one told stands with the other games ("accounts"), the
-    rest of them beside it ("maples")."""
+    rest of them beside it ("maples"). Those that were taken out stay out, however often Nexon names them ("not_maples")."""
 
     def __init__(self, path):
         self._path = Path(path)
@@ -436,6 +436,8 @@ class GameAccounts:
             return False
         entry = self._data.setdefault(str(t.person_id), {"name": t.person_name, "accounts": {}})
         entry["name"] = t.person_name
+        if t.game == "maple":
+            self._refuse(entry, [], [t.account])
         if entry["accounts"].get(t.game) == t.account:
             return False
         if t.game == "maple" and self.characters(t.person_id):
@@ -476,17 +478,39 @@ class GameAccounts:
         main = entry.get("accounts", {}).get("maple")
         return [main, *entry.get("maples", [])] if main else []
 
+    @staticmethod
+    def _refuse(entry: dict, gone: list[str], back: list[str]) -> None:
+        """Which characters are not to be found again: these as well, and those no longer."""
+        back = {name.casefold() for name in back}
+        out = [name for name in dict.fromkeys([*entry.pop("not_maples", []), *gone]) if name.casefold() not in back]
+        if out:
+            entry["not_maples"] = out
+
+    def add_characters(self, person_id: int, names: list[str]) -> bool:
+        """Characters somebody turned out to have besides the ones on file. False if that is nothing new."""
+        entry, have = self._data.get(str(person_id), {}), self.characters(person_id)
+        known = {name.casefold() for name in [*have, *entry.get("not_maples", [])]}
+        new = [name for name in {n.casefold(): n for n in reversed(names)}.values() if name.casefold() not in known][::-1]
+        if not have or not new:
+            return False
+        entry.setdefault("maples", []).extend(new)
+        self._save()
+        return True
+
     def every(self, person_id: int) -> list[tuple[str, str]]:
         """Everything on file as (game, account), with every character."""
         return [(game, account) for game, one in self.accounts(person_id).items() for account in (self.characters(person_id) if game == "maple" else [one])]
 
     def put(self, person_id: int, person_name: str, accounts: dict[str, str], ids: dict[str, str], characters: list[str] = ()) -> None:
         """Exactly these accounts, Warframe account codes and MapleStory characters from now on. Nothing left: the person is taken out."""
-        self._data.pop(str(person_id), None)
+        before, old = self.characters(person_id), self._data.pop(str(person_id), {})
         accounts = {**{g: a for g, a in accounts.items() if g != "maple"}, **({"maple": characters[0]} if characters else {})}
         if accounts or ids:
             self._data[str(person_id)] = {"name": person_name, "accounts": accounts, **({"ids": dict(ids)} if ids else {}),
-                                          **({"maples": list(characters[1:])} if characters[1:] else {})}
+                                          **({"maples": list(characters[1:])} if characters[1:] else {}),
+                                          **({"not_maples": old["not_maples"]} if old.get("not_maples") else {})}
+            if characters:
+                self._refuse(self._data[str(person_id)], before, characters)
         self._save()
 
     def rename(self, person_id: int, new_id: int, name: str) -> None:
@@ -511,6 +535,7 @@ class GameAccounts:
             entry["accounts"]["maple"] = characters[0]
             if characters[1:]:
                 entry["maples"] = characters[1:]
+            self._refuse(entry, [a for g, a in gone if g == "maple"], characters)
         if gone:
             self._save()
         return gone
@@ -541,8 +566,9 @@ def maple_data(nick: str, get=http_text) -> dict | None:
     page = _cache.get("maple:" + nick, 600, lambda: get(f"https://maplestory.nexon.com/N23Ranking/World/Total?c={urllib.parse.quote(nick)}"))
     for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
         avatar = re.search(r'<img[^>]+src="(https://avatar\.maplestory\.nexon\.com[^"]+)"', row)
+        row = re.sub(r'<img[^>]+alt="(\d+)등"[^>]*>', r" \1 ", row)           # the first three places are pictures
         text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", row))).strip()
-        m = re.match(r"(\d[\d,]*)\s+-?\d+\s+(\S+)\s+(.+?)\s+Lv\.\s?(\d+)", text)  # "2938 -44 아델 아델 Lv.298 ..." = rank, change, name, job, level
+        m = re.match(r"(\d[\d,]*)\s+(?:-?[\d,]+|-)\s+(\S+)\s+(.+?)\s+Lv\.\s?(\d+)", text)  # "2938 -44 아델 아델 Lv.298 ..." = rank, change ("-": none), name, job, level
         if m and m.group(2) == nick:
             return {"name": nick, "rank": m.group(1), "job": m.group(3), "level": m.group(4), "avatar": avatar.group(1) if avatar else None}
     return None

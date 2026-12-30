@@ -248,6 +248,36 @@ def test_the_roster_lists_every_game_with_who_is_on_file_and_who_is_not(tmp_path
     assert "봇 메시지 삭제" in _texts(press.view) and not stranger
 
 
+def test_the_roster_gets_the_characters_nexon_knows_of(tmp_path, monkeypatch):
+    """It is there at once with what is on file; who has more MapleStory characters is looked up behind it."""
+    import asyncio
+    import dataclasses
+
+    from bot.games import maplechar
+    from bot.settings_ui import SettingsHome
+    from tools import account_list
+    st, admin = _editor(tmp_path, monkeypatch)
+    st.bot.cfg, views = dataclasses.replace(st.bot.cfg, nexon_api_key="K"), []
+    monkeypatch.setattr(account_list, "collect", lambda folder: ({"1": "박가람"}, {"maple": {"1": st.bot.accounts.characters(1)}}))
+
+    async def draw(view):
+        views.append(view)
+    admin.edit_message = admin.edit_original_response = draw
+
+    async def run(found, during=None):
+        monkeypatch.setattr(maplechar, "others", lambda name, key: (during and during(), found)[1])
+        views.clear()
+        row = next(s for s in SettingsHome(dict(DEFAULTS), None, st.bot).walk_children() if type(s).__name__ == "Section" and "등록 현황" in s.children[0].content)
+        await row.accessory.callback(admin)
+        return ["불꽃머리" in _texts(v) for v in views]
+    assert asyncio.run(run([])) == [False]                                       # nobody new: it is not drawn again
+    assert asyncio.run(run(["불꽃머리"])) == [False, True]
+    assert asyncio.run(run(["불꽃머리"])) == [True]
+    st.bot.accounts.forget(1, "maple", "불꽃머리")
+    leave = lambda: asyncio.run(views[-1].interaction_check(admin))
+    assert asyncio.run(run(["단풍잎"], leave)) == [False] and "단풍잎" in st.bot.accounts.characters(1)     # the admin went on meanwhile
+
+
 def test_a_long_roster_goes_over_pages_that_fit_and_leaves_nobody_out(tmp_path):
     import asyncio
 

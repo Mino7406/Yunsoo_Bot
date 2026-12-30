@@ -1667,6 +1667,11 @@ class YunsooBot(discord.Client):
                 at = newcomers.pick(self, channel_id, line)
                 if at is not None:
                     return await maplepick.show(self, pend, at, speaker, channel_id, history)
+                written, sure = newcomers.typed(self, channel_id, line, roster)     # "토끼굴탐험대": one that is not on it
+                shown = await maplepick.typed(self, pend, written, sure, speaker, channel_id, history) if written else None
+                if shown is not None:
+                    return shown
+                self._acct_pending[(channel_id, line.author_id)] = pend._replace(tries=1)     # they moved on: a stray word is no name now
             elif pend and pend.game.startswith("wfid:"):  # the answer to "워프 코드 알려주셈": a 24-character code
                 _, pkey, pkind = pend.game.split(":")
                 code = detect_wf_code(text, pend.about or speaker, roster, names, pending_key=pkey)
@@ -1701,7 +1706,7 @@ class YunsooBot(discord.Client):
             # was the bot just asking "○○ 맞음?" about a name it was only fairly sure of?
             confirm = self._acct_confirm.pop((channel_id, line.author_id), None)
             if confirm and time.time() - confirm[1] < ACCOUNT_ASK_S:
-                if re.match(r"^(?:응|ㅇㅇ|ㅇㅋ|맞|그래|넵|네|예|ㅇ|웅|yes)", text.strip(), re.I):
+                if re.match(r"^(?=[응ㅇ웅넵네예ㄱ맞그넣y])(?:[응ㅇ웅넵네예ㄱ]+ㅋ*\s*)?(?:맞\S{0,3}|그래\S?|넣어\S*|yes)?(?=[\s,.!~ㅋㅎ]|$)", text.strip(), re.I):
                     t = confirm[0]
                     await asyncio.to_thread(self.accounts.learn, t)
                     self._last_taught[(channel_id, line.author_id)] = (t.person_id, t.game, t.account, time.time())
@@ -1781,7 +1786,8 @@ class YunsooBot(discord.Client):
                         if said:
                             accs["maple"] = said
                         elif len(characters) > 1:
-                            return Outcome([*learned_lines, maplepick.ask(self, (pid, pname), characters, speaker, channel_id)], None, False)
+                            out = await maplepick.ask(self, (pid, pname), characters, speaker, channel_id, history)
+                            return Outcome([*learned_lines, *out.messages], None, False, files=out.files)
                     games = [query.game] if query.game else list(accs)
                     if query.game == "warframe":
                         games = [g for g in WARFRAME_KEYS if g in accs] or ["warframe"]  # every platform on file
