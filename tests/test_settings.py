@@ -569,7 +569,7 @@ def test_a_key_is_typed_into_the_settings_and_works_from_then_on(tmp_path, monke
         await _button(admin.view, "뒤로").callback(admin)
         return refused, kept, offered, nonsense, taken
     refused, kept, offered, nonsense, taken = asyncio.run(run())
-    assert "라이엇이 이 키를 거절함" in refused and "바뀐 건 없음" in refused and kept == "RGAPI-old-0000"
+    assert "라이엇에서 이 키를 거절함" in refused and "바뀐 건 없음" in refused and kept == "RGAPI-old-0000"
     assert offered == {"key": None}                                                       # the form does not hold the old one
     assert "키처럼 안 생김" in nonsense and "바뀐 건 없음" in nonsense
     assert "라이엇 키 저장함" in taken and "거절됨" not in taken and taken.count("✅ 작동 중") == 2

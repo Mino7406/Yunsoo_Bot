@@ -460,7 +460,7 @@ def _put_note(label: str, state: str) -> str:
     """What became of a key somebody typed in."""
     if state == "ok":
         return f"✅ {label} 키 저장함. 지금부터 바로 씀"
-    why = {"denied": f"{label}이 이 키를 거절함", "rate": f"{label} 조회 한도가 차서 확인을 못 함. 잠시 뒤에 다시 넣기", "malformed": "키처럼 안 생김",
+    why = {"denied": f"{label}에서 이 키를 거절함", "rate": f"{label} 조회 한도가 차서 확인을 못 함. 잠시 뒤에 다시 넣기", "malformed": "키처럼 안 생김",
            "unsaved": "키는 맞는데 서버 파일에 저장을 못 함"}.get(state, f"{label} 응답이 없어서 확인을 못 함. 잠시 뒤에 다시 넣기")
     return f"⚠️ {why}. 바뀐 건 없음"
 
