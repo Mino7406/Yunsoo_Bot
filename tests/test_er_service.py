@@ -90,6 +90,23 @@ def test_twenty_games_are_counted_when_the_api_hands_out_ten_a_page():
     assert "최근 7판" in ErService(Paged(games[:7]), now=lambda: NOW).lookup("recent", "좝살떡").facts
 
 
+def test_a_mode_is_looked_for_as_many_pages_back_as_it_takes():
+    class Paged(FakeClient):
+        pages = 0
+
+        def matches(self, nick, page=1):
+            self.pages = max(self.pages, page)
+            return {"matches": self.games[(page - 1) * 10:page * 10], "next": page + 1 if page * 10 < len(self.games) else None}
+    games = [dict(game(9 - i // 12, 23 - i % 12, rank=1 + i % 3), gameId=i, matchingMode=3 if i % 10 == 0 else 2 if i % 2 else 6) for i in range(60)]
+    client = Paged(games)
+    ranked = ErService(client, now=lambda: NOW).lookup("rank", "떠돌이")
+    assert ranked.view == "rank" and ranked.files and "랭크 최근 6판" in ranked.facts and client.pages == 6        # six in all of them
+    client = Paged(games)
+    assert "일반 최근 20판" in ErService(client, now=lambda: NOW).lookup("normal", "떠돌이").facts and client.pages == 4
+    assert "코발트 최근 20판" in ErService(Paged(games), now=lambda: NOW).lookup("cobalt", "떠돌이").facts
+    assert ErService(Paged(games[1:9]), now=lambda: NOW).lookup("rank", "떠돌이").files                             # none: the card says so
+
+
 def test_the_comment_is_told_to_talk_about_what_the_card_shows():
     import random
     from bot.llm import LLMReply

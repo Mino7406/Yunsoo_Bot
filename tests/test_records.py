@@ -153,6 +153,19 @@ def test_lol_cards(small):
     assert not small
 
 
+def test_lol_pages_ask_for_their_own_games_only(small):
+    riot = Riot({"KR_1": match(1)})
+    asked = {}
+    for tab in lol.TABS:
+        riot.asked.clear()
+        p = lol.fetch("Foo", "KR1", "KEY", riot, tab=tab)
+        asked[tab] = [u for u in riot.asked if "/ids?" in u]
+        fits(lol.card(p, nothing, NOW, tab=tab))
+        fits(lol.card(lol.Player("Foo", "KR1"), nothing, NOW, tab=tab))                   # nothing of that mode played
+    assert len(asked["all"]) == 1 and "queue=" not in asked["all"][0] and all(asked[t] and all("queue=" in u for u in asked[t]) for t in asked if t != "all")
+    assert "queue=420" in asked["solo"][0] and "queue=440" in asked["flex"][0] and not small
+
+
 # -------------------------------------------------------------------------------------------------------------- VALORANT
 CARD = "9fb348bc-41a0-91ad-8a3e-818035c4e561"
 MMR = {"data": {"account": {"name": "Foo", "tag": "KR1"}, "peak": {"tier": {"name": "Ascendant 1"}}, "current": {"tier": {"name": "Diamond 1"}, "rr": 38}}}
@@ -206,6 +219,16 @@ def test_valorant_cards(small):
               valorant.Player(LONG, "Radiant", 1234, "Radiant", "", [odd, *games])):
         fits(valorant.card(p, nothing, NOW))
     assert not small
+
+
+def test_valorant_pages_hold_the_games_of_their_mode(small, monkeypatch):
+    games, seen = valorant.parse_games(GAMES), {}
+    for tab in valorant.TABS:
+        count = valorant.summarize
+        monkeypatch.setattr(valorant, "summarize", lambda g, tab=tab: (seen.__setitem__(tab, len(g)), count(g))[1])
+        fits(valorant.card(valorant.Player("Foo#KR1", "Diamond 1", 38, "Ascendant 1", CARD, games), nothing, NOW, tab=tab))
+        monkeypatch.setattr(valorant, "summarize", count)
+    assert seen == {**dict.fromkeys(valorant.TABS, 0), "all": 3, "comp": 2, "dm": 1} and not small
 
 
 # ------------------------------------------------------------------------------------------------------------- Overwatch
@@ -274,6 +297,16 @@ def test_overwatch_cards(small):
                            heroes=[(LONG, huge)] * 9, stale=True, updated=NOW - 4e7)
     for p in (nexon, blizzard, overwatch.Player("Foo", "1", "nexon"), odd):
         fits(overwatch.card(p, nothing, NOW))
+    assert not small
+
+
+def test_overwatch_pages(small):
+    huge = {k: 9_999_999 for k in overwatch.KEYS}
+    full = overwatch.Player(LONG, "12345678", "blizzard", ranks={r: ("grandmaster", 5) for r in overwatch.ROLES}, quick=huge, comp=huge, comp_season=99,
+                            heroes=[(LONG, huge)] * 9, updated=NOW - 4e7)
+    for tab in overwatch.TABS:
+        for p in (overwatch.parse_nexon(nexon_body()), overwatch.parse_blizzard(BLIZZARD, "1234"), overwatch.Player("Foo", "1", "nexon"), full):
+            fits(overwatch.card(p, nothing, NOW, tab=tab))
     assert not small
 
 
