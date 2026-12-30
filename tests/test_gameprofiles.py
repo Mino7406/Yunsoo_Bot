@@ -1,13 +1,14 @@
 """Stat cards for every game (ER look, with the game's own pictures): the card drawing, LoL / Overwatch / VALORANT / MapleStory
 data parsing, and what a friend gets when a source works or does not. No network."""
 import io
+import itertools
 import json
 
 import pytest
 from PIL import Image
 
 from bot.er.news import NewsError
-from bot.games import cards, gameprofiles as gp
+from bot.games import cardkit, cards, gameprofiles as gp
 from bot.games.common import Cache
 from bot.games.wfprofile import ProfileError
 
@@ -46,13 +47,35 @@ def test_card_draws_with_and_without_pictures_and_long_text():
         png_ok(cards.render_card(game, "t", "s", "h", None, [("l", "v")], [], ""))
 
 
+def test_no_card_outgrows_the_box_discord_shows_or_has_text_too_small_to_read(monkeypatch):
+    small = []
+    write = cardkit.Canvas._write
+    monkeypatch.setattr(cardkit.Canvas, "_write", lambda self, xy, s, size, *a: (small.append((s, size)) if size < cardkit.MIN_TEXT else None, write(self, xy, s, size, *a))[1])
+    monkeypatch.setattr(cardkit, "S", 1)                                            # rougher edges, the same layout, much quicker
+    long, pic, games = "아주 긴 이름 " * 8, tiny_icon(), itertools.cycle([*cards.ACCENTS, "unknown-game"])
+    amounts = (([("이름", long)] * 8, None, []), ([("이름", "1")] * 3, (87, 74), [cards.Badge(long, long, pic)] * 4), ([], None, []))
+    for n, (art, icon), (stats, record, badges) in itertools.product((0, 1, 5, 6, 8, 14), ((pic, None), (None, pic), (None, None)), amounts):
+        game = next(games)
+        rows = [cards.Row(long, long, 0.5, "1,234시간", icon, art, record=(3, 4) if i % 2 else None) for i in range(n)]
+        img = png_ok(cards.render_card(game, long, long, long, icon, stats, rows, long, long, max_rows=14, art=art, wide=art, record=record, badges=badges))
+        assert img.width <= cardkit.WIDTH and img.height <= cardkit.HEIGHT, (game, n, len(stats), record)
+    assert not small
+
+
+def test_wins_and_losses_are_said_in_the_facts_too():
+    cards.take_facts()
+    cards.render_card("lol", "t", stats=[("LP", "47")], rows=[cards.Row("Yone", "43게임 · 24승 19패", 0.56, "56%", record=(24, 19))], record=(87, 74))
+    facts = " ".join(cards.take_facts())
+    assert "승률: 54% (87승 74패)" in facts and "Yone 56% 43게임 · 24승 19패" in facts
+
+
 def test_card_emblem_with_wide_margin_is_trimmed_and_bad_bytes_are_ignored():
     big = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
     big.paste(Image.new("RGBA", (40, 40), (255, 0, 0, 255)), (80, 80))
     out = io.BytesIO()
     big.save(out, "PNG")
-    assert Image.open(io.BytesIO(cards._trim(out.getvalue()))).size == (40, 40)
-    assert cards._trim(b"not an image") == b"not an image" and cards._trim(None) is None
+    assert cardkit.trim(cardkit.open_image(out.getvalue())).size == (40, 40)
+    assert cardkit.open_image(b"not an image") is None and cardkit.open_image(None) is None
     png_ok(cards.render_card("lol", "t", header_icon=b"garbage", rows=[cards.Row("a", icon=b"garbage")]))   # a broken picture is a plain circle
 
 
@@ -113,8 +136,8 @@ def test_fetch_lol_and_card():
     assert seen[0].endswith("/Hide%20on%20bush-KR1") and p.champs[0][0] == "Yone"
     assert gp.fetch_lol("Foo", get).name == "Hide on bush#KR1" and seen[-1].endswith("/Foo-KR1")          # no tag: KR1
     png_ok(gp.card_lol(p, get))
-    assert gp.champion_icon_urls(["Yone", "Kai'Sa", "Nobody"], get) == [
-        "https://ddragon.leagueoflegends.com/cdn/16.1.1/img/champion/Yone.png", "https://ddragon.leagueoflegends.com/cdn/16.1.1/img/champion/Kaisa.png", None]
+    assert gp.champion_art_urls(["Yone", "Kai'Sa", "Nobody"], get) == [
+        "https://ddragon.leagueoflegends.com/cdn/img/champion/tiles/Yone_0.jpg", "https://ddragon.leagueoflegends.com/cdn/img/champion/tiles/Kaisa_0.jpg", None]
     for acct, kind in (("NoSuch#KR1", "not_found"), ("Down#KR1", "unavailable")):
         with pytest.raises(ProfileError) as e:
             gp.fetch_lol(acct, get)
@@ -162,10 +185,17 @@ def test_parse_overwatch_competitive_then_quick_play():
         gp.parse_overwatch("<html>no profile</html>")
 
 
+def no_namecard(url):
+    """The name card is asked for beside the profile page; a test about the page itself does without it."""
+    if "overfast" in url:
+        raise NewsError(f"{url}: HTTP Error 404: Not Found")
+
+
 def test_fetch_overwatch_errors():
     seen = []
 
     def get(url, headers=None):
+        no_namecard(url)
         seen.append(url)
         if "Private" in url:
             raise NewsError(f"{url}: HTTP Error 404: Not Found")
@@ -179,6 +209,26 @@ def test_fetch_overwatch_errors():
     with pytest.raises(ProfileError) as e:
         gp.fetch_overwatch("Private#1", get)
     assert e.value.kind == "not_found"
+
+
+def test_overwatch_uses_the_players_own_pictures_and_does_without_them(monkeypatch):
+    page = OW_PAGE.replace('<h1 class', '<img class="Profile-player--portrait" src="https://x/me.png"><h1 class', 1)
+
+    def get(url, headers=None):
+        return json.dumps({"username": "Mino", "namecard": "https://x/namecard.png"}) if "overfast" in url else page
+
+    p = gp.fetch_overwatch("Mino#31848", get)
+    assert (p.avatar, p.namecard) == ("https://x/me.png", "https://x/namecard.png")
+    assert [u.rsplit("/", 1)[1] for u in p.rank_icons] == ["Rank_SilverTier.abc.png", "Rank_GoldTier.abc.png"]   # one badge per role
+    asked = []
+    monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: asked.append(urls) or [tiny_icon() if u else None for u in urls])
+    png_ok(gp.card_overwatch(p))
+    assert asked == [["https://x/me.png", "https://x/namecard.png", *p.rank_icons, "https://x/c1.png"]]
+    for broken in ("<html>", "{}", '{"namecard": null}'):
+        gp._cache._data.clear()
+        q = gp.fetch_overwatch("Mino#31848", lambda url, headers=None: broken if "overfast" in url else page)
+        assert q.name == "Mino" and q.namecard == ""                               # the card is only decoration
+        png_ok(gp.card_overwatch(q))
 
 
 # ------------------------------------------------------------------------------------------------------------- VALORANT
@@ -196,6 +246,24 @@ def test_parse_valorant_and_card():
     for bad in (None, {}, {"data": {}}, {"data": []}):
         with pytest.raises(ProfileError):
             gp.parse_valorant(bad)
+
+
+def test_valorant_shows_the_player_card_they_wear(monkeypatch):
+    card = "9fb348bc-41a0-91ad-8a3e-818035c4e561"
+
+    def get(url, headers=None):
+        assert headers == {"Authorization": "KEY"}
+        return json.dumps({"data": {"card": card}} if "/v2/account/" in url else VAL)
+
+    p = gp.fetch_valorant("Foo#KR1", "KEY", get)
+    assert p.card == card
+    asked = []
+    monkeypatch.setattr(cards, "fetch_icons", lambda urls, get=None: asked.extend(urls) or [tiny_icon() if u else None for u in urls])
+    png_ok(gp.card_valorant(p, lambda url, headers=None: (_ for _ in ()).throw(NewsError("down"))))
+    assert f"https://media.valorant-api.com/playercards/{card}/wideart.png" in asked
+    for body in ("<html>", json.dumps({"data": {}}), json.dumps({"data": {"card": "../../etc"}})):       # gone or strange: no card, no error
+        gp._cache._data.clear()
+        assert gp.fetch_valorant("Foo#KR1", "KEY", lambda url, headers=None: body if "/v2/account/" in url else json.dumps(VAL)).card == ""
 
 
 def test_fetch_valorant_key_regions_and_errors():
@@ -274,6 +342,7 @@ def test_a_timeout_is_retried_once_and_other_errors_are_not():
     calls = []
 
     def flaky(url, headers=None):
+        no_namecard(url)
         calls.append(url)
         if len(calls) == 1:
             raise NewsError(f"{url}: <urlopen error timed out>")
@@ -283,6 +352,7 @@ def test_a_timeout_is_retried_once_and_other_errors_are_not():
     calls.clear()
 
     def down(url, headers=None):
+        no_namecard(url)
         calls.append(url)
         raise NewsError(f"{url}: timed out")
 
@@ -292,6 +362,7 @@ def test_a_timeout_is_retried_once_and_other_errors_are_not():
     calls.clear()
 
     def gone(url, headers=None):
+        no_namecard(url)
         calls.append(url)
         raise NewsError(f"{url}: HTTP Error 404: Not Found")
 

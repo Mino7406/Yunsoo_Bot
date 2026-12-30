@@ -40,6 +40,8 @@ ASSET_BASE = "https://ercraft.net/assets"
 TIER_IMAGE_IDS = {"아이언": 1, "브론즈": 2, "실버": 3, "골드": 4, "플래티넘": 5, "다이아몬드": 6, "메테오라이트": 63, "미스릴": 66,
                   "데미갓": 7, "이터니티": 8}
 TIER_IMAGE_URL = "https://cdn.dak.gg/assets/er/images/rank/full/{}.png"
+# the half-length pictures (336 x 266) of every skin: dak.gg's character list says where each one is
+ART_LIST_URL = "https://er.dakgg.io/api/v1/data/characters?hl=ko"
 ARMOR_GROUPS = {"Head": "head", "Chest": "chest", "Arm": "arm-accessory", "Leg": "leg"}
 WEAPON_GROUPS = {"OneHandSword": "dagger", "TwoHandSword": "two-handed-sword", "DirectFire": "shuriken",   # the site names these folders
                  "HighAngleFire": "throw", "VFArm": "vf-prosthetic", "CrossBow": "crossbow"}                                       # after the in-game weapon class
@@ -208,8 +210,8 @@ class OfficialClient:
             return dict(pool.map(one, game_ids))
 
     def prefetch(self, portraits: list[tuple[int, int]] = (), items: list[int] = ()) -> None:
-        """Pull portraits (character id, skin) and item icons into the disk cache in parallel, before a card needs them."""
-        jobs = [lambda c=c, k=k: self.portrait(c, k) for c, k in set(portraits)] + [lambda i=i: self.item_icon(i) for i in set(items)]
+        """Pull character pictures (character id, skin) and item icons into the disk cache in parallel, before a card needs them."""
+        jobs = [lambda c=c, k=k: self.art(c, k) or self.portrait(c, k) for c, k in set(portraits)] + [lambda i=i: self.item_icon(i) for i in set(items)]
         if len(jobs) < 2:
             for job in jobs:
                 job()
@@ -321,6 +323,50 @@ class OfficialClient:
             if data:
                 return data
         return self.image(f"{ASSET_BASE}/characters/{character_id}.webp")
+
+    def _art_urls(self) -> dict[int, str]:
+        """{skin code: picture URL}; a character id stands for its default skin. Kept on disk for a day; {} if the list can't be had
+        (asked again after a while, so the cards make do with the small portraits meanwhile)."""
+        if "arts" in self._static:
+            return self._static["arts"]
+        file = self._dir / "arts.json"
+        try:
+            saved = json.loads(file.read_text(encoding="utf-8"))
+            if self._clock() - saved["at"] < STATIC_TTL_S:
+                self._static["arts"] = {int(k): v for k, v in saved["data"].items()}
+                return self._static["arts"]
+        except (OSError, ValueError, KeyError):
+            pass
+        if self._clock() - self._missing.get(ART_LIST_URL, -MISSING_TTL_S) < MISSING_TTL_S:
+            return {}
+        urls: dict[int, str] = {}
+        try:
+            for ch in json.loads(self._text(ART_LIST_URL))["characters"]:
+                for i, skin in enumerate(ch.get("skins") or []):
+                    url = skin.get("imageUrl") or ""
+                    if url:
+                        urls[int(skin["id"])] = url = "https:" + url if url.startswith("//") else url
+                        if i == 0:
+                            urls[int(ch["id"])] = url
+        except Exception:
+            self._missing[ART_LIST_URL] = self._clock()
+            return {}
+        try:
+            self._dir.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"at": self._clock(), "data": {str(k): v for k, v in urls.items()}}), encoding="utf-8")
+        except OSError:
+            pass
+        self._static["arts"] = urls
+        return urls
+
+    def art(self, character_id: int, skin_code: int = 0) -> bytes | None:
+        """The half-length picture of the skin that was played, else of the default skin, else None (cards then use portrait())."""
+        urls = self._art_urls()
+        for key in dict.fromkeys((skin_code, character_id)):
+            data = self.image(urls.get(key, ""))
+            if data:
+                return data
+        return None
 
     def tier_image(self, tier: str) -> bytes | None:
         """The emblem of a tier: "플래티넘 2 · 312 RP" -> 플래티넘's. None for an unknown tier or if it can't be had."""

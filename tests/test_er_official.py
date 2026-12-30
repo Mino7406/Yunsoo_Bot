@@ -1,7 +1,7 @@
 import pytest
 
 from bot.er.client import ErError
-from bot.er.official import ASSET_BASE, OfficialClient, slug_variants, slugify, weapon_group
+from bot.er.official import ART_LIST_URL, ASSET_BASE, OfficialClient, slug_variants, slugify, weapon_group
 
 SEASONS = {"code": 200, "data": [{"seasonID": 42, "seasonName": "Pre", "isCurrent": 0}, {"seasonID": 43, "seasonName": "Season22", "isCurrent": 1}]}
 SEP = "┃"
@@ -183,6 +183,50 @@ def test_prefetch_fills_the_disk_cache_so_drawing_never_waits(tmp_path):
     assert sorted(set(seen)) == sorted({f"{ASSET_BASE}/characters/35.webp", f"{ASSET_BASE}/skins/1048003.webp"})
     seen.clear()
     assert c.portrait(35) == b"IMG" and seen == []                                     # already cached by the prefetch
+
+
+ARTS = ('{"characters": [{"id": 35, "skins": [{"id": 1035000, "imageUrl": "//cdn/35.png"}, {"id": 1035001, "imageUrl": "https://cdn/35b.png"}, {"id": 1035002}]},'
+        ' {"id": 48, "skins": []}]}')
+
+
+def art_client(tmp_path, listing, downloads=None):
+    clock, asked, seen = [0.0], [], []
+
+    def text(url):
+        asked.append(url)
+        return listing()
+
+    def download(url):
+        seen.append(url)
+        return (downloads or (lambda u: b"ART"))(url)
+    return OfficialClient("key", fetch=Fake({}), clock=lambda: clock[0], cache_dir=tmp_path, text=text, download=download), clock, asked, seen
+
+
+def test_the_big_picture_is_the_worn_skins_else_the_default_one(tmp_path):
+    c, _, asked, seen = art_client(tmp_path, lambda: ARTS)
+    assert c.art(35, 1035001) == b"ART" and seen == ["https://cdn/35b.png"]
+    assert c.art(35, 1035002) == b"ART" and seen[-1] == "https://cdn/35.png"           # a skin without a picture: the default one
+    assert c.art(35) == b"ART" and c.art(48) is None and c.art(999, 1999001) is None
+    assert asked == [ART_LIST_URL]                                                     # one list for all of them
+    again, _, asked2, _ = art_client(tmp_path, lambda: ARTS)
+    assert again.art(35) == b"ART" and asked2 == []                                    # and it is on disk for the next start
+
+
+@pytest.mark.parametrize("broken", ["<html>", "{}", '{"characters": [{"name": "no id", "skins": [{"imageUrl": "https://x"}]}]}'])
+def test_without_the_picture_list_the_small_portraits_are_used(tmp_path, broken):
+    c, clock, asked, seen = art_client(tmp_path, lambda: broken)
+    assert c.art(35) is None and c.art(48) is None and len(asked) == 1                 # not asked again for every character
+    c.prefetch([(35, 0), (48, 0)], [])
+    assert sorted(seen) == sorted([f"{ASSET_BASE}/characters/35.webp", f"{ASSET_BASE}/characters/48.webp"])
+    clock[0] = 10 ** 7
+    c.art(35)
+    assert len(asked) == 2                                                             # but some time later it is
+
+
+def test_prefetch_takes_the_big_pictures_and_leaves_the_small_ones(tmp_path):
+    c, _, _, seen = art_client(tmp_path, lambda: ARTS)
+    c.prefetch([(35, 0), (48, 0)], [])
+    assert sorted(seen) == sorted(["https://cdn/35.png", f"{ASSET_BASE}/characters/48.webp"])
 
 
 def test_the_tier_emblem_is_the_base_tiers_picture(tmp_path):

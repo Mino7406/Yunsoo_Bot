@@ -216,6 +216,7 @@ class CharRow:
     kda: float
     avg_damage: float
     seconds: int
+    skin_code: int = 0          # the skin worn in the newest of these games (for the picture)
 
 
 def character_rows(matches: list[Match], season_id: int, names: dict[int, str]) -> list[CharRow]:
@@ -228,7 +229,7 @@ def character_rows(matches: list[Match], season_id: int, names: dict[int, str]) 
         n = len(g)
         rows.append(CharRow(cid, names.get(cid, f"실험체 {cid}"), n, sum(m.win for m in g) / n, sum(m.rank for m in g) / n,
                             kda(sum(m.k for m in g), sum(m.a for m in g), sum(m.deaths for m in g)),
-                            sum(m.damage for m in g) / n, sum(m.seconds for m in g)))
+                            sum(m.damage for m in g) / n, sum(m.seconds for m in g), g[0].skin_code))
     return sorted(rows, key=lambda r: -r.play)
 
 

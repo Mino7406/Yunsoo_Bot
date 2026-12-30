@@ -247,8 +247,8 @@ def card(p: Profile, name_of: Callable[[str], str] = fallback_name, kind: str = 
             urls.append(None)
     icons = cards.fetch_icons(urls)
     top = shown[0].seconds if shown else 0
-    rows = [cards.Row(nm, f"장착 {_span(w.seconds)}" + (f" · 킬 {w.kills:,}" if w.kills else ""), w.seconds / top if top else 0,
-                      _span(w.seconds), icon) for nm, w, icon in zip(names, shown, icons)]
+    rows = [cards.Row(nm, f"킬 {w.kills:,}" if w.kills else "", w.seconds / top if top else 0,
+                      _span(w.seconds), art=icon) for nm, w, icon in zip(names, shown, icons)]
     footer = " · ".join(x for x in (f"가입 {p.created}" if p.created else "", f"클랜 {p.guild}" if p.guild else "", "장착 시간 기준") if x)
     headline = f"마스터리 {p.mastery}" if p.mastery is not None else ""
-    return cards.render_card("warframe", p.name or "?", "프로필", headline, icons[0] if icons else None, stats, rows, footer, "많이 쓴 무기")
+    return cards.render_card("warframe", p.name or "?", "프로필", headline, None, stats, rows, footer, "많이 쓴 무기", art=icons[0] if icons else None)

@@ -15,6 +15,7 @@ FOOTER = "출처: 넥슨 오픈 API (게임 반영까지 약 15분 지연)"
 GEAR_ORDER = ("무기", "보조무기", "엠블렘", "모자", "상의", "하의", "장갑", "신발", "망토", "어깨장식", "벨트", "펜던트", "얼굴장식", "눈장식", "귀고리",
               "반지1", "반지2", "반지3", "반지4", "기계 심장", "포켓 아이템", "뱃지", "훈장")
 MAX_GEAR = 14
+GRADE_TINT = {"레전드리": "#7ec850", "유니크": "#f5b731", "에픽": "#9a6cf0", "레어": "#45b8e8"}   # the game's own potential colours
 _PART_CALLS = ("basic", "stat", "popularity", "dojang", "ability", "item-equipment", "set-effect", "hexamatrix")
 
 
@@ -104,11 +105,11 @@ def card_summary(parts: dict, avatar: bytes | None, ranking: str = "") -> bytes:
              ("방어율 무시", f"{_num(st.get('방어율 무시')):g}%"),
              ("최종 데미지", f"{_num(st.get('최종 데미지')):g}%"),
              ("스타포스", f"{int(_num(st.get('스타포스')))}")]
-    rows = [cards.Row(a.get("ability_value", ""), f"{a.get('ability_grade', '')} 어빌리티") for a in parts.get("ability", {}).get("ability_info", [])[:3]]
+    rows = [cards.Row(a.get("ability_value", ""), f"{a.get('ability_grade', '')} 어빌리티", tint=GRADE_TINT.get(a.get("ability_grade"))) for a in parts.get("ability", {}).get("ability_info", [])[:3]]
     return cards.render_card("maple", b.get("character_name", "?"), sub, head, avatar, stats, rows, FOOTER, "어빌리티")
 
 
-def card_gear(parts: dict, icons: list[bytes | None]) -> bytes:
+def card_gear(parts: dict, icons: list[bytes | None], avatar: bytes | None = None) -> bytes:
     b, st = parts["basic"], parts["stat"]
     gear = _gear(parts)
     rows = []
@@ -116,14 +117,14 @@ def card_gear(parts: dict, icons: list[bytes | None]) -> bytes:
         stars = int(_num(item.get("starforce")))
         pots = " / ".join(x for x in (_grade(item.get("potential_option_grade")), _grade(item.get("additional_potential_option_grade"))) if x)
         sub = f"{item.get('item_equipment_slot', '')} · {pots or '잠재 없음'}"
-        rows.append(cards.Row(item.get("item_name", "?"), sub, stars / 30 if stars else None, f"{stars}성" if stars else "", icon))
+        rows.append(cards.Row(item.get("item_name", "?"), sub, stars / 30 if stars else None, f"{stars}성" if stars else "", icon, tint=GRADE_TINT.get(item.get("potential_option_grade"))))
     stats = [("스타포스 합계", f"{int(_num(st.get('스타포스')))}"), ("아케인포스", f"{int(_num(st.get('아케인포스'))):,}"),
              ("어센틱포스", f"{int(_num(st.get('어센틱포스'))):,}"), ("공격력/마력", f"{int(_num(st.get('공격력'))):,} / {int(_num(st.get('마력'))):,}")]
-    return cards.render_card("maple", b.get("character_name", "?"), "장비", f"{b.get('character_class', '')} Lv.{b.get('character_level', '?')}", None, stats, rows,
+    return cards.render_card("maple", b.get("character_name", "?"), "장비", f"{b.get('character_class', '')} Lv.{b.get('character_level', '?')}", avatar, stats, rows,
                              FOOTER, "착용 장비", max_rows=MAX_GEAR)
 
 
-def card_growth(parts: dict) -> bytes:
+def card_growth(parts: dict, avatar: bytes | None = None) -> bytes:
     b, st = parts["basic"], parts["stat"]
     rows = [cards.Row(s.get("set_name", "?"), f"{s.get('total_set_count', 0)}세트 효과 적용") for s in parts.get("set-effect", {}).get("set_effect", [])[:4]]
     cores = sorted(parts.get("hexamatrix", {}).get("character_hexa_core_equipment", []), key=lambda c: -int(_num(c.get("hexa_core_level"))))
@@ -132,7 +133,7 @@ def card_growth(parts: dict) -> bytes:
     stats = [("STR", f"{int(_num(st.get('STR'))):,}"), ("DEX", f"{int(_num(st.get('DEX'))):,}"), ("INT", f"{int(_num(st.get('INT'))):,}"), ("LUK", f"{int(_num(st.get('LUK'))):,}"),
              ("HP", f"{int(_num(st.get('HP'))):,}"), ("크리티컬 확률", f"{_num(st.get('크리티컬 확률')):g}%"), ("크리티컬 데미지", f"{_num(st.get('크리티컬 데미지')):g}%"),
              ("HEXA 코어", f"{len(cores)}개")]
-    return cards.render_card("maple", b.get("character_name", "?"), "능력치 · 세트 · HEXA", f"{b.get('character_class', '')} Lv.{b.get('character_level', '?')}", None, stats, rows,
+    return cards.render_card("maple", b.get("character_name", "?"), "능력치 · 세트 · HEXA", f"{b.get('character_class', '')} Lv.{b.get('character_level', '?')}", avatar, stats, rows,
                              FOOTER, "세트 효과 · HEXA 코어", max_rows=10)
 
 
@@ -141,4 +142,4 @@ def cards_for(name: str, key: str, ranking: str = "", get=http_text) -> list[tup
     parts = fetch(name, key, get)
     gear_icons = cards.fetch_icons([i.get("item_icon") for i in _gear(parts)])
     avatar = cards.fetch_icons([parts["basic"].get("character_image")])[0]
-    return [("maple_1.png", card_summary(parts, avatar, ranking)), ("maple_2.png", card_gear(parts, gear_icons)), ("maple_3.png", card_growth(parts))]
+    return [("maple_1.png", card_summary(parts, avatar, ranking)), ("maple_2.png", card_gear(parts, gear_icons, avatar)), ("maple_3.png", card_growth(parts, avatar))]

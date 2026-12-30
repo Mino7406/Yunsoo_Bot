@@ -21,7 +21,8 @@ DAYS = {"today": (0, "오늘"), "yesterday": (1, "어제"), "2days": (2, "그제
 
 
 class ErAssets:
-    """render.Assets: Korean names from the game's localisation file, portraits and item icons from ercraft.net (all cached)."""
+    """render.Assets: Korean names from the game's localisation file, character pictures from dak.gg, portraits and item icons
+    from ercraft.net (all cached)."""
 
     def __init__(self, client: OfficialClient):
         self._c = client
@@ -34,6 +35,10 @@ class ErAssets:
 
     def portrait(self, cid: int, skin: int = 0) -> bytes | None:
         return self._c.portrait(cid, skin)
+
+    def art(self, cid: int, skin: int = 0) -> bytes | None:
+        get = getattr(self._c, "art", None)
+        return get(cid, skin) if get else None
 
     def tier_image(self, tier: str) -> bytes | None:
         get = getattr(self._c, "tier_image", None)
@@ -48,10 +53,10 @@ class ErAssets:
         except ErError:
             return None
 
-    def prefetch(self, matches: list[Match] = (), characters: list[int] = ()) -> None:
+    def prefetch(self, matches: list[Match] = (), characters: list[tuple[int, int]] = ()) -> None:
         """Download everything a card is about to draw side by side, so the drawing itself never waits on the network."""
         try:
-            self._c.prefetch([(m.character_id, m.skin_code) for m in matches] + [(c, 0) for c in characters],
+            self._c.prefetch([(m.character_id, m.skin_code) for m in matches] + list(characters),
                              [iid for m in matches for iid, _ in m.items])
         except ErError:
             pass
@@ -91,11 +96,8 @@ class ErService:
             raise render.RenderError("no games")
         matches.sort(key=lambda m: m.game_id, reverse=True)
         pick = next((m for m in matches if m.game_id == game_id), None) or pick_game(matches, kind)
-        ladder = self._ladder(nick)
         self._assets.prefetch([pick], [])
-        png = render.render_recent(nick, [pick], match_summary([pick]), self._assets, self._now(), limit=1, compact=True,
-                                   level=pick.account_level, mmr=ladder["mmr"], ladder_rank=ladder["rank"],
-                                   tier_label=tier_label(ladder["mmr"], ladder["rank"]), tier_text=tier_text(ladder["mmr"], ladder["rank"]))
+        png = render.render_recent(nick, [pick], match_summary([pick]), self._assets, self._now(), limit=1, compact=True)
         img = Image.open(io.BytesIO(png))
         out = io.BytesIO()
         img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS).save(out, "PNG", optimize=True)
@@ -143,7 +145,6 @@ class ErService:
             matches = [parse_match(m) for m in self._c.matches(nick, 1).get("matches", [])]
             period, limit = "최근", 4
         summary = match_summary(matches)
-        ladder = self._ladder(nick)
         lines = [f"{nick} {period} {summary.n}판: 승률 {summary.win_rate * 100:.0f}% ({summary.wins}승), 평균 {summary.avg_rank:.1f}등, "
                  f"평균 KDA {summary.avg_kda:.2f}, 평균 딜량 {summary.avg_damage:,.0f}"]
         for m in matches[:limit]:
@@ -159,11 +160,9 @@ class ErService:
             lines.append(f"{period} 판 중 데스 최다: {worst.deaths}데스 ({names(worst.character_id)}, {worst.rank}등)")
 
         def draw() -> bytes:
-            self._assets.prefetch(matches[:limit] + matches[:1], [])
+            self._assets.prefetch(matches[:limit], [(m.character_id, m.skin_code) for m in matches])
             return render.render_recent(nick, matches, summary, self._assets, now, period=period, limit=limit,
-                                        level=matches[0].account_level if matches else 0, mmr=ladder["mmr"], ladder_rank=ladder["rank"],
-                                        tier_label=tier_label(ladder["mmr"], ladder["rank"]),
-                                        tier_text=tier_text(ladder["mmr"], ladder["rank"]))
+                                        level=matches[0].account_level if matches else 0, **self._standing(nick))
         return self._finish("recent", nick, "\n".join(lines), "er_recent.png", draw, ready)
 
     def _season_games(self, nick: str) -> tuple[int, str, list[Match]]:
@@ -183,6 +182,18 @@ class ErService:
             return self._c.rank(nick)
         except ErError:
             return {"mmr": 0, "rank": 0}
+
+    def _standing(self, nick: str) -> dict:
+        """The rank part of a card's header."""
+        ladder = self._ladder(nick)
+        return {"mmr": ladder["mmr"], "ladder_rank": ladder["rank"], "tier_label": tier_label(ladder["mmr"], ladder["rank"]),
+                "tier_text": tier_text(ladder["mmr"], ladder["rank"])}
+
+    def _who(self, nick: str, matches: list[Match]) -> dict:
+        """The header of a card that is not about characters: rank, level and the character played last."""
+        last = matches[0] if matches else None
+        return {"assets": self._assets, "hero": (last.character_id, last.skin_code) if last else (0, 0), "level": last.account_level if last else 0,
+                **self._standing(nick)}
 
     def _season(self, nick: str, ready=None) -> ErResult:
         sid, season_name, games = self._season_games(nick)
@@ -204,7 +215,7 @@ class ErService:
         lines += self._points(games)
 
         def draw() -> bytes:
-            self._assets.prefetch([], [c.character_id for c in chars[:3]])
+            self._assets.prefetch([], [(c.character_id, c.skin_code) for c in chars[:render.SEASON_CHARS]])
             return render.render_season(s, chars, self._assets, season_name)
         return self._finish("season", nick, "\n".join(lines), "er_season.png", draw, ready)
 
@@ -218,8 +229,8 @@ class ErService:
             f"- {r.name} {r.play}게임 승률 {r.win_rate * 100:.0f}% 평균 {r.avg_rank:.1f}등 KDA {r.kda:.2f}" for r in rows[:6]]
 
         def draw() -> bytes:
-            self._assets.prefetch([], [r.character_id for r in rows[:5]])
-            return render.render_characters(nick, rows, self._assets, len(games))
+            self._assets.prefetch([], [(r.character_id, r.skin_code) for r in rows[:render.CHAR_ROWS]])
+            return render.render_characters(nick, rows, self._assets, len(games), games[0].account_level, **self._standing(nick))
         return self._finish("characters", nick, "\n".join(lines), "er_characters.png", draw, ready)
 
     def _duo(self, nick: str, ready=None) -> ErResult:
@@ -232,7 +243,7 @@ class ErService:
             return ErResult("duo", nick, [], f"{nick}: 최근 같이 한 사람 기록이 없음 (혼자 한 판뿐)")
         lines = [f"{nick} 최근 {len(mine)}판에서 같이 한 사람:"] + [
             f"- {r.nickname} {r.play}게임 승률 {r.win_rate * 100:.0f}% 평균 {r.avg_rank:.1f}등" for r in rows[:6]]
-        return self._finish("duo", nick, "\n".join(lines), "er_duo.png", lambda: render.render_duo(nick, rows, len(mine)), ready)
+        return self._finish("duo", nick, "\n".join(lines), "er_duo.png", lambda: render.render_duo(nick, rows, len(mine), **self._who(nick, mine)), ready)
 
     def _playtime(self, nick: str, ready=None) -> ErResult:
         now = self._now()
@@ -243,7 +254,7 @@ class ErService:
                  f"하루 평균 {render.fmt_minutes(report.avg_per_day)}, 게임당 {render.fmt_minutes(report.avg_per_game)}, "
                  f"최장 연속 {render.fmt_minutes(report.longest_session)}",
                  f"그 전 {PLAYTIME_DAYS}일은 {render.fmt_minutes(report.prev_total)}"]
-        return self._finish("playtime", nick, "\n".join(lines), "er_playtime.png", lambda: render.render_playtime(nick, report), ready)
+        return self._finish("playtime", nick, "\n".join(lines), "er_playtime.png", lambda: render.render_playtime(nick, report, **self._who(nick, matches)), ready)
 
     def _points(self, games: list[Match], shown: int | None = None) -> list[str]:
         """The exact observations about these games ("핵심 포인트") as fact lines; empty when nothing stands out."""

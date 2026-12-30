@@ -10,6 +10,7 @@ from bot.games.wfprofile import ProfileError
 
 API = "https://api.steampowered.com"
 ICON = "https://media.steampowered.com/steamcommunity/public/images/apps/{app}/{icon}.jpg"
+ART = "https://cdn.cloudflare.steamstatic.com/steam/apps/{app}/header.jpg"   # the store picture (460 x 215); a few new games have none there
 _cache = Cache()
 _ID64 = re.compile(r"7656119\d{10}")
 _URL = re.compile(r"steamcommunity\.com/(id|profiles)/([^/\s?#]+)", re.I)
@@ -61,24 +62,29 @@ def hours(minutes) -> float:
     return round((minutes or 0) / 60, 1)
 
 
-def card(p: dict, icons: list[bytes | None], avatar: bytes | None) -> bytes:
+def span(minutes) -> str:
+    """How long, without a decimal nobody needs: "31.5시간", "1,204시간"."""
+    h = hours(minutes)
+    return f"{h:,.0f}시간" if h >= 100 or h == int(h) else f"{h}시간"
+
+
+def card(p: dict, icons: list[bytes | None], avatar: bytes | None, arts: list[bytes | None]) -> bytes:
     games = sorted(p["games"], key=lambda g: -g.get("playtime_forever", 0))
     total = sum(g.get("playtime_forever", 0) for g in games)
     top = games[0] if games else {}
     two_weeks = sum(g.get("playtime_2weeks", 0) for g in p["recent"])
     top_h = max(1.0, hours(top.get("playtime_forever")))
-    rows = [cards.Row(g.get("name", "?"), f"최근 2주 {hours(g.get('playtime_2weeks'))}시간" if g.get("playtime_2weeks") else "", hours(g.get("playtime_forever")) / top_h,
-                      f"{hours(g.get('playtime_forever')):,}시간", icon) for g, icon in zip(games[:8], icons)]
-    stats = [("총 플레이타임", f"{hours(total):,}시간"), ("보유 게임", f"{p['count']:,}개"), ("최근 2주", f"{hours(two_weeks)}시간"),
-             ("1위 게임", top.get("name", "-"))]
+    rows = [cards.Row(g.get("name", "?"), f"최근 2주 {span(g.get('playtime_2weeks'))}" if g.get("playtime_2weeks") else "", hours(g.get("playtime_forever")) / top_h,
+                      span(g.get("playtime_forever")), icon, art) for g, icon, art in zip(games[:8], icons, arts)]
     played = sum(1 for g in games if g.get("playtime_forever"))
-    return cards.render_card("steam", p["name"], f"안 해본 게임 {p['count'] - played}개", f"가장 오래 한 게임: {top.get('name', '-')}", avatar, stats, rows,
-                             "출처: Steam (게임 세부 정보가 공개인 프로필만)", "플레이타임 순위", max_rows=8)
+    stats = [("총 플레이타임", span(total)), ("최근 2주", span(two_weeks)), ("보유 게임", f"{p['count']:,}개"), ("안 해본 게임", f"{p['count'] - played:,}개")]
+    return cards.render_card("steam", p["name"], "플레이타임", f"가장 오래 한 게임: {top.get('name', '-')}", avatar, stats, rows,
+                             "출처: Steam (게임 세부 정보가 공개인 프로필만)", "플레이타임 순위", max_rows=8, art=arts[0] if arts else None, photo=True)
 
 
 def card_for(ref: str, key: str, get=http_text) -> bytes:
     p = fetch(ref, key, get)
     games = sorted(p["games"], key=lambda g: -g.get("playtime_forever", 0))[:8]
-    icons = cards.fetch_icons([ICON.format(app=g["appid"], icon=g["img_icon_url"]) if g.get("img_icon_url") else None for g in games])
-    avatar = cards.fetch_icons([p.get("avatar")])[0]
-    return card(p, icons, avatar)
+    avatar, *arts = cards.fetch_icons([p.get("avatar"), *[ART.format(app=g["appid"]) for g in games]])
+    icons = cards.fetch_icons([ICON.format(app=g["appid"], icon=g["img_icon_url"]) if g.get("img_icon_url") and not art else None for g, art in zip(games, arts)])
+    return card(p, icons, avatar, arts)
