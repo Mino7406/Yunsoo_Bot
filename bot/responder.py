@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bot.gameinfo import InfoQuestion
+from bot.games import versus
 from bot.llm import LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail, is_flowing, QUESTION_EMOJI)
@@ -836,6 +837,7 @@ class Responder:
             "- '너 자신의 전적'이면 그건 바로 네(윤수) 전적이다. 남의 전적을 심사하듯 평가('인정해줌', '잘하네', '나쁘진 않네')하지 말고, "
             "네가 한 판을 말하듯 1인칭(나, 내가)으로 말해라. 잘했으면 쑥스럽게 으스대고, 못했으면 변명하거나 투덜대라. "
             "닉네임이 남의 이름처럼 보여도 네 계정이다.\n"
+            "- '너 자신의 전적'이 자료에 없으면 '나보다', '내가 더'처럼 너 자신과 비교하는 말은 하지 마라 (네 기록을 모르는데 아는 척하는 거다).\n"
             "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운·존댓말 금지. 자료에 없는 건 지어내지 마라.\n"
             '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         facts = "\n\n".join(f"[{label} / 닉네임 {r.nickname}]\n{r.facts}" for label, r in subjects)
@@ -854,6 +856,8 @@ class Responder:
         messages = []
         if r.reply:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+            if not any("너 자신의 전적" in label for label, _ in subjects):
+                messages = [m for m in messages if versus.honest(m, [])]
         return Outcome(messages[:2], None, False, files=files)
 
     def watch_comment(self, name: str, nickname: str, kind: str, facts: str) -> list[str]:

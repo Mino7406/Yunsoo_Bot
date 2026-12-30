@@ -52,6 +52,7 @@ class Press:
     def __init__(self, view, label, user=7):
         self.data = {"custom_id": next(b.custom_id for b in buttons(view) if b.label == label)}
         self.user, self.response, self.followup, self.shown, self.told = SimpleNamespace(id=user), self, self, [], []
+        self.channel_id = 5
         self.type = discord.InteractionType.component
 
     async def edit_message(self, view):
@@ -81,7 +82,8 @@ def make_bot(monkeypatch, **settings):
 
     def draw(name, game, account, tab):
         return show(name, game, account, tab=tab), []
-    return SimpleNamespace(paused=False, data=SimpleNamespace(settings=settings), er_service=SimpleNamespace(lookup=lookup), draw_account=draw)
+    return SimpleNamespace(paused=False, data=SimpleNamespace(settings=settings), er_service=SimpleNamespace(lookup=lookup), draw_account=draw,
+                           shown=(noted := []), note_record=lambda channel_id, files: noted.append((channel_id, *rt.game_of(*files[0]))))
 
 
 def press(bot, game, tab, label, account="Foo Bar#KR1"):
@@ -96,6 +98,13 @@ def test_a_press_by_anybody_swaps_the_picture(monkeypatch):
     waiting, (done, png) = p.shown[0][0], p.shown[1]
     assert "솔랭 전적 찾는 중" in said(waiting) and all(b.disabled for b in buttons(waiting)) and blue(waiting) == ["솔랭"]
     assert png == b"lol Foo Bar#KR1 solo" and blue(done) == ["솔랭"] and not p.told
+
+
+def test_the_page_pressed_last_is_the_one_a_friend_is_shown_next(monkeypatch):
+    bot = make_bot(monkeypatch)
+    press(bot, "lol", "all", "솔랭")
+    press(bot, "lol", "solo", "아레나")                                                   # there is none
+    assert bot.shown == [(5, "lol", "solo")]
 
 
 def test_a_page_that_is_not_there_leaves_the_card_and_tells_only_the_one_who_pressed(monkeypatch):

@@ -3,6 +3,7 @@ press them. What a button shows stands in its id and nothing is kept in memory, 
 import asyncio
 import io
 import logging
+import re
 from pathlib import Path
 
 import discord
@@ -41,6 +42,14 @@ def label(game: str, tab: str) -> str:
 def er_pages(result: ErResult) -> list[tuple[str, bytes]]:
     """The cards of an Eternal Return lookup, which know what they show."""
     return [(name, Page(png, "er", _ER_TABS.get(result.view, ""), result.nickname)) for name, png in result.files]
+
+
+def game_of(name: str, data: bytes) -> tuple[str, str] | None:
+    """(the game, the mode) of a picture that is posted, None if it is no record."""
+    if isinstance(data, Page):
+        return data.game, "" if data.tab == "all" else data.tab
+    m = re.search(r"maple|steam|warframe", name)
+    return (m.group(0), "") if m else None
 
 
 def card(game: str, tab: str, account: str, loading: str = "") -> discord.ui.LayoutView:
@@ -108,6 +117,7 @@ async def press(bot, interaction: discord.Interaction) -> None:
         await interaction.followup.send(problem, ephemeral=True)
         return
     await interaction.edit_original_response(view=card(game, tab, account), attachments=[discord.File(io.BytesIO(png), filename=FILE)])
+    bot.note_record(interaction.channel_id, [(FILE, Page(png, game, tab, account))])
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the icons

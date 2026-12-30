@@ -139,7 +139,7 @@ class Stage:
         if account in self.missing:
             return [gameprofiles.ERRORS["not_found"]], []
         png = f"{game} {account}".encode()
-        return [], [("card.png", gameprofiles.Page(png, game, tab, account) if game in ("lol", "valorant", "overwatch") else png)]
+        return [], [(f"{game}.png", gameprofiles.Page(png, game, tab, account) if game in ("lol", "valorant", "overwatch") else png)]
 
     def turn(self, text, who=JIWOO):
         name = {JIWOO: "지우", GARAM: "가람", REAL: "윤수"}.get(who, "손님")

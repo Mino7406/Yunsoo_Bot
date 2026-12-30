@@ -53,7 +53,7 @@ def fetch(ref: str, key: str, get=http_text) -> dict:
         if "games" not in owned:
             raise ProfileError("private", ref)   # game details are not public (or the account owns nothing)
         recent = _get("IPlayerService/GetRecentlyPlayedGames/v1/", key, get, steamid=sid, count=5).get("games", [])
-        return {"name": who.get("personaname") or clean_ref(ref), "avatar": who.get("avatarfull"), "since": who.get("timecreated"),
+        return {"id": sid, "name": who.get("personaname") or clean_ref(ref), "avatar": who.get("avatarfull"), "since": who.get("timecreated"),
                 "games": owned["games"], "count": owned.get("game_count", len(owned["games"])), "recent": recent}
     return _cache.get("steam:" + clean_ref(ref).lower(), 300, load)
 
@@ -78,6 +78,19 @@ def circle(ref: str, key: str, get=http_text) -> dict[str, str]:
 
 def hours(minutes) -> float:
     return round((minutes or 0) / 60, 1)
+
+
+def compared(p: dict, top: int = 8) -> dict[str, float]:
+    """What two people can be compared by: {"총 플레이타임": hours, game: hours for the ones played most}."""
+    games = sorted((g for g in p["games"] if g.get("playtime_forever")), key=lambda g: -g["playtime_forever"])
+    return {"총 플레이타임": hours(sum(g["playtime_forever"] for g in games)), **{g.get("name", "?"): hours(g["playtime_forever"]) for g in games[:top]}}
+
+
+def record_of(p: dict, before: dict | None) -> dict:
+    """The profile as persona_data/steam.json has it (see bot/steam.py), so that ordinary talk goes by today's hours as well."""
+    recent = [{"name": g.get("name", "?"), "hours": int(hours(g.get("playtime_forever"))), "last_played": None, "achievements": None} for g in p["recent"]]
+    return {**(before or {}), "name": p["name"], "games_owned": p["count"], "hours_total": int(compared(p)["총 플레이타임"]),
+            **({"recent": recent, "hours_2weeks": hours(sum(g.get("playtime_2weeks", 0) for g in p["recent"]))} if recent else {})}
 
 
 def span(minutes) -> str:

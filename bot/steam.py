@@ -65,6 +65,8 @@ def steam_text(steam: dict | None) -> str:
         last = f", 마지막 플레이 {g['last_played']}" if g.get("last_played") else ""
         lines.append(f"- {name} {g['hours']:,}시간{extra}{last}")
     tail = []
+    if steam.get("hours_total"):
+        tail.append(f"스팀 총 플레이타임 {steam['hours_total']:,}시간")
     if steam.get("games_owned"):
         tail.append(f"스팀 보유 게임 {steam['games_owned']}개")
     if steam.get("hours_2weeks") is not None:

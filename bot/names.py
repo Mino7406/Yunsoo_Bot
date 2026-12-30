@@ -9,7 +9,7 @@ _OWN = r"(?:꺼|거|것|건|껀|걸|껄)"
 _PARTICLE = r"(?:이랑|이|가|은|는|도|을|를|의|랑|하고|한테|에게|께|만|보다)"
 HANGING = rf"이?(?:\s*{_TITLE})?(?:이|의|네)?\s*{_OWN}?{_PARTICLE}?"          # all of it, except the 아/야 of calling somebody
 _TAIL = re.compile(rf"{HANGING}(?:아|야)?")
-_APART = re.compile(rf"(\S+)\s+({_TITLE}(?:이|의|네)?{_OWN}?(?:{_PARTICLE}|아|야)?)(?=\s|$)")
+_APART = re.compile(rf"(\S+)\s+({_TITLE}(?:이|의|네)?{_OWN}?(?:{_PARTICLE}|아|야)?|{_OWN}{_PARTICLE}?)(?=[\s?!.~]|$)")
 
 SURNAMES = frozenset("김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추도석선설마길연위표명기반왕금옥육인맹제모탁국어은편용")
 # What stands beside a game's name in a request and is nobody: when, which, how, what kind, the parts of a game, the words of the request.
@@ -68,7 +68,7 @@ def find(word: str, known) -> str | None:
 
 
 def join_titles(text: str, known) -> str:
-    """"가람 씨 롤 닉은 …" -> "가람씨 롤 닉은 …": a title written apart from a friend's name belongs to the name."""
+    """"가람 씨 롤 닉은 …" -> "가람씨 롤 닉은 …", "가람이 것도" -> "가람이것도": what is written apart from a friend's name belongs to the name."""
     return _APART.sub(lambda m: m.group(1) + m.group(2) if find(m.group(1), known) else m.group(0), text)
 
 

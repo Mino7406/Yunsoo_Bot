@@ -2,11 +2,12 @@
 most one person, a word of asking and nothing else. Then it is plain what is wanted, with the word 전적 or without it, and neither the
 patterns nor the model have to guess. One word more ("롤 패치 보여줘") and it is left to the other answers."""
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 
 from bot.er.intent import JEONJEOK
 from bot.games.accounts import _RIOT_ID, _SELF, game_in
-from bot.names import HANGING, SELF_BARE, SELF_OWN, SELF_TO, SELF_WITH, find as find_name, join_titles, plain_self
+from bot.names import HANGING, SELF_BARE, SELF_OWN, SELF_TO, SELF_WITH, find as find_name, join_titles, newcomer, plain_self
 from bot.trigger import is_invocation, strip_invocation
 
 _GAMES = (("warframe_mobile", r"모바일\s?(?:워프레임|워프|와프)|(?:워프레임|워프|와프)\s?모바일"),
@@ -31,13 +32,24 @@ _WISH = re.compile(r"(?:줘|주라|주셈|주세요|주삼|내놔|보자|볼래|
 _NOT_ASKING = re.compile(r"수\s?있|가능|할까|될까|되나|말고|왜|하지\s?마|지\s?말|않|못|안\s|https?:|\n|"
                          r"(?:보여|알려|띄워|뽑아|찾아)\s?(?:줄(?!래)|줬|준|주는|줌)")                       # "내가 롤 보여줄게"
 MINE = re.compile(rf"{_SELF}|{SELF_WITH}|{SELF_OWN}|{SELF_BARE}")
-REAL = re.compile(rf"(?:니|네|너|너의|본체)(?:꺼|거|것|의)?|(?:진짜|본체|우)?\s?윤수{HANGING}")
+REAL = re.compile(rf"(?:니|네|너|너의|본체)(?:꺼|거|것|껀|건|의)?(?:도|는|은|만|를|을)?|(?:진짜|본체|우)?\s?윤수{HANGING}")
 _REAL_NAMED = rf"(?<![가-힣])(?:진짜|본체|우)?\s?윤수{HANGING}"               # "윤수씨 롤": him. In "윤수야", "윤수봇", "엄윤수" the bot is spoken to
 _ABOUT_REAL = re.compile(rf"(?:{_REAL_NAMED}|(?<![가-힣])(?:(?:니|네|너)(?:의|꺼|거|것|껀|건)?|[니네]가\s?쓰는))\s*"
                          r"(?:워프레임|워프|와프|레후레임|롤|발로란트|발로|옵치|오버워치|메이플|배틀\s?태그|라이엇|스팀|이터널\s?리턴|이터리|터널턴|이리)")
 _REAL_RECORD = re.compile(rf"^\s*{_REAL_NAMED}\s*{JEONJEOK}")                 # "윤수씨 전적 보여줘"
 _ACCOUNTS = re.compile(r"(?<![가-힣])(?:게임\s?)?(?:계정|닉네임|닉|아이디)(?:들)?(?:이|은|을|를|도|좀)?\s*(?:(?:다|전부|모두|싹|좀)\s*)*(?:보여|알려|뭐|뭔|가르쳐|조회|확인|찾아|말해)")
 MAX_CHARS = 45
+# "가람이 것도 보여줘" right after a record: that game again, in the same mode. The words these go by when they are put in:
+_SAID = {"lol": "롤", "valorant": "발로", "overwatch": "옵치", "maple": "메이플", "steam": "스팀", "er": "이리", "warframe": "워프"}
+_SAID_TAB = {("lol", "solo"): "솔랭", ("lol", "flex"): "자랭", ("lol", "normal"): "일반", ("lol", "aram"): "칼바람", ("lol", "arena"): "아레나",
+             ("valorant", "comp"): "경쟁", ("valorant", "unrated"): "일반", ("valorant", "swift"): "신속", ("valorant", "spike"): "스파이크",
+             ("valorant", "tdm"): "팀데스매치", ("valorant", "dm"): "데스매치", ("overwatch", "comp"): "경쟁", ("overwatch", "quick"): "빠대",
+             ("overwatch", "season"): "시즌", ("er", "rank"): "랭크", ("er", "season"): "시즌", ("er", "normal"): "일반", ("er", "cobalt"): "코발트",
+             ("er", "chars"): "모스트", ("er", "duo"): "듀오", ("er", "time"): "플탐"}
+FOLLOW_S, FOLLOW_SHORT_S = 600, 120           # how long after the record; the short one for "가람이는?", which asks for nothing in words
+_OWNED = r"(?:꺼|거|것|껀|건|껄|걸)(?:도|는|은|만|를|을|로)?"
+_THEIRS = re.compile(rf"{_OWNED}\s*(?:좀|ㄱ+)?[\s?!.~]*$")
+_ALSO = re.compile(r"(?:은|는|도)\s*[\s?!.~]*$")
 
 
 @dataclass(frozen=True)
@@ -48,6 +60,12 @@ class Ask:
     worded: bool        # 전적 or the like was said
     shows: bool         # "보여줘" and the like, not "알려줘"
     spelled: str        # the message as every part of the bot understands it: with the word 전적 and the asking in it, "내꺼" as "내"
+
+
+def said(line: str) -> str:
+    """What a message says to the bot, without the calling. "윤수 것도 보여줘", "윤수씨 것도" do not call it: they name him."""
+    text = strip_invocation(line)
+    return f"윤수씨 {text}" if text != line and re.match(rf"{_OWNED}(?=[\s?!.~]|$)", text) else text
 
 
 def for_accounts(text: str) -> bool:
@@ -153,3 +171,36 @@ def parse(text: str, known=()) -> Ask | None:
         return None
     tab = next((t for t, rx in tabs if re.search(rx, said)), "")
     return Ask(game, who, tab, worded, bool(_SHOWS.match(verb)), text if worded else spelled)
+
+
+def follow_up(text: str, known, last: tuple[str, str, float] | None) -> Ask | None:
+    """"가람이 것도 보여줘", "가람이는?", "내꺼도 ㄱㄱ" after a record: the same game (and mode, unless another is named) of somebody else.
+    last: (the game, the mode, when) of that record. None when the message says anything else, or names nobody."""
+    age = time.time() - last[2] if last else FOLLOW_S
+    if age >= FOLLOW_S or last[0] not in _SAID or len(text) > 30 or re.search(_ANY_GAME, text) or game_in(text) or _NOT_ASKING.search(text):
+        return None
+    if re.search(JEONJEOK, text) and not re.search(rf"{JEONJEOK}도", text) or re.search(r"\S(?:한테|에게|께)(?!\S)", re.sub(SELF_TO, "", text)):
+        return None                                                 # "가람이 전적 보여줘" opens the menu
+    game, tab, _ = last
+    text = re.sub(rf"(\S)\s+({_OWNED})(?=[\s?!.~]|$)", r"\1\2", re.sub(rf"{JEONJEOK}도?", "", text).strip())
+    other = re.search("|".join(rx for _, rx in _TABS[game]), text) if game in _TABS else None
+    mode = other.group(0) if other else _SAID_TAB.get((game, tab), "")
+    ask = parse(f"{_SAID[game]} {'' if other else mode} 전적 {text}", known)
+    if ask is None or not ask.who or "#" in ask.who:
+        return None
+    words = []
+    for w in ask.who.split():
+        if REAL.fullmatch(w) and not find_name(w, known):
+            w = "윤수씨"
+        elif not MINE.fullmatch(w):
+            owner = re.sub(rf"(?<=\S\S){_OWNED}$", "", w)
+            if not find_name(w, known) and newcomer(owner, known, strict=owner == w, called_only=owner == w) is None:
+                return None                                         # "장비도 보여줘"
+            w = owner
+        words.append(w)
+    if not re.search(_VERB, text) and not any(_WISH.fullmatch(w) for w in text.split()):
+        him = all(MINE.fullmatch(w) or REAL.fullmatch(w) for w in words)
+        if age >= FOLLOW_SHORT_S or not (_THEIRS.search(text) or text.rstrip().endswith("ㄱ") or _ALSO.search(text) and ("?" in text or not him)):
+            return None                                             # "나도" alone agrees with what was said
+    who = " ".join(words)
+    return replace(ask, who=who, spelled=re.sub(r"\s+", " ", f"{who} {_SAID[game]} {mode} 전적 보여줘"))

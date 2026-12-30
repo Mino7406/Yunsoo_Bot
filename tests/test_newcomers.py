@@ -157,3 +157,70 @@ def test_talk_about_records_is_no_request(stage, text):
         stage.bot.accounts.learn(Teaching(JIWOO, "김지우", game, "Jiwoo#1234"))
     assert stage.turn("윤수봇 내 이리 전적 보여줘")[0] == "er: 찌우 (all)"                     # the chat was just on Eternal Return: still not about that
     assert stage.turn(f"윤수봇 {text}") == ["잡담"]
+
+
+@pytest.fixture
+def played(stage):
+    """Three people with an account in every game: the one asking, a friend and the real 윤수."""
+    from bot.er.intent import ErPlayer
+    stage.bot.er_service.nicks.add("람쥐")
+    for pid, name, nick in ((JIWOO, "김지우", "Jiwoo"), (GARAM, "박가람", "Garam"), (REAL, "우윤수", "Yunsoo")):
+        learn(stage, *((pid, name, game, f"{nick}{tag}") for game, tag in (("lol", "#KR1"), ("overwatch", "#1234"), ("maple", ""), ("steam", ""))))
+    for pid, name, nick in ((GARAM, "박가람", "떠돌이"), (REAL, "우윤수", "람쥐")):
+        stage.bot.registrar.save(stage.bot.er_players, ErPlayer(pid, name, [nick]))
+    stage.bot.er_players._persona_id = REAL
+    return stage
+
+
+def after(stage, first, text):
+    """What `text` gets when `first` was the last record shown."""
+    stage.session.end()
+    for kept in (stage.bot._last_record, stage.bot._acct_pending, stage.bot._acct_asked, stage.bot.registrar._pending):
+        kept.clear()
+    stage.turn(first)
+    return stage.turn(text)
+
+
+@pytest.mark.parametrize("first, want", [
+    ("메이플", "maple {}"), ("스팀", "steam {}"), ("롤", "lol: {}#KR1 (all)"), ("롤 솔랭", "lol: {}#KR1 (solo)"), ("옵치 빠대", "overwatch: {}#1234 (quick)"),
+    ("이리", "er: {} (all)"), ("이리 모스트", "er: {} (chars)"), ("이리 코발트", "er: {} (cobalt)")])
+def test_after_a_record_the_name_alone_gets_the_same_page_of_somebody_else(played, first, want):
+    er = first.startswith("이리")
+    for whose, nick in ((("가람이 것도 보여줘", "가람이꺼도", "가람이는?", "박가람 거 보여줘", "가람이도 보여줘", "가람 것도", "그럼 가람이는?", "가람이 전적도 보여줘",
+                          "윤수봇 가람이 것도 보여줘", "가람이 것도 ㄱㄱ"), "떠돌이" if er else "Garam"),
+                        (("내꺼도 보여줘", "내 것도", "나는?"), "찌우" if er else "Jiwoo"),
+                        (("윤수 것도 보여줘", "윤수씨 것도", "니꺼는?", "우윤수 것도 보여줘"), "람쥐" if er else "Yunsoo")):
+        for text in whose:
+            assert after(played, f"윤수봇 내 {first} 보여줘", text)[0] == want.format(nick), text
+
+
+def test_one_after_another_and_another_page(played):
+    assert after(played, "윤수봇 내 메이플 보여줘", "가람이 것도 보여줘") == ["maple Garam"] and played.turn("윤수씨 것도") == ["maple Yunsoo"]
+    assert played.turn("내 롤 보여줘") == ["lol: Jiwoo#KR1 (all)"] and played.turn("가람이 것도 보여줘") == ["lol: Garam#KR1 (all)"]
+    assert played.turn("가람이 자랭도 보여줘") == ["lol: Garam#KR1 (flex)"] and played.turn("내꺼도") == ["lol: Jiwoo#KR1 (flex)"]
+    assert after(played, "윤수봇 내 롤 보여줘", "길동이 것도 보여줘")[0] == UNKNOWN.format("길동", "롤")                 # asked for, and then:
+    assert played.turn("Gildong#KR1")[0] == "lol: Gildong#KR1 (all)" and played.turn("가람이는?") == ["lol: Garam#KR1 (all)"]
+    assert after(played, "윤수봇 내 메이플 보여줘", "길동이 것도 보여줘")[0] == UNKNOWN.format("길동", "메이플")
+
+
+@pytest.mark.parametrize("text", ["나도", "너도", "장비도 보여줘", "이것도 보여줘", "다른 것도 보여줘", "그거 보여줘", "가람이는 ㅋㅋㅋ", "가람이 못생김", "가람이는 뭐함",
+                                  "가람이 것도 쎄던데", "사진도 보여줘", "가람이한테 보여줘", "가람이 개쎔", "가람이 것도 안 보여줘?"])
+def test_other_talk_after_a_record_is_still_talk(played, text):
+    assert after(played, "윤수봇 내 메이플 보여줘", text) == ["잡담"]
+
+
+def test_only_right_after_a_record(played, monkeypatch):
+    assert played.turn("윤수봇 가람이 것도 보여줘") == ["잡담"]                                  # none was shown yet
+    assert after(played, "윤수봇 내 메이플 보여줘", "가람이 전적 보여줘") == ["[메뉴]"]          # all of them are asked for
+    now = main.time.time()
+    monkeypatch.setattr(main.time, "time", lambda: now + 300)
+    assert played.turn("가람이는?") == ["잡담"] and played.turn("가람이 것도 보여줘") == ["maple Garam"]
+    monkeypatch.setattr(main.time, "time", lambda: now + 1200)
+    assert played.turn("가람이 것도 보여줘") == ["잡담"]
+
+
+def test_every_page_with_a_button_can_be_followed_up():
+    from bot.games import asking, recordtabs
+    for game, (_, rows) in recordtabs.TABS.items():
+        for key in [key for row in rows for key, *_ in row if key != "all"]:
+            assert (game, key) in asking._SAID_TAB, (game, key)

@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import discord
 from discord import app_commands
@@ -47,7 +48,8 @@ from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot import holdon, webread
-from bot.games import accounts as accounts_mod, asking, cards, gameprofiles, intent, newcomers, recordmenu, recordtabs, steambook, wfprofile
+from bot.games import (accounts as accounts_mod, asking, cards, gameprofiles, intent, newcomers, recordmenu, recordtabs, steam, steambook, versus,
+                       wfprofile)
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, profile_url, _people_in as people_in
 from bot.names import find as find_name, guest_id, join_titles, newcomer
@@ -211,7 +213,7 @@ def answered_author(history: list[ChatLine], reply_to_id: int | None) -> int | N
     return (target.author_id or None) if target is not None else None
 
 
-def needs_own_turn(lines: list[ChatLine], er_players, known: dict[str, int] | None = None) -> bool:
+def needs_own_turn(lines: list[ChatLine], er_players, known: dict[str, int] | None = None, last: tuple[str, str, float] | None = None) -> bool:
     """Messages that arrived while a reply was being written. Most can just be folded into that reply, but a
     stats request, a game question or a "get lost" needs its own proper turn, or it would be answered as plain chat."""
     for l in lines:
@@ -228,6 +230,8 @@ def needs_own_turn(lines: list[ChatLine], er_players, known: dict[str, int] | No
         ask = asking.parse(text, known or {})
         if ask is not None and ask.game and (ask.worded or ask.who and not asking.people(ask, me, known or {}, {}, (0, ""))[1]):
             return True      # "가람이 롤 보여줘"
+        if asking.follow_up(asking.said(l.text), known or {}, last):
+            return True      # "가람이 것도"
     return False
 
 
@@ -316,6 +320,7 @@ class YunsooBot(discord.Client):
         self.memory: ConversationMemory | None = None  # a few lines per finished conversation, so later ones can pick it back up
         self._person_tokens: set[str] = set()  # names (full and given) of the friends, to spot "종률이가 제일 ~해"
         self._er_at: dict[int, float] = {}  # channel -> when Eternal Return stats were last asked for
+        self._last_record: dict[int, tuple[str, str, float]] = {}   # channel -> (game, mode, when) of the record shown last: "가람이 것도 보여줘"
         self._er_last: dict[int, tuple[list, float]] = {}  # channel -> (players whose stats were last asked for, when)
         self._target_seen: dict[int, float] = {}  # channel -> when the real 윤수 last spoke there
         self.coupons: CouponWatcher | None = None  # tells the server about new Eternal Return coupons (None = off)
@@ -804,6 +809,8 @@ class YunsooBot(discord.Client):
             await self._resume_conversations()
         if not self._synced:
             self._synced = True
+            if self.cfg.steam_api_key:
+                asyncio.create_task(asyncio.to_thread(self._own_steam))     # how long the real one has played by now, for ordinary talk
             asyncio.create_task(self._fix_wuwa_cards())
             asyncio.create_task(self._load_server_emojis())
             for guild in self.guilds:  # per-server sync shows the command right away
@@ -1114,6 +1121,7 @@ class YunsooBot(discord.Client):
                 await recordtabs.post(channel, data)
             else:
                 await channel.send(file=discord.File(io.BytesIO(data), filename=name))
+        self.note_record(channel.id, files or [])
         await holdon.over()
         usable = self._usable_emoji_ids()
         texts = [t for t in (strip_unusable_emojis(house_style(m), usable) for m in outcome.messages) if t]
@@ -1885,7 +1893,44 @@ class YunsooBot(discord.Client):
                  else {"riot_key": self.cfg.riot_api_key} if game in ("lol", "riot") and self.cfg.riot_api_key else {})
         if tab != "all":
             extra["tab"] = tab
-        return gameprofiles.show(name, game, account, self.cfg.henrik_api_key, **extra), cards.take_facts()
+        with ThreadPoolExecutor(1) as side:
+            own = side.submit(self._own_steam) if "steam_key" in extra else None                # meanwhile: his record to set beside it
+            out = gameprofiles.show(name, game, account, self.cfg.henrik_api_key, **extra)
+            facts = cards.take_facts()
+            mine = own.result() if own else None
+        real = self.real_person()
+        if real and name == real[1]:
+            facts.insert(0, versus.HIS_OWN)
+        elif mine and out[1]:
+            try:
+                theirs = steam.fetch(account, self.cfg.steam_api_key)                           # (kept from drawing the card)
+                facts += [versus.HIS_OWN] if theirs["id"] == mine["id"] else versus.rows(steam.compared(theirs), steam.compared(mine, top=1000))
+            except Exception as e:
+                log.warning("could not set his Steam record beside the friend's: %s", e)
+        return out, facts
+
+    def note_record(self, channel_id: int, files: list[tuple[str, bytes]]) -> None:
+        """Keep in mind which game and mode was shown here last, for "가람이 것도 보여줘"."""
+        shown = {recordtabs.game_of(name, data) for name, data in files} - {None}
+        if shown:
+            self._last_record.pop(channel_id, None)
+        if len(shown) == 1:
+            self._last_record[channel_id] = (*shown.pop(), time.time())
+
+    def _own_steam(self) -> dict | None:
+        """The real 윤수's Steam profile as it is now. What the bot goes by in ordinary talk is brought up to date with it."""
+        real = self.real_person()
+        try:
+            found = self._steam_find(real[1], real) if real else None
+            if found is None:
+                return None
+            profile = steam.fetch(found[0], self.cfg.steam_api_key)
+            if self.data is not None:
+                self.data.steam = steam.record_of(profile, getattr(self.data, "steam", None))
+            return profile
+        except Exception as e:
+            log.warning("could not read his own Steam profile: %s", e)
+            return None
 
     async def _show_account(self, name: str, game: str, account: str, tab: str = "all"):
         """draw_account, with what the card says kept for the verdict under it."""
@@ -1901,10 +1946,13 @@ class YunsooBot(discord.Client):
         if not pics or not facts:
             return []
         extra = ("방금 전적 카드를 보여줬다. 카드에 이미 보이는 수치를 줄줄이 반복하지 말고 눈에 띄는 한두 개(레벨·랭킹·티어·승률 등)를 짚어서 "
-                 "친구한테 한마디 평가해라. 높으면 인정하거나 부러워하고, 낮거나 비어 있으면 가볍게 놀려라. 자료에 없는 건 지어내지 마라.\n")
+                 "친구한테 한마디 평가해라. 높으면 인정하거나 부러워하고, 낮거나 비어 있으면 가볍게 놀려라. 자료에 없는 건 지어내지 마라.\n" + versus.RULE)
         try:
             out = await asyncio.to_thread(self.responder.answer_character, history, facts, subject, False, 2, extra)
-            return [m for m in out.messages if m][:2]
+            wrong = [m for m in out.messages if not versus.honest(m, facts)]
+            if wrong:
+                log.info("left out of the verdict, not true of him: %s", wrong)
+            return [m for m in out.messages if m and m not in wrong][:2]
         except Exception:
             log.exception("verdict on the stats card failed")
             return []
@@ -1935,6 +1983,9 @@ class YunsooBot(discord.Client):
         try:
             cards.take_facts()
             png = wfprofile.card(profile, name_of, kind, adapter.weapon_image_url if adapter else None)
+            real = self.real_person()
+            if real and code in self.accounts.ids(real[0]).values():
+                self._card_facts.append(versus.HIS_OWN)
             self._card_facts += cards.take_facts()
         except Exception:
             log.exception("warframe card crashed")
@@ -2127,7 +2178,7 @@ class YunsooBot(discord.Client):
         new_texts = [l.text for l in history if l.new]
         if not new_texts:
             return
-        await newcomers.meet(self, history)
+        await newcomers.meet(self, history, channel_id)
         self._know_accounts(history)
         before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
         question = self._info_question(" ".join(strip_invocation(t) for t in new_texts), before)
@@ -2238,7 +2289,7 @@ class YunsooBot(discord.Client):
                 # instead of sending a stale reply and then a second one right after
                 fresh = await self._history(channel, frozenset(batch + late), session.start_id)
                 if needs_own_turn([l for l in fresh if l.msg_id in late], self.er_players if self.er_service is not None else None,
-                                  self.known_people()[0] if self.accounts is not None else None):
+                                  self.known_people()[0] if self.accounts is not None else None, self._last_record.get(channel_id)):
                     session.requeue(late)  # the next tick handles it properly: says bye, looks up stats, searches
                 else:
                     history = fresh

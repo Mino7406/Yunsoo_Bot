@@ -16,7 +16,6 @@ from bot.games.accounts import LABELS, WAITING, Teaching, owners_in, platform_ke
 from bot.names import SURNAMES, guest_id, has_title, newcomer, sayable
 from bot.persona import ChatLine, line_called
 from bot.responder import Outcome
-from bot.trigger import strip_invocation
 
 log = logging.getLogger(__name__)
 ASK_S = 180                 # how long "롤 닉 뭐임?" waits for the answer
@@ -114,19 +113,22 @@ async def _introduce(bot, word: str, game: str, line: ChatLine, history: list[Ch
     return True
 
 
-async def meet(bot, history: list[ChatLine]) -> None:
+async def meet(bot, history: list[ChatLine], channel_id: int = 0) -> None:
     """Before anything else reads the new messages: whoever they name that the bot has not heard of becomes one of the people for this
-    turn, and "가람이 롤 보여줘" gets the word 전적 it leaves out, so that every part of the bot understands both."""
+    turn, and "가람이 롤 보여줘" gets the word 전적 it leaves out (and "가람이 것도" the game that was shown before), so that every part of
+    the bot understands them all."""
     bot._guests, bot._er_nicks = {}, {}
     if bot.accounts is None or getattr(bot.data, "people", None) is None:
         return
     on = bot.data.settings.get("stats_enabled", True)
     real = bot.real_person()
     for line in [l for l in history if l.new and l.kind != "bot"]:
-        text = strip_invocation(line.text)
+        text = asking.said(line.text)
         me = (line.author_id, line.author)
         roster, names = known(bot)
-        ask = asking.parse(text, roster)
+        last = bot._last_record.get(channel_id) if on else None
+        further = asking.follow_up(text, roster, last)
+        ask = further or asking.parse(text, roster)
         if ask is not None:
             strangers = asking.people(ask, me, roster, names, real)[1]
             words = dict.fromkeys([ask.who, *strangers]) if strangers else []
@@ -134,15 +136,18 @@ async def meet(bot, history: list[ChatLine]) -> None:
             told = parse_nickname_teaching(text)
             words = [w for w in [*owners_in(text), *([told.who] if told and not told.about_self else [])] if asking.whose(w, me, roster, names, real) is None]
         for word in words if on else []:
-            if await _introduce(bot, word, ask.game if ask else "", line, history, told=ask is None):
+            game = "" if ask is None or further and ask.game == "maple" else ask.game             # ("길동 것도" is no nickname)
+            if await _introduce(bot, word, game, line, history, told=ask is None):
                 roster, names = known(bot)
-                ask = asking.parse(text, roster) if ask else None
+                ask = (asking.follow_up(text, roster, last) or asking.parse(text, roster)) if ask else None
                 if ask is None or not asking.people(ask, me, roster, names, real)[1]:
                     break
         if ask is None or not ask.game:
             continue
         if asking.people(ask, me, roster, names, real)[1] and not bot._er_nicks.get(line.msg_id):
             continue                                                                             # "롤 패치 보여줘"
+        if on:
+            bot._last_record[channel_id] = (ask.game.split("_")[0], ask.tab, time.time())        # even if it cannot be shown: "그럼 지우 것도"
         here = re.match(r"\s*이리\s", text) and not (line.to_bot or line_called(line))           # "이리 보여줘" may just mean "show it to me"
         about_real = asking.about_real(line.text)
         if ask.worded or ask.who or about_real or (ask.shows and not here):
