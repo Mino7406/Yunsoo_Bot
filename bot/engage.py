@@ -41,12 +41,15 @@ def bot_talked_to(history: list[ChatLine], lines: int = 8) -> int | None:
 
 
 def should_answer(history: list[ChatLine], rng: random.Random, chime_in_p: float = CHIME_IN_P) -> bool:
-    if not any(l.new and l.kind != "bot" for l in history):
+    said = [l for l in history if l.new and l.kind != "bot"]
+    if not said:
         return True
     if addressed(history):
         return True
+    if all(l.aside for l in said):
+        return False  # somebody goes on talking to the friend they just replied to
     # the person the bot was talking with said something in this batch, even if another friend spoke after them: still theirs
-    new_authors = {l.author_id for l in history if l.new and l.kind != "bot" and l.author_id}
+    new_authors = {l.author_id for l in said if l.author_id and not l.aside}
     partner_id = recent_reply_partner_id(history)
     if partner_id is not None and partner_id in new_authors:
         return True

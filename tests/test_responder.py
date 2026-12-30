@@ -170,7 +170,7 @@ def test_game_answer_includes_source_link():
     p = FakeSearch(search=SearchAnswer(["이번 건 Icebind임"], "https://wiki.warframe.com/w/U41"))
     out = responder(p).answer_game([ChatLine("민호", "워프 이번 업뎃 뭐임", "human", new=True)],
                                    detect_info_question("워프 이번 업뎃 뭐임"))
-    assert out.messages == ["이번 건 Icebind임", "출처: <https://wiki.warframe.com/w/U41>"]
+    assert out.messages == ["이번 건 Icebind임\n-# 출처: <https://wiki.warframe.com/w/U41>"]
     assert p.search_calls[0][1][:2] == ("namu.wiki", "gall.dcinside.com")
 
 
@@ -360,7 +360,7 @@ def test_game_answer_at_most_two_lines_and_no_duck_in_text():
     raw = ["이번 업뎃은 Icebind임 🦆 추가된 건 많음", "핫픽스도 나옴", "다음은 12월임"]
     out = responder(FakeSearch(search=SearchAnswer(raw, "https://namu.wiki/w/x"))).answer_game(
         _game_history(), detect_info_question("이번 업뎃 검색해줘"))
-    assert out.messages == ["이번 업뎃은 Icebind임 추가된 건 많음", "핫픽스도 나옴", "출처: <https://namu.wiki/w/x>"]
+    assert out.messages == ["이번 업뎃은 Icebind임 추가된 건 많음", "핫픽스도 나옴\n-# 출처: <https://namu.wiki/w/x>"]
 
 
 def test_warframe_answers_may_run_to_four_lines_and_get_the_expert_brief():
@@ -487,10 +487,10 @@ def test_not_knowing_means_searching_first_and_only_then_saying_so():
     # the chat model brushes it off -> the web is asked instead, and its answer is what goes out
     p = Brain(LLMReply(True, ["ㅋㅋ 그 얘기는 안 함", "패치노트나 보셈"], None), search=SearchAnswer(["매그너스 스킬을 연속으로 써서 도는 거임"], "https://namu.wiki/w/x"))
     out = responder(p).respond(hist)
-    assert out.messages[0] == "매그너스 스킬을 연속으로 써서 도는 거임" and p.search_calls            # searched, and answered from it
+    assert out.messages[0].startswith("매그너스 스킬을 연속으로 써서 도는 거임\n") and p.search_calls    # searched, and answered from it
 
     # the search finds nothing: it is said plainly, once
-    p2 = Brain(LLMReply(True, ["모르겠음"], None), search=SearchAnswer(["그건 모르겠음"], None))
+    p2 = Brain(LLMReply(True, ["모르겠음"], None), search=SearchAnswer(["그건 모르겠음"], "https://namu.wiki/w/x"))    # and with no source for it
     out2 = responder(p2).respond(hist)
     assert out2.messages == ["그건 모르겠음"] and len(p2.search_calls) == 1
 

@@ -53,6 +53,7 @@ class ChatLine:
     reply_to_author_id: int | None = None  # human author a bot message replied to
     images: list[str] = field(default_factory=list)  # image/sticker/emoji/GIF-preview URLs the model can look at
     quoted_context: str = ""
+    aside: str = ""  # the friend this goes on talking to: it comes right behind the author's Discord reply to them
     real_active: bool = False  # the real 윤수 spoke in this channel lately: a bare "윤수야" is more likely meant for him
     at: float = 0.0  # when it was sent (unix time; 0 = unknown)
 
@@ -413,7 +414,7 @@ def allowed_emojis(data: "PersonaData") -> set[str]:
 
 def _render_line(line: ChatLine, number: int) -> str:
     name = {"bot": "윤수봇(너)", "real_target": "진짜윤수"}.get(line.kind, line.author)
-    to_bot = " →너" if line.to_bot else ""
+    to_bot = " →너" if line.to_bot else f" →{line.aside}" if line.aside else ""
     images = f" [이미지 {len(line.images)}장]" if line.images else ""
     quote = f" [답글 원본: {line.quoted_context}]" if line.quoted_context else ""
     return f"{'▶ ' if line.new else ''}{name}{to_bot}: {line.text}{images}{quote} (#{number})"
@@ -728,6 +729,9 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 'OO앱', 'OO 어플' 앞의 말은 그 앱의 이름일 수 있다. 일반 단어 뜻으로만 풀지 마라.
 
 [그 밖의 규칙]
+- 이름표에 '→이름'이 붙은 줄은 그 친구에게 하는 말이다. 너한테 한 말이 아니니 받아치지 마라.
+- 친구들은 띄어쓰기를 거의 안 한다. 처음 보는 낱말 같으면 소리 내어 끊어 읽어라 ('나들을라고하는거지' = '나 들으라고 하는 거지'). 그 덩어리를 낱말처럼 따라 쓰지 마라.
+- 네가 묻지도 않은 얘기(패치노트, 정보)를 꺼낸 바로 뒤에 '왜 지랄', '뭔 소리', '누가 물어봄', '갑자기?' 같은 말이 오면 네가 잘못 알아들은 거다. 우기거나 그 얘기를 더 하지 말고 'ㅇㅋ 잘못 알아들음' 정도로 짧게 끝내라.
 - 부탁이나 하소연('이해해줘', '봐줘', '들어줘')엔 되묻지 말고 'ㅇㅇ 이해함', '알겠음'처럼 짧게 들어주거나 가볍게 거절해라. '뭘 이해함'으로 받지 마라.
 - 지난 일을 들먹이며 책임을 묻거나 탓하지 마라 ("니가 먼저 ~ 꺼냈잖음", "책임지셈", "말 걸었으면 똑바로 해라"). 이미 지나간 얘기를 다시 꺼내 따지지 마라.
   (예외: 상대가 시비를 걸어와 받아칠 때, 그 '먼저'가 바로 위 대화에 그대로 보이면 한마디로 짚는 건 된다 — [받아치는 결] 참고.)

@@ -219,6 +219,8 @@ def _emoji_tokens(text: str) -> list[str]:
     return _CUSTOM_EMOJI_RE.findall(text) + _EMOJI_RE.findall(text)
 _TRAILING_KK_RE = re.compile(r"\s*ㅋ{2,}$")
 MAX_REPLY_MESSAGES = 3
+SOURCE_HEAD = "\n-# 출처: "  # small print under the last line of an answer from the web
+NOT_ASKED = "PASS"       # what the search answers when the message was no question
 MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
 MAX_WARFRAME_LINES = 4  # Warframe is 윤수's life: his answers there are allowed to be fuller
 MAX_GAME_LINES = 3      # any other named game (Eternal Return, Overwatch, LoL, Valorant...): room for exact numbers
@@ -721,12 +723,12 @@ class Responder:
         if out is None or not out.messages:
             return None
         if any(_NOT_FOUND_RE.search(m) for m in out.messages):
-            return Outcome(out.messages[:1], None, False)  # it looked and still does not know: say so plainly, once
+            return Outcome([out.messages[0].split(SOURCE_HEAD)[0]], None, False)  # it looked and still does not know: say so plainly, once
         return out
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True) -> Outcome | None:
         """Factual game question: web search, answered 윤수-style with a source link. Falls back to chat (or, with
-        fallback=False, returns None so the caller can decide)."""
+        fallback=False, returns None so the caller can decide). None as well when the model sees that nothing was asked."""
         search = getattr(self._provider, "search_answer", None)
         if search is None:
             return self.respond(history) if fallback else None
@@ -752,7 +754,9 @@ class Responder:
             "- 츤데레 스타일: 겉으론 귀찮다는 듯 퉁명스럽게 핀잔을 주지만(\"이것도 모르냐\", \"내가 왜 알려줘야 하는데\"), 정보는 정확하고 확실하게 다 챙겨 준다. 핀잔은 한 마디, 정보가 본론이다. 매번 같은 핀잔을 반복하지 마라.\n"
             "- 확인 못 했으면 '그건 모르겠음'처럼 윤수답게 짧게 인정해라. 변명이나 사과는 하지 마라.\n"
             "- 반말·음슴체, 무심하게. 존댓말·친절한 설명조 금지.\n"
-            "- 출처 링크는 쓰지 마라 (따로 붙인다)."
+            "- 출처 링크는 쓰지 마라 (따로 붙인다).\n"
+            f"- 먼저 ▶ 새 메시지가 정말 정보를 묻는 말인지 봐라. 자기가 하는 일 얘기('업뎃 돌려놨지', '티어 떡락함')나 혼잣말, 친구끼리 하는 잡담이면 "
+            f"검색하지 말고 {NOT_ASKED} 한 단어만 써라."
         )
         if q.game == "warframe":
             head += WARFRAME_EXPERT
@@ -773,9 +777,12 @@ class Responder:
         except (LLMBlocked, LLMUnavailable) as e:
             log.warning("search failed, chatting instead: %s", e)
             return self.respond(history) if fallback else None
+        if any(m.strip(" .`*\"'") == NOT_ASKED for m in ans.messages):
+            log.info("no question after all")
+            return None
         msgs = [m for m in (_plain_chat_line(m) for m in ans.messages) if m][:MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES]
-        if ans.source:
-            msgs.append(f"출처: <{ans.source}>")
+        if ans.source and msgs:
+            msgs[-1] += f"{SOURCE_HEAD}<{ans.source}>"  # on its own it came late, under whatever was said meanwhile
         return Outcome(msgs, None, False)
 
     def er_nick_taken(self, owner: str) -> Outcome:

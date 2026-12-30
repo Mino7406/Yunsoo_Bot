@@ -3,6 +3,7 @@ import gc
 
 gc.disable()  # start-up builds millions of objects; on a slow CPU the garbage collector would double the time
 import asyncio
+import dataclasses
 import io
 import logging
 import os
@@ -29,7 +30,7 @@ from bot.session import ChannelSession
 from bot.settings import is_admin, save_settings
 from bot.featureoff import off_reply
 from bot.settings_ui import SettingsHome
-from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, detect_info_question
+from bot.gameinfo import GAMES, InfoQuestion, _INFO_RE as _INFO_WORDS, asks, detect_info_question
 from bot.er.charinfo import _AMBIGUOUS as _ER_AMBIGUOUS, find_character_names
 from bot.unprompted import RecentUnprompted, UnpromptedSchedule, chat_is_alive, choose_kind
 from bot.engage import should_answer
@@ -71,7 +72,7 @@ from bot.er.render import RenderError
 from bot.er.official import OfficialClient
 from bot.er.service import ErService
 from bot.er.watch import ErWatcher, POLL_S as ER_WATCH_POLL_S
-from bot.trigger import dismissal_is_clear, is_called, is_dismissal, mentions_bot, strip_invocation
+from bot.trigger import dismissal_is_clear, is_called, is_dismissal, mentions_bot, strip_invocation, typed
 from bot import weather
 from config import load_config
 from persona.build import _slug as gif_slug, load_blocklist
@@ -167,6 +168,7 @@ def needs_reply_quote(history: list[ChatLine], target_id: int) -> bool:
 
 _BYE_RE = re.compile(r"ㅂㅂ|ㅃㅃ|ㅃㅇ|자러|간다|ㅅㄱ|꺼진다")
 RESUME_WINDOW_S = 600
+ASIDE_S = 120       # what somebody says this soon after replying to a friend is still said to that friend
 ER_CONTEXT_S = 600  # a stats follow-up without the game name still counts this long after the last one
 REAL_ACTIVE_S = 900  # real 윤수 spoke this recently -> "윤수야" is probably for him, not the bot
 
@@ -219,6 +221,7 @@ def needs_own_turn(lines: list[ChatLine], er_players, known: dict[str, int] | No
     for l in lines:
         if l.kind == "bot":
             continue
+        l = dataclasses.replace(l, text=typed(l.text))
         if (is_dismissal(l.text, l.to_bot) or detect_info_question(strip_invocation(l.text)) is not None
                 or weather.detect_weather_request(strip_invocation(l.text)) is not None):
             return True
@@ -1094,6 +1097,10 @@ class YunsooBot(discord.Client):
             line.real_active = real_active
             if ref and not line.to_bot:
                 line.new = False  # A reply elsewhere is context, not a request for this bot.
+                if author is not None and author.id != m.author.id:
+                    line.aside = self._name(author)
+            elif not ref and not line.to_bot and lines and lines[-1].aside and lines[-1].author_id == line.author_id and line.at - lines[-1].at < ASIDE_S:
+                line.aside = lines[-1].aside  # the next thing they say, right behind that reply, goes to the same friend
             lines.append(line)
         by_message_id = {line.msg_id: line for line in lines}
         for i, (message, line) in enumerate(zip(msgs, lines)):
@@ -1587,13 +1594,33 @@ class YunsooBot(discord.Client):
         """A question about a game's terms. The game may only show through character names ("마커스 매그너스 맷돌 돌리기가
         뭔지알아?" is Eternal Return): two or more characters, or one that is not also an ordinary word, point to it."""
         found = detect_info_question(text, context)
-        if found is not None or self.charinfo is None or not _INFO_WORDS.search(text):
+        if found is not None or self.charinfo is None or not _INFO_WORDS.search(text) or not asks(text):
             return found
         names = [n for n in find_character_names(text, self.charinfo.names()) if n not in _ER_AMBIGUOUS]
         if names:
             game = GAMES["eternal_return"]
             return InfoQuestion("eternal_return", game.name, game.domains)
         return None
+
+    def _asked_info(self, history: list[ChatLine]):
+        """The game question in the new messages, each friend's taken by themselves. A game that is not named is only filled in from the chat
+        when they are talking with the bot."""
+        new = [l for l in history if l.new and l.kind != "bot" and not l.aside]
+        with_bot = should_answer(history, self._rng, 0)
+        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:] if with_bot else []
+        for author in dict.fromkeys((l.author_id or l.author) for l in reversed(new)):
+            said = " ".join(strip_invocation(l.text) for l in new if (l.author_id or l.author) == author)
+            found = self._info_question(said, before)
+            if found is not None:
+                return found
+        return None
+
+    async def _search(self, channel, history: list[ChatLine], question: InfoQuestion) -> Outcome | None:
+        started = time.monotonic()
+        async with channel.typing():  # web search takes a few seconds
+            outcome = await asyncio.to_thread(self.responder.answer_game, history, question)
+        log.info("game search (%s) took %.1fs%s", question.game, time.monotonic() - started, "" if outcome else ": nothing was asked")
+        return outcome
 
     def _link_request(self, history: list[ChatLine]) -> str | None:
         """"이 링크 읽고 정리해줘": the address of the page a friend handed over and asked about."""
@@ -2178,10 +2205,11 @@ class YunsooBot(discord.Client):
         new_texts = [l.text for l in history if l.new]
         if not new_texts:
             return
-        await newcomers.meet(self, history, channel_id)
+        # what requests are read from: only what the friends typed, not the descriptions of their stickers and pictures
+        asked = [dataclasses.replace(l, text=typed(l.text)) if l.kind != "bot" else l for l in history]
+        await newcomers.meet(self, asked, channel_id)
         self._know_accounts(history)
-        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
-        question = self._info_question(" ".join(strip_invocation(t) for t in new_texts), before)
+        question = self._asked_info(asked)
         # a message right after the bot spoke is said to the bot, even without its name
         after_bot = {history[i].msg_id for i in range(1, len(history)) if history[i - 1].kind == "bot"}
         dismissing = [l for l in history if l.new and l.kind != "bot" and is_dismissal(l.text, l.to_bot or l.msg_id in after_bot)]
@@ -2198,38 +2226,38 @@ class YunsooBot(discord.Client):
                 log.info("session ended (dismissed) in %s", channel_id)
                 return
             log.info("not a dismissal after all: %s", [l.text for l in dismissing])
-        off_line = self._feature_off_line(history)
+        off_line = self._feature_off_line(asked)
         if off_line is not None:  # asked for something switched off in /설정: say so, look nothing up
             await self._send(channel, Outcome([off_line], None, False))
             session.mark_replied()
             log.info("feature off: said %r", off_line)
             return
-        menu_request = self._menu_request(history)
+        menu_request = self._menu_request(asked)
         if menu_request is not None:  # "전적 보여줘" and no game: a card to pick from
             await self._open_menu(channel, *menu_request, history)
             session.mark_replied()
             log.info("record menu opened for %s", menu_request[0][1])
             return
-        teach_reply = await self._teach_nickname(channel_id, history)
-        nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, history)
-        er_request = self._er_request(history, channel_id)
+        teach_reply = await self._teach_nickname(channel_id, asked)
+        nick_reply = None if teach_reply is not None else await self._nickname_followup(channel_id, asked)
+        er_request = self._er_request(asked, channel_id)
         account_reply = None
         if teach_reply is None and nick_reply is None:
-            account_reply = await self._account_flow(history, channel_id)
-        patch_request = self._patch_request(history, channel_id)
-        reshow = None if patch_request is not None else self._reshow_card(history)
-        coupon_request = None if patch_request is not None or reshow is not None else self._coupon_request(history, channel_id)
+            account_reply = await self._account_flow(asked, channel_id)
+        patch_request = self._patch_request(asked, channel_id)
+        reshow = None if patch_request is not None else self._reshow_card(asked)
+        coupon_request = None if patch_request is not None or reshow is not None else self._coupon_request(asked, channel_id)
         character_request = None
         if patch_request is None and coupon_request is None:
-            character_request = self._character_request(history, channel_id)
+            character_request = self._character_request(asked, channel_id)
         game_request = None
         weather_request = None
         if teach_reply is None and nick_reply is None and account_reply is None:
-            weather_request = self._weather_request(history)
-        link_request = None if account_reply is not None else self._link_request(history)
+            weather_request = self._weather_request(asked)
+        link_request = None if account_reply is not None else self._link_request(asked)
         if patch_request is None and coupon_request is None and character_request is None and account_reply is None:
             try:
-                game_request = await asyncio.to_thread(self._game_request, history, channel_id)
+                game_request = await asyncio.to_thread(self._game_request, asked, channel_id)
             except Exception:
                 log.exception("game request detection failed; continuing with chat")
         plain_chat = False  # only ordinary conversation answers are worth learning from
@@ -2265,11 +2293,8 @@ class YunsooBot(discord.Client):
         elif link_request is not None:
             async with channel.typing():  # the page, then one short LLM call
                 outcome = await self._answer_link(history, link_request)
-        elif question is not None:
-            started = time.monotonic()
-            async with channel.typing():  # web search takes a few seconds
-                outcome = await asyncio.to_thread(self.responder.answer_game, history, question)
-            log.info("game search (%s) took %.1fs", question.game, time.monotonic() - started)
+        elif question is not None and (searched := await self._search(channel, history, question)) is not None:
+            outcome = searched
         else:
             plain_chat = True
             started = time.monotonic()

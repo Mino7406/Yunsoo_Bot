@@ -45,9 +45,22 @@ _INFO_RE = re.compile(
     r"뭐임|뭐냐|뭐야|뭐 바뀜|뭐바뀜|뭐 나옴|언제|누구|어떻게|몇|어디|얼마|알려|정보|공략|티어|메타|패치|업뎃|업데이트|"
     r"신규|출시|시즌|빌드|추천|확률|드랍|드롭|파밍|위치|조합|스펙|이름|샘플|파티|짜\s?줘|짜\s?봐|구성|"
     r"얘기해|애기해|말해|설명|알아봐|모딩|모드|아케인|국룰|세팅|셋팅|정리|"
-    r"빈도|사용률|통계|볼\s?수\s?(?:있|없)|확인\s?(?:할|가능|되)|"
+    r"빈도|사용률|통계|시세|볼\s?수\s?(?:있|없)|확인\s?(?:할|가능|되)|"
     r"뭔지|뭐지|뭔뜻|무슨\s?뜻|뜻이|뜻\s?알|무슨\s?소리|알아\s?[?？]|알아$|알아\s?ㅋ|아냐|아나\?|알고\s?있|아는\s?사람|들어봤")
-_SEARCH_RE = re.compile(r"검색|찾아봐|찾아 봐|찾아줘")
+# Those words alone are talk about one's own game as often ("롤 티어 떡락함", "메이플 업뎃 받는 중"). It also has to be asked, in so many words
+_ASKED_RE = re.compile(
+    r"[?？]|뭐|뭔|뭘|무슨|어느|어떤|어떻|어떰|어때|어케|언제|누구|누가|몇|어디|얼마|알려|말해|얘기해|애기해|설명|알아봐|추천|짜\s?줘|짜\s?봐|"
+    r"정리\s?(?:좀|해\s?(?:줘|봐|주))|보여|찾아|볼\s?수\s?(?:있|없)|확인\s?(?:할|가능|되)|뜻이|뜻\s?알|알아\s?ㅋ|알아$|아냐|아나\?|알고\s?있|아는\s?사람|들어봤|있[나냐]|요약|줘|주라|줄래|좀\s*$")
+# or be nothing but the name of the thing ("롤 티어표", "워프 토리드 빌드", "토리드 세팅좀")
+_THING_RE = re.compile(
+    r"(?:패치|업뎃|업데이트|티어|메타|공략|빌드|세팅|셋팅|모딩|조합|스펙|국룰|확률|드랍|드롭|파밍|위치|정보|통계|사용률|빈도|시세|샘플|구성)"
+    r"\s?(?:표|노트|내용|리스트|순위|테이블|루트|법|률|곳)?\s*(?:좀|ㄱ+)?[\s.~!ㅋㅎ]*$")
+# the update somebody is running on their own computer is no news about the game
+_CHORE_RE = re.compile(
+    r"(?:업뎃|업데이트|패치|다운|설치)\s*(?:(?:을|를|은|는|도|좀|다|이제|언제|아직도?|벌써|미리)\s*)*"
+    r"(?:돌려|돌리|돌렸|돌아가|받|걸어|걸리|켜|깔|하는\s?중|하고|하러|했|다\s?(?:함|했|됐|됨|끝)|왜\s?(?:이렇게|이리|이래|안)|해놨|해놧|해놓|해둬|해뒀|해야|안\s?(?:했|함|해))|(?:받|돌리|까|깔)는\s?중|다운\s?중")
+_ABOUT_IT_RE = re.compile(r"뭐|뭔|뭘|무슨|내용|바뀌|바뀐|바뀜|알려|추가")
+_SEARCH_RE = re.compile(r"검색\s*(?:좀|ㄱ|하셈|부탁|해\s?(?:줘|주|봐|서|라)|해?\s*[?？!.~ㅋㅎ]*$)|찾아봐|찾아 봐|찾아줘")
 # a game this table does not list, but asked about like one ("신작 게임 티어표 알려줘"): searched on the open web
 _GAMEY_RE = re.compile(r"(?<!사)전적(?!으로)|티어\s?표|티어\s?리스트|승률|픽률|밴률|공략|패치\s?노트|뉴메타|메타\s?(?:뭐|어때|알려)")
 # things that change every day (weather, news, prices, scores): a model's memory is no good for them, so they are searched
@@ -74,20 +87,29 @@ def _mentions(text: str, keyword: str) -> bool:
     return re.search(r"(?:^|\s)" + re.escape(keyword), text) is not None
 
 
+def asks(text: str) -> bool:
+    """Is something about a game asked here, and not told ("롤 티어 떡락함") or about one's own update ("업뎃 돌려놨지")?"""
+    if _CHORE_RE.search(text) and not _ABOUT_IT_RE.search(text):
+        return False
+    return bool(_ASKED_RE.search(text) or _THING_RE.search(text))
+
+
 def detect_info_question(text: str, context: list[str] | None = None) -> InfoQuestion | None:
     """`context`: the lines said just before. A question that names no game ("보유 무기 중 사용 빈도도 볼 수 있음?") is about
     the game the chat was just on."""
     text = text.strip()
     if not text:
         return None
+    info = bool(_INFO_RE.search(text)) and asks(text)
     for key, game in GAMES.items():
-        if any(_mentions(text, k) for k in game.keywords) and _INFO_RE.search(text):
+        if info and any(_mentions(text, k) for k in game.keywords):
             return InfoQuestion(key, game.name, game.domains)
-    if context and _INFO_RE.search(text) and re.search(r"[?？]|뭐|어떻게|있[음나냐어]|알려", text):
+    if context and info and _ASKED_RE.search(text):
         for prev in reversed(context):
             for key, game in GAMES.items():
                 if any(_mentions(prev, k) for k in game.keywords):
                     return InfoQuestion(key, game.name, game.domains)
-    if _SEARCH_RE.search(text) or _FRESH_RE.search(text) or (_GAMEY_RE.search(text) and _INFO_RE.search(text)):
+    fresh = _FRESH_RE.search(text)
+    if _SEARCH_RE.search(text) or fresh and (_ASKED_RE.search(text) or not text[fresh.end():].strip(" ~.!좀ㄱ")) or info and _GAMEY_RE.search(text):
         return InfoQuestion("other", "", ())
     return None

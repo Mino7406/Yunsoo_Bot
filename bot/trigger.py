@@ -38,6 +38,14 @@ _ASK_MEDIA_RE = re.compile(r"(?:스티커|이모티콘|콘|짤|gif)\s*(?:좀\s*)
 
 
 _MEDIA_TAG_RE = re.compile(r"\[(?:스티커|이미지)[^\]]*\]")
+_ATTACHED_RE = re.compile(r"\[(?:(?:스티커|이미지)[^\]]*|사진/파일|GIF|임베드)\]")
+
+
+def typed(text: str) -> str:
+    """Only what the friend wrote. A sticker or picture is put into the message as a line that describes it ("[이미지: 고양이가 놀라고 있음]"),
+    for the model to see; those are not their words, and no request may be read out of them."""
+    own, tags = _ATTACHED_RE.subn("", text or "")
+    return re.sub(r" {2,}", " ", own).strip() if tags else own
 
 
 def is_dismissal(text: str, addressed: bool = False) -> bool:
