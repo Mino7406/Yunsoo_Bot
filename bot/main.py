@@ -49,7 +49,7 @@ from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot import webread
 from bot.games import accounts as accounts_mod, asking, cards, gameprofiles, intent, newcomers, recordmenu, recordtabs, steambook, wfprofile
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
-from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings
+from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, profile_url, _people_in as people_in
 from bot.names import find as find_name, guest_id, join_titles, newcomer
 from bot.games.ask import GameRequest, context_adapter, detect_game_request, game_in
 from bot import factlearn
@@ -125,7 +125,7 @@ _CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:(\d+)>")
 def strip_unusable_emojis(text: str, usable_ids: set[int]) -> str:
     """Server emojis from a server the bot isn't in would show as raw text; drop them."""
     cleaned = _CUSTOM_EMOJI_RE.sub(lambda m: m.group(0) if int(m.group(1)) in usable_ids else "", text)
-    return " ".join(cleaned.split())
+    return "\n".join(filter(None, (" ".join(line.split()) for line in cleaned.splitlines())))
 
 
 _EMOJI_ID_RE = re.compile(r"<a?:\w+:(\d+)>")
@@ -1639,6 +1639,11 @@ class YunsooBot(discord.Client):
             steam_out, steam_query = await self._steam_flow(text, line.text, speaker, roster, names, history)
             if steam_out is not None:
                 return steam_out
+            # "가람이랑 지우 계정 알려줘": what is on file, in words. The model would guess a game from the talk before and call the friend for it
+            if asking.for_accounts(text):
+                asked = people_in(text, speaker, roster, names)
+                if asked:
+                    return Outcome(self._accounts_told(asked), None, False)
             wf_code = detect_wf_code(text, speaker, roster, names)
             if wf_code is not None:  # before the nickname teaching: "워프 아이디 <24자리>" is a code, not a nickname
                 rest = re.sub(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])", " ", text)
@@ -1742,6 +1747,25 @@ class YunsooBot(discord.Client):
                     out += await self._verdict(history, f"{who}의 {ACCOUNT_LABELS.get(query.game, '게임') if query.game else '게임'} 전적", pics)
                 return Outcome(out, None, False, files=pics) if out else None
         return None
+
+    def _accounts_told(self, asked: list[tuple[int, str]]) -> list[str]:
+        """Every account on file of these people, a line for each, in as few messages as they fit in. Asks nobody."""
+        out: list[str] = []
+        for pid, name in asked:
+            er = self.er_players.for_discord(pid) if self.er_players else None
+            known = [("이리", nick) for nick in (er.nicknames if er else [])]
+            accs = dict(self.accounts.accounts(pid))
+            steam = accs.pop("steam", None) or (self.steam_book.named(name) or (None,))[0]
+            known += [("롤·발로" if game == "riot" else ACCOUNT_LABELS.get(game, game), account) for game, account in accs.items()]
+            line = " / ".join(f"{label} {discord.utils.escape_markdown(account)}" for label, account in known)
+            if steam:
+                line += f"{' / ' if line else ''}스팀 <{profile_url('steam', steam)}>"
+            line = f"{name}: {line}" if line else f"{name} 계정은 아직 하나도 모름"
+            if out and len(out[-1]) + len(line) < 1500:
+                out[-1] += "\n" + line
+            else:
+                out.append(line)
+        return out
 
     @staticmethod
     def _plain_query(ask, speaker, roster, names, real) -> Query | None:

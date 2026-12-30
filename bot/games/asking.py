@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from bot.er.intent import JEONJEOK
-from bot.games.accounts import _RIOT_ID, _SELF
+from bot.games.accounts import _RIOT_ID, _SELF, game_in
 from bot.names import HANGING, find as find_name, join_titles
 from bot.trigger import is_invocation, strip_invocation
 
@@ -34,6 +34,7 @@ _REAL_NAMED = rf"(?<![가-힣])(?:진짜|본체|우)?\s?윤수{HANGING}"        
 _ABOUT_REAL = re.compile(rf"(?:{_REAL_NAMED}|(?<![가-힣])(?:(?:니|네|너)(?:의|꺼|거|것|껀|건)?|[니네]가\s?쓰는))\s*"
                          r"(?:워프레임|워프|와프|레후레임|롤|발로란트|발로|옵치|오버워치|메이플|배틀\s?태그|라이엇|스팀|이터널\s?리턴|이터리|터널턴|이리)")
 _REAL_RECORD = re.compile(rf"^\s*{_REAL_NAMED}\s*{JEONJEOK}")                 # "윤수씨 전적 보여줘"
+_ACCOUNTS = re.compile(r"(?<![가-힣])(?:게임\s?)?(?:계정|닉네임|닉|아이디)(?:들)?(?:이|은|을|를|도|좀)?\s*(?:(?:다|전부|모두|싹|좀)\s*)*(?:보여|알려|뭐|뭔|가르쳐|조회|확인|찾아|말해)")
 MAX_CHARS = 45
 
 
@@ -45,6 +46,11 @@ class Ask:
     worded: bool        # 전적 or the like was said
     shows: bool         # "보여줘" and the like, not "알려줘"
     spelled: str        # the message with the word 전적 in it
+
+
+def for_accounts(text: str) -> bool:
+    """Are the accounts themselves asked for, without saying of which game ("가람이랑 지우 계정 알려줘", "내 닉 뭐임")?"""
+    return bool(_ACCOUNTS.search(text)) and "#" not in text and not re.search(_ANY_GAME, text) and game_in(text) is None and not _NOT_ASKING.search(text)
 
 
 def about_real(text: str) -> bool:

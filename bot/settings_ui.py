@@ -1,6 +1,9 @@
 """/설정 as components-v2 cards only the caller sees. The home card has two rows, each with its button at the right:
 AI 설정 (one row per switch, the percentages in one form, the red stop button) and 소식 설정 (pause all notices, one row per
-game with its last check, refresh, delete a wrongly posted notice). `ctx` is the bot (news_status, recent_news, delete_news)."""
+game with its last check, refresh, delete a wrongly posted notice), then 등록 현황 (everyone's game accounts) and deleting one of the
+bot's messages. `ctx` is the bot (news_status, recent_news, delete_news, cfg.persona_dir)."""
+import asyncio
+import io
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -9,6 +12,7 @@ import discord
 
 from bot.settings import NEWS_GAMES, apply_changes, is_admin
 from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS, kind_weights
+from tools import account_list
 
 _NUM_RE = re.compile(r"-?\d+")
 Save = Callable[[dict], Awaitable[None]]
@@ -212,7 +216,7 @@ class _AdminView(discord.ui.LayoutView):
 
 
 class SettingsHome(_AdminView):
-    """The first card: AI 설정 and 소식 설정, each with its button at the right."""
+    """The first card: AI 설정, 소식 설정 and 등록 현황, each with its button at the right."""
 
     def __init__(self, settings: dict, save: Save, ctx=None):
         super().__init__(timeout=300)
@@ -228,6 +232,9 @@ class SettingsHome(_AdminView):
         news.callback = self._open(lambda: NewsView(_current(ctx, settings), save, ctx))
         state = "⏸️ 전체 일시정지" if settings.get("news_paused") else "▶️ 작동 중" + (f" · {off}개 꺼짐" if off else "")
         box.add_item(discord.ui.Section(f"**소식 설정**\n-# 패치노트 · 점검 · 쿠폰 알림 — {state}", accessory=news))
+        roster = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
+        roster.callback = _open_roster(settings, save, ctx)
+        box.add_item(discord.ui.Section("**등록 현황**\n-# 누가 어떤 게임에 어떤 계정으로 등록됐는지 · txt로 받기", accessory=roster))
         box.add_item(discord.ui.Separator())
         wipe = discord.ui.Button(label="삭제", emoji="🗑️", style=discord.ButtonStyle.secondary)
         wipe.callback = self._wipe(ctx)
@@ -245,6 +252,74 @@ class SettingsHome(_AdminView):
         async def callback(interaction: discord.Interaction) -> None:
             await interaction.response.edit_message(view=make())
         return callback
+
+
+ROSTER_CHARS = 3000   # on one page (Discord allows 4000 in one message)
+
+
+def roster_pages(people: dict, games: dict, limit: int = ROSTER_CHARS) -> list[list[str]]:
+    """Every game with who is registered and who is not yet, as the blocks of each page. A game too long for one page goes on in the next."""
+    esc = discord.utils.escape_markdown
+    blocks: list[str] = []
+    for label, rows, missing in account_list.sections(people, games):
+        title = f"### {label} · {len(rows)}명"
+        block = title
+        for line in [*(f"**{esc(name)}** {esc(accounts)}" for name, accounts in rows), *([f"-# 아직 없음: {esc(', '.join(missing))}"] if missing else [])]:
+            line = line[:limit // 2]
+            if len(block) + 1 + len(line) > limit:
+                blocks.append(block)
+                block = f"{title} (이어서)"
+            block += "\n" + line
+        blocks.append(block)
+    pages: list[list[str]] = [[]]
+    for block in blocks:
+        if pages[-1] and sum(map(len, pages[-1])) + len(block) > limit:
+            pages.append([])
+        pages[-1].append(block)
+    return pages
+
+
+def _open_roster(settings: dict, save: Save, ctx, page: int = 0):
+    """Reads the files anew every time: somebody may just have been registered."""
+    async def callback(interaction: discord.Interaction) -> None:
+        found = await asyncio.to_thread(account_list.collect, ctx.cfg.persona_dir)
+        await interaction.response.edit_message(view=RosterView(_current(ctx, settings), save, ctx, found, page))
+    return callback
+
+
+class RosterView(_AdminView):
+    """등록 현황: every game with everyone's account, page by page, or all of it as a text file. Only the admin who opened it sees it."""
+
+    def __init__(self, settings: dict, save: Save, ctx, found: tuple[dict, dict], page: int = 0):
+        super().__init__(timeout=300)
+        self._found = found
+        pages = roster_pages(*found)
+        page = max(0, min(page, len(pages) - 1))
+        box = discord.ui.Container(accent_colour=discord.Colour(0x4DABF7))
+        box.add_item(discord.ui.TextDisplay(f"## 등록 현황\n-# 명단 {len(found[0])}명"))
+        for block in pages[page]:
+            box.add_item(discord.ui.Separator())
+            box.add_item(discord.ui.TextDisplay(block))
+        box.add_item(discord.ui.Separator())
+        if len(pages) > 1:
+            prev = discord.ui.Button(label="이전", emoji="◀️", style=discord.ButtonStyle.primary, disabled=page == 0)
+            prev.callback = _open_roster(settings, save, ctx, page - 1)
+            here = discord.ui.Button(label=f"{page + 1} / {len(pages)}", style=discord.ButtonStyle.secondary, disabled=True)
+            nxt = discord.ui.Button(label="다음", emoji="▶️", style=discord.ButtonStyle.primary, disabled=page >= len(pages) - 1)
+            nxt.callback = _open_roster(settings, save, ctx, page + 1)
+            box.add_item(discord.ui.ActionRow(prev, here, nxt))
+        back = discord.ui.Button(label="뒤로", emoji="⬅️", style=discord.ButtonStyle.secondary)
+        back.callback = _go_home(settings, save, ctx)
+        refresh = discord.ui.Button(label="새로고침", emoji="🔄", style=discord.ButtonStyle.secondary)
+        refresh.callback = _open_roster(settings, save, ctx, page)
+        txt = discord.ui.Button(label="txt로 받기", emoji="📄", style=discord.ButtonStyle.success)
+        txt.callback = self._send_text
+        box.add_item(discord.ui.ActionRow(back, refresh, txt))
+        self.add_item(box)
+
+    async def _send_text(self, interaction: discord.Interaction) -> None:
+        said = account_list.text(*self._found).replace("\n", "\r\n").encode("utf-8-sig")   # (so that Notepad reads it right)
+        await interaction.response.send_message(file=discord.File(io.BytesIO(said), filename="등록현황.txt"), ephemeral=True)
 
 
 NEWS_PER_PAGE = 7  # Discord allows 40 components in one message: a game row costs three, so seven rows per page

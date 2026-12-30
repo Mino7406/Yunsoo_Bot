@@ -2,6 +2,8 @@
 import pytest
 
 from bot.games import asking
+from bot.games.accounts import Teaching
+from tests.stage import JIWOO, Stage
 
 KNOWN = {"박가람": 1, "가람": 1, "김지우": 2, "지우": 2}
 NAMES = {1: "박가람", 2: "김지우"}
@@ -48,3 +50,22 @@ def test_who_is_meant():
                                         ("하이 윤수 롤 보여줘", False), ("윤수야 롤 보여줘", False), ("윤수봇 롤 보여줘", False), ("엄윤수 롤 보여줘", False), ("내 롤 보여줘", False)])
 def test_the_bot_and_the_real_one_share_a_name(text, real):
     assert asking.about_real(text) is real
+
+
+def test_accounts_asked_for_without_a_game_are_told_and_nobody_is_called(tmp_path, monkeypatch):
+    stage = Stage(tmp_path, monkeypatch)
+    stage.bot.responder._provider.complete = lambda *a, **kw: '[{"action": "query", "game": "overwatch", "owner": "박가람", "confidence": 0.99}]'
+    stage.bot.accounts.learn(Teaching(JIWOO, "김지우", "riot", "Foo_bar_1#KR1"))
+    stage.bot.accounts.learn(Teaching(JIWOO, "김지우", "steam", "76561190000000001"))
+    link = "스팀 <https://steamcommunity.com/profiles/76561190000000001>"
+    assert stage.turn("윤수봇 박가람 김지우 우윤수 계정 알려줘") == [
+        f"박가람 계정은 아직 하나도 모름\n김지우: 이리 찌우 / 롤·발로 Foo\\_bar\\_1#KR1 / {link}\n우윤수 계정은 아직 하나도 모름"]
+    assert stage.turn("내 계정 다 보여줘")[0].startswith("김지우: 이리 찌우") and stage.turn("지우형 닉 뭐임")[0].startswith("김지우: ")
+    assert not stage.bot._acct_pending
+    assert stage.turn("가람 옵치 계정 알려줘")[0].startswith("<@1> ")                          # the game was said: then he is asked
+
+
+@pytest.mark.parametrize("text", ["가람이 계정 빌려줘", "내 계정 왜 안 알려줌", "계정 정지 당함", "가람 옵치 계정 알려줘", "내 계정은 Foo#KR1 알려줘", "가람이 스팀 아이디 뭐임",
+                                  "가람 전적 보여줘", "닉값 하네", "가람 배틀태그 알려줘"])
+def test_other_talk_about_accounts_is_not_a_list(text):
+    assert not asking.for_accounts(text)

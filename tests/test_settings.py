@@ -194,6 +194,79 @@ def test_parse_message_ref_and_home_has_the_delete_row():
     assert "봇 메시지 삭제" in _texts(asyncio.run(build()))
 
 
+def _roster_bot(folder, friends=2):
+    import json
+    from types import SimpleNamespace
+    people = [{"discord_id": i + 1, "name": f"친구{i:02d}"} for i in range(friends)]
+    (folder / "people.json").write_text(json.dumps(people), encoding="utf-8")
+    (folder / "game_accounts.json").write_text(json.dumps({str(p["discord_id"]): {"name": p["name"], "accounts": {
+        "riot": f"Foo_bar_{p['discord_id']}#KR1", "overwatch": f"Foo#{p['discord_id']:04d}"}} for p in people[:-1]}), encoding="utf-8")
+    return SimpleNamespace(cfg=SimpleNamespace(persona_dir=folder))
+
+
+class _Press:
+    """An admin (or somebody else) pressing a button."""
+
+    def __init__(self, user_id):
+        from types import SimpleNamespace
+        self.user, self.response, self.view, self.sent = SimpleNamespace(id=user_id), self, None, []
+
+    async def edit_message(self, view):
+        self.view = view
+
+    async def send_message(self, content=None, file=None, ephemeral=False):
+        self.sent.append((content, file, ephemeral))
+
+
+def _button(view, label):
+    return next(b for b in view.walk_children() if getattr(b, "label", None) == label)
+
+
+def test_the_roster_lists_every_game_with_who_is_on_file_and_who_is_not(tmp_path):
+    import asyncio
+
+    from bot.settings import ADMIN_IDS
+    from bot.settings_ui import SettingsHome
+
+    async def run():
+        bot, press = _roster_bot(tmp_path), _Press(next(iter(ADMIN_IDS)))
+        home = SettingsHome(dict(DEFAULTS), None, bot)
+        assert "등록 현황" in _texts(home) and home.to_components()
+        row = next(s for s in home.walk_children() if type(s).__name__ == "Section" and "등록 현황" in s.children[0].content)
+        await row.accessory.callback(press)
+        seen = press.view
+        await _button(seen, "txt로 받기").callback(press)
+        await _button(seen, "뒤로").callback(press)
+        return seen, press, await seen.interaction_check(_Press(1))
+    seen, press, stranger = asyncio.run(run())
+    t = _texts(seen)
+    assert seen.to_components() and "명단 2명" in t and "이터널 리턴 · 0명" in t and "롤 · 1명" in t and "발로란트 · 1명" in t
+    assert r"**친구00** Foo\_bar\_1#KR1" in t and "-# 아직 없음: 친구01" in t                    # an account's underscores are no italics
+    (_, file, private), = press.sent
+    said = file.fp.read().decode("utf-8-sig")
+    assert private and file.filename.endswith(".txt") and "[롤] 1명 등록됨\r\n친구00 = Foo_bar_1#KR1" in said
+    assert "봇 메시지 삭제" in _texts(press.view) and not stranger
+
+
+def test_a_long_roster_goes_over_pages_that_fit_and_leaves_nobody_out(tmp_path):
+    import asyncio
+
+    from bot.settings_ui import RosterView, roster_pages
+    from tools.account_list import collect
+
+    async def run():
+        found = collect(_roster_bot(tmp_path, 90).cfg.persona_dir)
+        views = [RosterView(dict(DEFAULTS), None, None, found, page) for page in range(len(roster_pages(*found)))]
+        for v in views:
+            v.to_components()
+        return views
+    views = asyncio.run(run())
+    assert len(views) > 2 and all(v.content_length() <= 4000 and v.total_children_count <= 40 for v in views)
+    everything = "".join(_texts(v) for v in views)
+    assert all(everything.count(f"Foo#{i:04d}") == 1 and everything.count(f"_{i}#KR1") == 2 for i in range(1, 90))
+    assert _button(views[0], "이전").disabled and not _button(views[0], "다음").disabled and _button(views[-1], "다음").disabled
+
+
 def test_stats_switch_in_settings_and_panel():
     import asyncio
 

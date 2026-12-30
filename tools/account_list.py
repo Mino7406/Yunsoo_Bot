@@ -2,15 +2,14 @@
 
     python3 tools/account_list.py [bot folder] [out.txt]
 
-Only reads persona_data. Needs nothing installed, so it also runs from a newer branch than the one the bot is on. Warframe account
-codes are not written out (they are private): only that there is one."""
+/설정 > 등록 현황 shows the same. Only reads persona_data. Needs nothing installed, so it also runs from a newer branch than the one the
+bot is on. Warframe account codes are not written out (they are private): only that there is one."""
 import json
 import sys
 from pathlib import Path
 
-GAMES = (("er", "이터널 리턴"), ("riot", "라이엇 (롤·발로란트 같이)"), ("lol", "롤"), ("valorant", "발로란트"), ("overwatch", "오버워치"), ("maple", "메이플"),
-         ("warframe", "워프레임"), ("steam", "스팀"))
-RIOT = {"lol", "valorant"}                      # one Riot ID covers both
+GAMES = (("er", "이터널 리턴"), ("lol", "롤"), ("valorant", "발로란트"), ("overwatch", "오버워치"), ("maple", "메이플"), ("warframe", "워프레임"), ("steam", "스팀"))
+RIOT = ("lol", "valorant")                      # one Riot ID covers both
 
 
 def read(path: Path, empty):
@@ -30,28 +29,42 @@ def collect(folder: Path) -> tuple[dict[str, str], dict[str, dict[str, list[str]
             games["er"][str(r["discord_id"])] = list(r["nicknames"])
     for pid, entry in read(folder / "game_accounts.json", {}).items():
         people.setdefault(pid, entry.get("name") or pid)
-        for game, account in (entry.get("accounts") or {}).items():
-            games.setdefault("warframe" if game.startswith("warframe") else game, {}).setdefault(pid, []).append(account)
+        accounts = entry.get("accounts") or {}
+        for game, account in accounts.items():
+            of = [g for g in RIOT if g not in accounts] if game == "riot" else ["warframe" if game.startswith("warframe") else game]
+            for g in of:
+                games.setdefault(g, {}).setdefault(pid, []).append(account)
         if entry.get("ids"):
             games["warframe"].setdefault(pid, []).append("(계정 코드 등록됨)")
-    by_name = {name: pid for pid, name in people.items()}
+    by_name: dict[str, str] = {}
+    for pid, name in people.items():
+        if len(name) == 3:                       # friends are also written down by their given name
+            by_name[name[1:]] = "" if name[1:] in by_name else pid
+    by_name |= {name: pid for pid, name in people.items()}
     for ref, names in read(folder / "steam_friends.json", {}).items():
         if names:
-            mine = games["steam"].setdefault(by_name.get(names[0], names[0]), [])
-            mine += [x for x in (ref, f"별명: {', '.join(names[1:])}" if names[1:] else "") if x and x not in mine]
+            pid = next((by_name[n] for n in names if by_name.get(n)), names[0])
+            others = [n for n in names if n != people.get(pid, pid)]
+            mine = games["steam"].setdefault(pid, [])
+            mine += [x for x in (ref, f"별명: {', '.join(others)}" if others else "") if x and x not in mine]
     return people, games
 
 
-def text(people: dict[str, str], games: dict[str, dict[str, list[str]]]) -> str:
-    order = sorted(people, key=lambda pid: people[pid])
-    out = [f"[명단] {len(people)}명", *(people[pid] for pid in order)]
+def sections(people: dict[str, str], games: dict[str, dict[str, list[str]]]) -> list[tuple[str, list[tuple[str, str]], list[str]]]:
+    """For every game: (its name, [(who, the accounts)], who has none on file)."""
+    out = []
     for key, label in GAMES:
         known = games.get(key) or {}
-        out += ["", f"[{label}] {len(known)}명 등록됨"]
-        out += [f"{people.get(pid, pid)} = {', '.join(known[pid])}" for pid in sorted(known, key=lambda p: people.get(p, p))]
-        have = set(known) | (set(games["riot"]) if key in RIOT else set())
-        missing = [people[pid] for pid in order if pid not in have]
-        if missing and key != "riot":
+        rows = sorted((people.get(pid, pid), ", ".join(accounts)) for pid, accounts in known.items())
+        out.append((label, rows, sorted(name for pid, name in people.items() if pid not in known)))
+    return out
+
+
+def text(people: dict[str, str], games: dict[str, dict[str, list[str]]]) -> str:
+    out = [f"[명단] {len(people)}명", *sorted(people.values())]
+    for label, rows, missing in sections(people, games):
+        out += ["", f"[{label}] {len(rows)}명 등록됨", *(f"{name} = {accounts}" for name, accounts in rows)]
+        if missing:
             out.append(f"(아직 없음: {', '.join(missing)})")
     return "\n".join(out) + "\n"
 
