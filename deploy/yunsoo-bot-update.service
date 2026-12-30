@@ -1,0 +1,13 @@
+[Unit]
+Description=Update the Yunsoo bot when GitHub has a new version
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/bin/bash /opt/yunsoo-bot/deploy/update.sh
+TimeoutStartSec=15min
+# what update.sh says is kept in the journal, systemd's three lines a minute are not
+SyslogLevel=notice
+LogLevelMax=notice

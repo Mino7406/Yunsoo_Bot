@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
+from bot import version
 from bot.settings import NEWS_GAMES, apply_changes, is_admin
 from bot.unprompted import KIND_SETTINGS, KIND_WEIGHTS, kind_weights
 from tools import account_list
@@ -222,7 +223,7 @@ class SettingsHome(_AdminView):
         super().__init__(timeout=300)
         paused = bool(settings.get("paused"))
         box = discord.ui.Container(accent_colour=discord.Colour(0xE03131 if paused else 0xF5C518))
-        box.add_item(discord.ui.TextDisplay("## 윤수봇 설정\n" + ("🔴 **중지됨** (모든 기능 정지)" if paused else "🟢 **작동 중**")))
+        box.add_item(discord.ui.TextDisplay("## 윤수봇 설정\n" + ("🔴 **중지됨** (모든 기능 정지)" if paused else "🟢 **작동 중**") + "\n" + version.line()))
         box.add_item(discord.ui.Separator())
         ai = discord.ui.Button(label="열기", emoji="📂", style=discord.ButtonStyle.primary)
         ai.callback = self._open(lambda: SettingsView(_current(ctx, settings), save, ctx))

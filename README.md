@@ -101,7 +101,9 @@ scp -r persona_data yunsoo-vps:/opt/yunsoo-bot/
 ssh yunsoo-vps 'bash -s' < deploy/install.sh
 ```
 
-코드만 바뀌었으면 push 후 마지막 줄만 다시 실행. 로그: `ssh yunsoo-vps 'journalctl -u yunsoo-bot -f'`.
+마지막 줄은 처음 한 번만 실행하면 된다. 그 뒤로는 `main` 에 push 하면 서버가 1분 안에 알아서 받아 봇을 다시 켠다 (`yunsoo-bot-update.timer` → `deploy/update.sh`).
+새 버전이 켜지지 않으면 이전 버전으로 되돌리고, 다음 push 까지 그 버전은 건너뛴다. README 나 테스트만 바뀌면 다시 켜지 않는다. 지금 도는 버전은 `/설정` 첫 화면에 나온다.
+로그: `ssh yunsoo-vps 'journalctl -u yunsoo-bot -f'`, 업데이트 기록은 `journalctl -u yunsoo-bot-update`. 자동 업데이트 끄기: `systemctl disable --now yunsoo-bot-update.timer`.
 `install.sh` 는 카드용 한글 폰트(`fonts-nanum`)도 설치한다 (윈도우는 맑은 고딕).
 서버에서 배운 내용은 서버의 `persona_data/` (`learned.jsonl`, `disliked.json` 등)에 쌓인다 — 로컬에서 `persona_data/` 를 다시 올릴 때 덮어쓰지 않게 주의.
 
