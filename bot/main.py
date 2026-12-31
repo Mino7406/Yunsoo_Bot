@@ -1066,7 +1066,7 @@ class YunsooBot(discord.Client):
 
     async def _history(self, channel, new_ids: frozenset[int] = frozenset(),
                        start_id: int | None = None) -> list[ChatLine]:
-        msgs = [m async for m in channel.history(limit=HISTORY_LIMIT)]
+        msgs = [m async for m in channel.history(limit=HISTORY_LIMIT) if m.id != holdon.word_id()]
         msgs.reverse()
         originals = {m.id: m for m in msgs}
         real_active = self._real_yunsoo_active(channel.id)  # "윤수씨" is for the real one while he is around
@@ -2401,7 +2401,9 @@ class YunsooBot(discord.Client):
             else:
                 outcome = Outcome([], None, False)  # friends talking among themselves: a real person stays out of it
                 log.info("staying out of a conversation between friends")
-            late = session.take_pending()
+            # what was said while he searched ("ㅇㅋ", "멈췄냐") gets a turn of its own, as with a record: writing the answer anew would
+            # throw away what was found and search all over again
+            late = [] if getattr(outcome, "looked_up", False) else session.take_pending()
             if late:
                 # someone kept talking while the reply was being written: answer the latest state once,
                 # instead of sending a stale reply and then a second one right after

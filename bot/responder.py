@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from typing import TYPE_CHECKING
 
+from bot import holdon
 from bot.gameinfo import SOURCE_KINDS, InfoQuestion, source_kind
 from bot.er.charinfo import find_character_names
 from bot.games import analysis, modes, versus
@@ -402,6 +403,7 @@ class Outcome:
     files: list[tuple[str, bytes]] = field(default_factory=list)  # images to post (stat cards)
     sticker: str | None = None      # name of a server sticker to send instead of words
     cards: list[tuple] = field(default_factory=list)  # notice cards to post after the words: (game, kind, title, url, day)
+    looked_up: bool = False         # the web was searched for it, which took a while
 
 
 _STICKER_ONLY_RE = re.compile(r"^\s*(?:\[스티커:[^\]]+\]\s*)+$")
@@ -622,8 +624,9 @@ class Responder:
         return pick[0].msg_id if pick else None
 
     def respond(self, history: list[ChatLine]) -> Outcome:
-        self._drafts = []
+        self._drafts, searches = [], self.stats.get("searched_instead", 0)
         out = self._respond(history)
+        out.looked_up = self.stats.get("searched_instead", 0) > searches
         if self._drafts and out.messages != self._drafts[-1]:      # an awkward answer: was it the model, or what was done to its words?
             log.info("wrote %s, sent %s", " then ".join(map(str, self._drafts)), out.messages or out.sticker or out.reaction or "nothing")
         return out
@@ -891,6 +894,7 @@ class Responder:
         self._searched_for = _search_key(history)  # once per message: a search is the expensive call
         self.stats["searched_instead"] = self.stats.get("searched_instead", 0) + 1
         log.info("did not know: searching the web instead")
+        holdon.begin()
         out = self.answer_game(history, InfoQuestion("other", "", ()), fallback=False)
         return out if out is not None and out.messages else None
 

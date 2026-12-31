@@ -42,7 +42,7 @@ class Channel:
 
         async def delete():
             self.log.append("gone")
-        return SimpleNamespace(edit=edit, delete=delete)
+        return SimpleNamespace(id=1, edit=edit, delete=delete)
 
 
 def look_up(channel, seconds, begins=True):
@@ -116,3 +116,62 @@ def test_a_question_that_is_searched_on_the_web_says_so_too(tmp_path, monkeypatc
     stage.bot.responder.answer_game = lambda *a, **kw: time.sleep(0.15) or Outcome(["하드 스우가 줌"], None, False)
     out = stage.turn("윤수봇 메이플 이번 업뎃 뭐임")
     assert len(out) == 2 and out[0] in holdon.WORDS and out[1] == "하드 스우가 줌", out
+
+
+# ------------------------------------------------------------------------------------ talk that turns out to need the web
+def chats(stage, *replies, search, during=lambda: None):
+    """The bot with its real way of answering: only the model and the web are made up. during: what happens while it searches."""
+    from bot.persona import ExampleIndex
+    from bot.responder import Responder
+    from tests.test_persona import data
+    from tests.test_responder import FakeSearch
+    d = data()
+    d.settings.update(gif_enabled=False, reaction_enabled=False, sticker_enabled=False)
+    model = FakeSearch(*replies, search=search)
+    research = model.research
+
+    def slow(*a, **kw):
+        during()
+        time.sleep(0.15)
+        return research(*a, **kw)
+    model.research = slow
+    stage.bot.responder = Responder(d, ExampleIndex(d.examples), model, rng=random.Random(0))
+    return model
+
+
+def says(text, **over):
+    from bot.llm import LLMReply
+    return LLMReply(True, [text], None, **over)
+
+
+def test_a_search_he_starts_in_the_middle_of_talk_says_so(tmp_path, monkeypatch, quick):
+    from tests.test_responder import looked_up
+    stage = Stage(tmp_path, monkeypatch)
+    model = chats(stage, says("잘 모르겠음", look_up=True), says("ㄴㄴ T1이 이김"), search=looked_up("T1이 우승했다"))
+    out = stage.turn("윤수봇 월드 파이널 제타가 우승한 거 맞지?")
+    assert len(model.search_calls) == 1 and len(out) == 2 and out[0] in holdon.WORDS and out[1].startswith("ㄴㄴ T1이 이김"), out
+
+
+def test_what_is_said_during_a_search_does_not_start_it_over(tmp_path, monkeypatch, quick):
+    from tests.test_responder import looked_up
+    stage = Stage(tmp_path, monkeypatch)
+    model = chats(stage, says("잘 모르겠음", look_up=True), says("ㄴㄴ T1이 이김"), search=looked_up("T1이 우승했다"),
+                  during=lambda: stage.session.on_human_message(stage.channel.say(GARAM, "가람", "멈췄냐"), invoked=False))
+    out = stage.turn("윤수봇 월드 파이널 제타가 우승한 거 맞지?")
+    assert out[-1].startswith("ㄴㄴ T1이 이김") and len(model.search_calls) == 1
+    assert len(stage.session.take_pending()) == 1                 # answered on its own turn, not forgotten
+
+
+def test_the_word_is_nothing_the_bot_has_said(tmp_path, monkeypatch, quick):
+    from bot.responder import Outcome
+    stage, seen = Stage(tmp_path, monkeypatch), []
+
+    def respond(history):
+        if not seen:
+            stage.session.on_human_message(stage.channel.say(GARAM, "가람", "나도 궁금"), invoked=False)
+        seen.append([l.text for l in history])
+        return Outcome(["몰?루"], None, False)
+    stage.bot.responder.respond = respond
+    stage.bot.responder.answer_game = lambda *a, **kw: time.sleep(0.15)             # it finds that nothing was asked: back to talk
+    out = stage.turn("윤수봇 메이플 이번 업뎃 뭐임")
+    assert out[0] in holdon.WORDS and len(seen) == 2 and "나도 궁금" in seen[1] and out[0] not in seen[1]

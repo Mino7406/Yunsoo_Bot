@@ -42,7 +42,7 @@ class Channel:
     async def send(self, text="", **kw):
         said = text or next((f"[{type(v).__name__}]" for k, v in kw.items()), "")
         self.sent.append((text, kw))
-        return SimpleNamespace(id=self.say(BOT, "윤수봇", said), content=text, delete=lambda: asyncio.sleep(0))
+        return SimpleNamespace(id=self.say(BOT, "윤수봇", said), content=text, delete=lambda: asyncio.sleep(0), edit=lambda content: asyncio.sleep(0))
 
     def get_partial_message(self, _):
         return None

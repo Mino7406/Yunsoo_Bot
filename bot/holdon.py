@@ -21,10 +21,15 @@ class Waiting:
     def __init__(self, channel, rng: random.Random):
         self._channel, self._rng = channel, rng
         self._since = time.monotonic()
+        self._loop = asyncio.get_running_loop()
+        self.word_id: int | None = None
         self._answered = asyncio.Event()
         self._task: asyncio.Task | None = None
 
     def begin(self) -> None:
+        self._loop.call_soon_threadsafe(self._start)      # the answer is written in a thread of its own, and may only find out there that it has to search
+
+    def _start(self) -> None:
         if self._task is None and not self._answered.is_set():
             self._task = asyncio.create_task(self._run())
 
@@ -46,6 +51,7 @@ class Waiting:
                 if await self._answered_within(max(0.0, self._since + AFTER_S - time.monotonic())):
                     return
                 word = await self._channel.send(self._rng.choice(WORDS))
+                self.word_id = word.id
                 try:
                     for still in self._rng.sample(STILL, len(STILL)):
                         if await self._answered_within(AGAIN_S):
@@ -75,6 +81,12 @@ def begin() -> None:
     now = _current.get()
     if now is not None:
         now.begin()
+
+
+def word_id() -> int | None:
+    """The message with the word in it, which is nothing the bot has said to anybody: it is about to be gone."""
+    now = _current.get()
+    return now.word_id if now is not None else None
 
 
 async def over() -> None:
