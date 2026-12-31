@@ -5,7 +5,7 @@ import pytest
 
 from bot.er.news import NewsError
 from bot.er.patchnote import PatchRequest
-from bot.games.ask import context_adapter, detect_game_request
+from bot.games.ask import context_adapter, detect_changes, detect_game_request
 from bot.games.common import FeedWatcher, PatchEntry, html_lines, pick_patch, riot_patch_entries, until_text
 from bot.games.others import MapleStory, Overwatch, Warframe
 from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
@@ -63,6 +63,33 @@ def test_warframe_live_questions():
     assert ask("바로 언제와", context=WF).topics == ["baro"]
     assert ask("롤 바로 언제 와") is None                         # not Warframe
     assert ask("워프 균열 ㅅㅂ") is None                           # no question
+
+
+def changes(text, context=None):
+    r = detect_changes(text, ADAPTERS, context=context, today=TODAY)
+    return r and (r.kind, r.adapter.key)
+
+
+@pytest.mark.parametrize("text,key", [
+    ("오버워치 최신 패치에서 제일 크게 너프된 영웅 누구임?", "overwatch"),          # the one that was answered "그건 확실하게 모르겠음"
+    ("롤 이번 패치 뭐 바뀜", "lol"), ("발로 이번에 누가 상향됨?", "valorant"), ("옵치 지난 패치 때 버프된 애 알려줘", "overwatch"),
+    ("워프레임 최근 업데이트에서 추가된 거 뭐임", "warframe"), ("롤 26.21 패치에서 뭐가 하향됐어?", "lol")])
+def test_what_a_patch_changed_is_asked_of_the_patch_note(text, key):
+    assert ask(text) is None and changes(text) == ("changes", key)
+
+
+@pytest.mark.parametrize("text", [
+    "롤 다음 패치에서 누가 너프될까?", "오버워치 패치 언제 나옴?", "롤 패치 예정된 거 뭐 바뀜?",      # not in any note yet
+    "오버워치 업데이트 받는 중", "롤 이번 패치 너프 개에바네", "롤 패치하고 겜하자", "옵치 누구 너프해야됨?",   # nothing is asked of a note
+    "포켓몬 이번 패치 뭐 바뀜?", "이번 패치 뭐 바뀜?"])                                          # another game, or none
+def test_what_is_no_question_about_a_past_patch(text):
+    assert changes(text) is None
+
+
+def test_the_game_of_a_patch_question_may_come_from_the_chat():
+    assert changes("이번 패치 누가 너프됨?", context=OW) == ("changes", "overwatch")
+    assert changes("포켓몬 이번 패치 뭐 바뀜?", context=OW) is None                             # the chat's game, but another one is named
+    assert detect_changes("롤 지난 패치 뭐 바뀜?", ADAPTERS, today=TODAY).patch.previous
 
 
 def test_context_comes_from_the_latest_mention():

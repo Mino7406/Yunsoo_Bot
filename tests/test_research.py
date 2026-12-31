@@ -9,7 +9,7 @@ import pytest
 from bot.gameinfo import detect_info_question, source_kind
 from bot.llm import Finding, LLMRateLimited, LLMReply, LLMUnavailable, Research
 from bot.persona import ChatLine
-from bot.responder import NOT_ASKED, unbacked
+from bot.responder import NOT_ASKED, SOURCE_HEAD, unbacked
 from tests.test_llm_claude import api_error, provider
 from tests.test_responder import FakeSearch, responder
 
@@ -223,3 +223,16 @@ def test_a_warframe_answer_keeps_its_fourth_line_all_the_way_from_the_model():
     text = '{"reply": true, "messages": ["하나", "둘", "셋", "넷", "다섯"], "gif": ""}'
     p, _ = provider(SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)]))
     assert p.generate("sys", "q").messages == ["하나", "둘", "셋", "넷"]
+
+
+# --- what a patch changed: the note itself is at hand ---------------------------------------------------------------------------
+NOTE = Finding("오버워치 패치 노트 - 2026년 12월 19일\n위도우메이커\n기본 생명력이 200에서 175로 감소했습니다.", "https://overwatch.nexon.com/news/patchnotes/893",
+               "오버워치 패치 노트", "", date(2026, 12, 19))
+
+
+def test_a_patch_note_at_hand_is_answered_from_without_a_search():
+    text = "오버워치 최신 패치에서 제일 크게 너프된 영웅 누구임?"
+    p = FakeSearch(LLMReply(True, ["위도우 체력 200에서 175로 깎인 게 제일 아파 보임"], None), search=AssertionError("searched"))
+    out = responder(p).answer_game(asks(text), detect_info_question(text), given=[NOTE])
+    assert out.messages == [f"위도우 체력 200에서 175로 깎인 게 제일 아파 보임{SOURCE_HEAD}<{NOTE.url}>"]
+    assert "견줘" in p.systems[0] and "재사용 대기시간" in p.systems[0]                     # nobody writes "제일 크게" into a note: it is weighed up

@@ -275,6 +275,16 @@ def _usable(findings: list[Finding], question: str) -> list[Finding]:
     return sorted(findings, key=lambda f: SOURCE_KINDS.index(source_kind(f.url)))[:MAX_FINDINGS]
 
 
+NOTE_READER = (
+    "\n\n[패치노트에서 답하기] — 이번 [확인된 사실]은 공식 패치노트 본문 그대로다\n"
+    "- '제일 크게 너프된', '누가 이득 봄'처럼 본문에 답이 적혀 있지 않은 건 적힌 변화들을 서로 견줘서 네가 골라라. 바뀐 항목이 많고 폭이 큰 쪽이다. "
+    "고른 건 네 판단이니 '~가 제일 아파 보임'처럼 말하고, 근거 하나는 적힌 숫자 그대로 붙여라 ('200에서 175로'). 퍼센트나 차이를 새로 계산하지 마라.\n"
+    "- 줄었다고 다 너프가 아니다. 재사용 대기시간·자원 소모·비용·준비 시간은 늘어야 너프고 줄면 버프다.\n"
+    "- 한 모드에만 적용되는 변경(5대5, 6대6, 칼바람, 아레나 등)은 어느 모드 얘기인지 같이 말해라.\n"
+    "- 패치가 여러 개면 물은 것에 맞는 가장 최근 것을 쓰고 며칠 패치인지 말해라. 버그 수정뿐이면 그렇다고 하고 그 앞 패치에서 답해라."
+)
+
+
 def _finding_line(f: Finding) -> str:
     if not f.url:
         return f"- {f.text}"
@@ -802,21 +812,22 @@ class Responder:
         out = self.answer_game(history, InfoQuestion("other", "", ()), fallback=False)
         return out if out is not None and out.messages else None
 
-    def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True) -> Outcome | None:
+    def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True, given: list[Finding] | None = None) -> Outcome | None:
         """Factual question, in two steps so 윤수's voice cannot bend the facts: a plain search that keeps only what a page is cited for,
         then the answer told from those findings alone, with the link it came from. Falls back to chat (or, with fallback=False,
-        returns None so the caller can decide). None as well when the model sees that nothing was asked."""
-        if getattr(self._provider, "research", None) is None:
+        returns None so the caller can decide). None as well when the model sees that nothing was asked.
+        given: the official patch note the question is about, already at hand: nothing is searched then."""
+        if given is None and getattr(self._provider, "research", None) is None:
             return self.respond(history) if fallback else None
         question = retrieval_query(history)
         try:
-            findings, unknown = self._look_up(history, q, question)
+            findings, unknown = (given, []) if given else self._look_up(history, q, question)
             if findings is None:
                 log.info("no question after all")
                 return None
             if q.game == "warframe" and _OWN_RECORD_RE.search(question):
                 findings.append(OWN_RECORD)
-            messages = self._voice_findings(history, q, question, findings, unknown) if findings else []
+            messages = self._voice_findings(history, q, question, findings, unknown, NOTE_READER if given else "") if findings else []
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)
@@ -865,7 +876,8 @@ class Responder:
                 return findings, unknown
         return [], unknown
 
-    def _voice_findings(self, history: list[ChatLine], q: InfoQuestion, question: str, findings: list[Finding], unknown: list[str]) -> list[str]:
+    def _voice_findings(self, history: list[ChatLine], q: InfoQuestion, question: str, findings: list[Finding], unknown: list[str],
+                        more: str = "") -> list[str]:
         """The findings told by 윤수. A line with a number or an "only there" that no finding gives is redone once, then left out."""
         head = (
             "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 정보를 물었고, 답에 쓸 사실은 [확인된 사실]에 다 있다. "
@@ -892,6 +904,7 @@ class Responder:
             head += WARFRAME_EXPERT
         elif q.game != "other":
             head += GAME_EXPERT  # a named game: answered like someone who knows it, with exact names and numbers
+        head += more
         known = getattr(self, "_accounts", None)
         if known:
             head += "\n\n" + ACCOUNTS_HEAD + "\n".join(f"- {a}" for a in known)

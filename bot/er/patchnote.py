@@ -180,6 +180,13 @@ class PatchNotes:
         exact = patch_day(best) == target
         return self._result(best, exact, posts)
 
+    def newest(self) -> list[Post]:
+        """The first page of patch notes and hotfixes, newest first."""
+        return self._candidates(PatchRequest(hotfix=True), None)
+
+    def text(self, post_id: int) -> str:
+        return self._news.text(post_id)
+
     def recent(self, n: int = 2) -> list[tuple[Post, str]]:
         """The text of the newest `n` regular patch notes (cached by the news client), newest first."""
         out = []

@@ -1,10 +1,11 @@
 """main.py's wiring of the other games and of account linking, with fake data (no network)."""
 import asyncio
 import random
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import bot.main as main
+from bot.er.news import Post
 from bot.er.patchnote import PatchRequest
 from bot.games.accounts import GameAccounts
 from bot.games.ask import GameRequest
@@ -115,6 +116,68 @@ def test_hero_request_gets_facts_and_patch_lines_for_the_commentary(tmp_path):
     out = asyncio.run(bot._answer_game_request([], GameRequest("hero", FakeAdapter(), names=["케일"])))
     assert out.messages == ["케일 쎔"] and seen["subject"] == "롤 챔피언"
     assert "기본 체력 670" in seen["facts"][0] and "재사용 대기시간: 12초 ⇒ 10초" in seen["facts"][0]   # numbers and the patch line
+
+
+class Asked:
+    """The responder: what an answer about a patch is given, and whether the web is searched."""
+    def __init__(self):
+        self.calls = []
+
+    def answer_game(self, history, question, given=None):
+        self.calls.append((question, given))
+        return Outcome(["케일 버프"], None, False)
+
+
+def changes(tmp_path, adapter, **asked):
+    bot = make_bot(tmp_path)
+    bot.responder = Asked()
+    out = asyncio.run(bot._answer_game_request([], GameRequest("changes", adapter, patch=PatchRequest(**asked))))
+    assert out.messages == ["케일 버프"]
+    return bot.responder.calls
+
+
+def test_what_changed_is_answered_from_the_whole_note(tmp_path):
+    (question, given), = changes(tmp_path, FakeAdapter())
+    assert question.game == "lol" and [(f.url, f.day) for f in given] == [("https://x/2", date(2026, 11, 4)), ("https://x/1", date(2026, 10, 21))]
+    assert given[0].text == "26.22 패치 노트\n케일\n재사용 대기시간: 12초 ⇒ 10초"          # a short one: the note before it comes along
+    (_, given), = changes(tmp_path, FakeAdapter(), previous=True)
+    assert [f.url for f in given] == ["https://x/1"]                                        # one was asked for by name: only that one
+
+
+def test_a_long_note_comes_alone_and_says_where_it_was_cut(tmp_path):
+    class Long(FakeAdapter):
+        def patch_text(self, entry):
+            return ["케일의 체력이 670에서 650으로 감소했습니다."] * 5000
+    (_, given), = changes(tmp_path, Long())
+    assert len(given) == 1 and len(given[0].text) < 41_000 and given[0].text.endswith("(뒤는 너무 길어서 잘림)")
+
+
+def test_a_note_that_cannot_be_read_is_looked_up_on_the_web(tmp_path):
+    class Pictures(FakeAdapter):                # MapleStory's notes are pictures, ZZZ's pages are drawn by scripts
+        def patch_text(self, entry):
+            return []
+
+    class Broken(FakeAdapter):
+        def patches(self):
+            raise main.NewsError("down")
+    for adapter, asked in ((Pictures(), {}), (Broken(), {}), (FakeAdapter(), {"day": date(2026, 9, 1)})):   # ... and no note of that day
+        (question, given), = changes(tmp_path, adapter, **asked)
+        assert question.game == "lol" and question.domains and not given
+
+
+def test_eternal_return_is_asked_the_same_way(tmp_path):
+    bot = make_bot(tmp_path)
+    post = Post(7, "2026.11.05 - 13.1 패치노트", "", datetime(2026, 11, 5, 5, tzinfo=timezone.utc), "patchnote", "https://er/7")
+    news = SimpleNamespace(posts=lambda kind, page: [post] if page == 1 else [], text=lambda i: "레니\n공격력 30 -> 28")
+    bot.patchnotes = main.PatchNotes(news)
+    bot.game_adapters = [FakeAdapter()]
+    req = bot._game_request([line("이리 이번 패치 누가 너프됨?")], 5)
+    assert (req.kind, req.adapter.key) == ("changes", "eternal_return")
+    bot.responder = Asked()
+    asyncio.run(bot._answer_game_request([], req))
+    (question, given), = bot.responder.calls
+    assert question.game == "eternal_return" and "공격력 30 -> 28" in given[0].text and given[0].url == "https://er/7"
+    assert bot._game_request([line("롤 이번 패치 누가 너프됨?")], 5).adapter.key == "lol"
 
 
 def test_a_failing_source_is_a_shrug_not_a_crash(tmp_path):

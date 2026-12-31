@@ -6,6 +6,7 @@ import re
 from datetime import date, datetime, timezone
 
 from bot.er.news import KST
+from bot.er.patchnote import patch_day
 from bot.games.common import Cache, PatchEntry, html_lines, http_text, kst_text, until_text
 
 HOUR = 3600
@@ -101,6 +102,21 @@ class Overwatch:
 
     def facts(self, name: str) -> str:
         return f"[{name}]\n(공식 영웅 정보 자료는 없고, 아래 패치노트 변경 내용만 근거다)"
+
+
+# ----------------------------------------------------------------------------------------------------------- Eternal Return
+class EternalReturn:
+    """Eternal Return's patch notes in the shape of the other games', to answer what a patch changed."""
+    key = "eternal_return"
+
+    def __init__(self, notes):
+        self._notes = notes
+
+    def patches(self) -> list[PatchEntry]:
+        return [PatchEntry(str(p.id), p.title, p.url, patch_day(p)) for p in self._notes.newest()]
+
+    def patch_text(self, entry: PatchEntry) -> list[str]:
+        return self._notes.text(int(entry.key)).splitlines()
 
 
 # ---------------------------------------------------------------------------------------------------------------- Warframe

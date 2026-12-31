@@ -7,7 +7,7 @@ from datetime import date, datetime
 from bot.er.charinfo import _ASKING, _PLAYER_STATS, find_character_names
 from bot.er.news import KST
 from bot.er.patchnote import _PATCH_RE, PatchRequest, parse_patch_request
-from bot.gameinfo import GAMES, _mentions
+from bot.gameinfo import GAMES, _mentions, asks
 from bot.games.others import WORLD_TOPICS
 
 _WORLD_ASK = re.compile(r"뭐|뭔|언제|어디|지금|알려|보여|있[음나어냐]|몇|어때|떴|열려|와\b|옴\b|오냐|가냐|가야|해야|돌[까아려]|종류|뭐야|뭐임")
@@ -17,7 +17,7 @@ _AMBIGUOUS = {"메이", "에코", "파라", "아나", "한조", "리퍼", "겐�
 
 @dataclass
 class GameRequest:
-    kind: str                      # "patch" / "hero" / "world"
+    kind: str                      # "patch" / "changes" / "hero" / "world"
     adapter: object
     patch: PatchRequest | None = None
     names: list[str] | None = None
@@ -40,6 +40,24 @@ def context_adapter(lines: list[str], adapters) -> object | None:
         if found is not None:
             return found
     return None
+
+
+_BALANCE = r"너프|버프|상향|하향"
+_CHANGED_RE = re.compile(rf"(?:패치|업뎃|업데이트).*(?:{_BALANCE}|조정|변경|변화|바뀌|바뀐|바뀜|바꼈|바꼇|바꼐|달라[진졌]|추가|삭제|리메이크|리워크)"
+                         rf"|(?:이번|최근|최신).*(?:{_BALANCE})")
+_AHEAD_RE = re.compile(r"다음|담\s?패치|예정|언제|[될할]까|하려나|되려나|나중|앞으로|해야")    # in no patch note yet
+
+
+def detect_changes(text: str, adapters, context=None, today: date | None = None) -> GameRequest | None:
+    """"최신 패치에서 누가 너프됨?": what a patch changed, which its note says. (Asking for the note itself is a "patch" request.)"""
+    if not _CHANGED_RE.search(text) or _AHEAD_RE.search(text) or not asks(text):
+        return None
+    adapter = game_in(text, adapters)
+    if adapter is None and not any(_mentions(text, k) for g in GAMES.values() for k in g.keywords):
+        adapter = context
+    if adapter is None:
+        return None
+    return GameRequest("changes", adapter, patch=parse_patch_request(text, today or datetime.now(KST).date()))
 
 
 def detect_game_request(text: str, adapters, context=None, today: date | None = None) -> GameRequest | None:

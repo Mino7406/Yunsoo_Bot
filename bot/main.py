@@ -54,17 +54,17 @@ from bot.games import (accounts as accounts_mod, analysis, asking, cards, gamepr
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, profile_url, _people_in as people_in
 from bot.names import find as find_name, guest_id, join_titles, newcomer
-from bot.games.ask import GameRequest, context_adapter, detect_game_request, game_in
+from bot.games.ask import GameRequest, context_adapter, detect_changes, detect_game_request, game_in
 from bot import factlearn
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
 from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
 from bot.er.trends import GALLERIES, TrendWatcher
-from bot.games.common import FeedWatcher, http_text, pick_patch
+from bot.games.common import FeedWatcher, http_text, note_findings, pick_patch
 from bot.games import card as card_mod
 from bot.games.card import coupon_card, notice_card
 from bot.games.notices import PATCH, CyphersFeed, DnfFeed, EndfieldFeed, EternalReturnFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, WutheringFeed, ZenlessFeed
-from bot.games.others import MapleStory, Overwatch, Warframe
+from bot.games.others import EternalReturn, MapleStory, Overwatch, Warframe
 from bot.games.riot import LeagueOfLegends, Valorant, hero_mentions
 from bot.er.intent import _GAME_RE as _GAME_WORD_RE, ErPlayer, ErPlayers, ErRequest, detect_er_request
 from bot.er.register import NicknameRegistrar, is_denial, parse_nickname_answer, parse_nickname_teaching
@@ -1559,15 +1559,35 @@ class YunsooBot(discord.Client):
             return None
         start = next((i for i in range(len(history) - 1, -1, -1) if history[i].session_start), 0)
         history = history[start:]
-        context = context_adapter([l.text for l in history if not l.new and l.kind != "bot"][-8:], self.game_adapters)
+        before = [l.text for l in history if not l.new and l.kind != "bot"][-8:]
+        context = context_adapter(before, self.game_adapters)
         for line in reversed([l for l in history if l.new and l.kind != "bot"]):
             req = detect_game_request(self._also_patch(history, line.text), self.game_adapters, context=context)
+            if req is None:
+                noted = [*self.game_adapters, *([EternalReturn(self.patchnotes)] if self.patchnotes is not None else [])]
+                req = detect_changes(line.text, noted, context=context_adapter(before, noted))
             if req is not None:
                 return req
         return None
 
+    async def _what_changed(self, history: list[ChatLine], req: GameRequest) -> Outcome:
+        """"최신 패치에서 누가 너프됨": told from the official note itself, and from the web only when there is no note to read."""
+        key = req.adapter.key
+        try:
+            given = await asyncio.to_thread(note_findings, req.adapter, req.patch, datetime.now(KST).date())
+        except Exception as e:
+            log.warning("patch note of %s not readable: %s", key, e)
+            given = []
+        log.info("what changed in %s: %s", key, [f.title for f in given] or "no note to read, searching")
+        question = InfoQuestion(key, GAMES[key].name, GAMES[key].domains)
+        out = await asyncio.to_thread(lambda: self.responder.answer_game(history, question, given=given or None))
+        return out if out is not None else await asyncio.to_thread(self.responder.respond, history)
+
     async def _answer_game_request(self, history: list[ChatLine], req: GameRequest) -> Outcome:
         adapter = req.adapter
+        if req.kind == "changes":
+            holdon.begin()
+            return await self._what_changed(history, req)
         try:
             if req.kind == "patch":
                 entries = await asyncio.to_thread(adapter.patches)

@@ -15,6 +15,7 @@ from pathlib import Path
 from bot.er.charinfo import patch_lines
 from bot.er.news import KST, NewsError
 from bot.er.patchnote import PatchRequest
+from bot.llm import Finding
 
 TIMEOUT_S = 20
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
@@ -194,6 +195,30 @@ def pick_patch(entries: list[PatchEntry], req: PatchRequest, today: date) -> tup
     if req.previous and len(entries) > 1:
         return entries[1], True
     return entries[0], True
+
+
+MIN_NOTE_CHARS = 2_000     # "the newest patch" that is but a few bug fixes: what was asked about is as likely in the one before
+MAX_NOTE_CHARS = 40_000
+
+
+def note_findings(adapter, req: PatchRequest, today: date) -> list[Finding]:
+    """The official note a question is about, whole, as what an answer may rest on; [] when there is none to read (pictures only, or
+    nothing of the day asked for)."""
+    entries = adapter.patches()
+    entry, exact = pick_patch(entries, req, today)
+    if not exact:
+        return []
+    newest = req == PatchRequest(hotfix=req.hotfix)
+    out: list[Finding] = []
+    for e in entries[entries.index(entry):]:
+        part = e.day is not None and e.day == entry.day           # "13.0 패치노트 Part.2" is the same patch
+        if not part and not (newest and len(out) < 3 and sum(len(f.text) for f in out) < MIN_NOTE_CHARS):
+            break
+        body = "\n".join(adapter.patch_text(e)).strip()
+        if body:
+            text = f"{e.title}\n{body}"
+            out.append(Finding(text if len(text) <= MAX_NOTE_CHARS else text[:MAX_NOTE_CHARS] + "\n(뒤는 너무 길어서 잘림)", e.url, e.title, "", e.day))
+    return out
 
 
 def mentions(lines: list[str], name: str, all_names: set[str]) -> list[str]:
