@@ -21,7 +21,7 @@ import discord
 from discord import app_commands
 
 from bot.learning import FactStore, LearnedStore, reaction_kind
-from bot.llm import make_provider
+from bot.llm import RESEARCH, make_provider
 from bot import persona as persona_mod
 from bot.persona import ChatLine, ExampleIndex, PersonaData, build_reaction_book, demeans_bot, house_style, line_called
 from bot.responder import Outcome, Responder, is_bare_invocation
@@ -608,7 +608,7 @@ class YunsooBot(discord.Client):
         if not cands:
             self.learned_memes.merge([], set())
             return
-        raw = complete(MEME_SYSTEM, meme_prompt(cands), 1500)
+        raw = complete(MEME_SYSTEM, meme_prompt(cands), 1500, tier=RESEARCH)      # a small model guesses wrong meanings
         if not raw.strip():
             log.warning("meme learning: the model gave no text; trying again later")
             return
@@ -803,8 +803,9 @@ class YunsooBot(discord.Client):
             log.exception("could not set status")
 
     async def on_ready(self) -> None:
-        log.info("logged in as %s; places %s; model %s/%s%s", self.user, sorted(self.cfg.bot_channel_ids),
-                 self.cfg.llm_provider, self.cfg.llm_model, " (PAUSED)" if self.paused else "")
+        log.info("logged in as %s; places %s; %s: chat %s, research %s, small jobs %s%s", self.user, sorted(self.cfg.bot_channel_ids),
+                 self.cfg.llm_provider, self.cfg.llm_model, self.cfg.llm_research_model, self.cfg.llm_small_model,
+                 " (PAUSED)" if self.paused else "")
         await self._apply_pause()
         await self._load_stickers()
         if self.er_service is not None and not self._synced:

@@ -99,3 +99,25 @@ def test_a_reply_that_asks_what_it_means_is_not_kept():
                       {"phrase": "념글", "meaning": "추천 많이 받은 글", "reply": "'ㅇㅇ 념글 갔네'로 짧게 받는다"},
                       {"phrase": "꿀잼각", "meaning": "재밌을 각", "reply": "그게 뭐임?"}], ensure_ascii=False)
     assert [m["phrase"] for m in parse_memes(raw, cands)] == ["념글"]
+
+
+def test_what_a_meme_means_is_asked_of_the_research_model(tmp_path):
+    from types import SimpleNamespace
+
+    from bot.llm import RESEARCH
+    from bot.main import YunsooBot
+    asked = []
+
+    def complete(system, prompt, max_tokens, tier=None):
+        asked.append(tier)
+        return json.dumps([{"phrase": "말랑말랑", "meaning": "이리 수아 모델링 물리 드립", "reply": "ㅋㅋ 짧게 받는다"}], ensure_ascii=False)
+
+    rows = [row(1, "수아 말랑말랑 하다 진짜"), row(2, "리오 말랑말랑 보고감"), row(3, "말랑말랑 소식 또")]
+    gallery = SimpleNamespace(rows=lambda recommended=False: [] if recommended else rows)
+    bot = SimpleNamespace(responder=SimpleNamespace(_provider=SimpleNamespace(complete=complete)), charinfo=None, game_adapters=[],
+                          trend_watchers={"bser": SimpleNamespace(_gallery=gallery)}, learned_memes=LearnedMemes(tmp_path / "memes.json"))
+    try:
+        YunsooBot._learn_memes(bot)
+    finally:
+        memes_mod.set_learned([])
+    assert asked == [RESEARCH] and [m.name for m in bot.learned_memes.as_memes()] == ["말랑말랑"]

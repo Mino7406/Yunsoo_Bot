@@ -1,6 +1,6 @@
 import random
 
-from bot.llm import Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Research
+from bot.llm import CHAT, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Research
 from bot.persona import ChatLine, ExampleIndex
 from bot.responder import QUOTA_MESSAGE, UNSURE, Responder
 from tests.test_persona import data
@@ -12,9 +12,11 @@ class Fake:
     def __init__(self, *results):
         self.results = list(results)
         self.prompts = []
+        self.tiers = []
 
-    def generate(self, system, prompt):
+    def generate(self, system, prompt, tier=CHAT):
         self.prompts.append(prompt)
+        self.tiers.append(tier)
         r = self.results.pop(0)
         if isinstance(r, Exception):
             raise r
@@ -30,6 +32,12 @@ def responder(provider, gif_probability=0.15, gif_enabled=True):
 def test_reply_messages_passed_through():
     out = responder(Fake(LLMReply(True, ["왜 날 부름"], None))).respond(HIST)
     assert out.messages == ["왜 날 부름"] and out.gif is None and not out.end_session
+
+
+def test_what_the_friends_read_is_written_by_the_chat_model():
+    p = Fake(LLMReply(True, ["왜 날 부름"], None))
+    responder(p).respond(HIST)
+    assert p.tiers == [CHAT]
 
 
 def test_blocked_once_retries():

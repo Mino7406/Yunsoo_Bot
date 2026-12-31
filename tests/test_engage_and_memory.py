@@ -3,7 +3,7 @@ import random
 
 from bot.engage import addressed, bot_just_spoke, should_answer
 from bot.learning import FactStore, looks_like_correction
-from bot.llm import LLMReply
+from bot.llm import SMALL, LLMReply
 from bot.persona import ChatLine, ExampleIndex, interjection_turn, is_interjection
 from bot.responder import Responder, is_echo_question
 from tests.test_persona import data
@@ -66,6 +66,7 @@ def test_the_fact_is_pulled_out_of_the_chat_and_kept(tmp_path):
     fact = r.extract_fact(h)
     assert fact == "우윤수는 오버워치에서 솔져만 함"
     assert "정정" in r._provider.prompts[0] and "솔져만하잖아" in r._provider.prompts[0]
+    assert r._provider.tiers == [SMALL]
     store = FactStore(tmp_path / "facts.json")
     assert store.add(fact) and store.facts == [fact]
     again = FactStore(tmp_path / "facts.json")

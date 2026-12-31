@@ -80,7 +80,10 @@ python -m bot.main
 | 이름 | 설명 |
 |---|---|
 | `DISCORD_TOKEN` | 봇 토큰 |
-| `LLM_PROVIDER` | `claude`(기본 모델 `claude-haiku-5-5`) 또는 `gemini`, `LLM_MODEL` 로 모델 지정 |
+| `LLM_PROVIDER` | `claude`(기본) 또는 `gemini`. `gemini` 는 모든 작업을 `LLM_MODEL` 하나로 한다 |
+| `LLM_MODEL` | 친구들이 읽는 말: 대화 답변, 전적 평가, 검색 결과 전달 (기본 `claude-opus-5-6`) |
+| `LLM_RESEARCH_MODEL` | 정보 질문 웹 검색, 밈 뜻풀이 (기본 `claude-sonnet-5-6`) |
+| `LLM_SMALL_MODEL` | 뒤에서 하는 일: 대화 기억, 친구 정보 학습, 전적 질문 해석, 사진 설명, 이모지 반응 (기본 `claude-haiku-5-5`) |
 | `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | 선택한 제공자의 키 |
 | `BOT_CHANNEL_ID` | 봇이 동작할 채널 또는 서버 ID (쉼표로 여러 개) |
 | `NEWS_CHANNEL_ID` | 소식 자동 공지(패치노트·점검·쿠폰)가 올라올 채널 ID (쉼표로 여러 개, 기본 1570271993004032020) |

@@ -1,7 +1,7 @@
 import random
 from datetime import datetime
 
-from bot.llm import LLMReply, LLMUnavailable
+from bot.llm import SMALL, LLMReply, LLMUnavailable
 from bot.persona import ChatLine, ExampleIndex
 from bot.responder import Responder
 from bot.session import ChannelSession
@@ -224,6 +224,7 @@ def test_ambient_reaction_only_returns_an_emoji_the_bot_may_use():
         return r
     p = Fake(LLMReply(False, [], None, 1, "💀"))
     assert rep(p).ambient_reaction(hist) == "💀" and AMBIENT_REACTION_ASK in p.prompts[0]
+    assert p.tiers == [SMALL]                                                               # one emoji: no job for the chat model
     assert rep(Fake(LLMReply(False, [], None, 1, "🍆"))).ambient_reaction(hist) is None     # not one of his
     assert rep(Fake(LLMReply(False, [], None, 1, None))).ambient_reaction(hist) is None     # nothing worth it
     assert rep(Fake(LLMUnavailable("x"))).ambient_reaction(hist) is None

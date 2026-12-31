@@ -14,6 +14,9 @@ MAX_MESSAGES = 4          # what an answer may need at most (Warframe builds); o
 # Marks where the part of a system prompt that never changes between calls ends. Claude caches everything before it
 # (a cache read costs a tenth of normal input), Gemini just ignores the mark.
 CACHE_BREAK = "\n\n<<<CACHE_BREAK>>>\n\n"
+# The kinds of job, each with a model of its own (config.py): what the friends read, what has to be looked up and got right, and the
+# small jobs behind the scenes (summing up, sorting, captions). Gemini does all of them with one model.
+CHAT, RESEARCH, SMALL = "chat", "research", "small"
 _BLOCK_FINISH = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"}
 
 
@@ -113,13 +116,14 @@ class LLMUnavailable(Exception):
 SERVER_RETRY_DELAYS = (2.0, 5.0)
 MAX_SEARCHES = 4          # per question: enough to look a name up and check it on a second page
 MAX_RESUMES = 2
+THINKING_ROOM = 2000      # what the model thinks counts toward max_tokens: this much on top of what the answer itself may need
 RESEARCH_TIMEOUT_S = 60   # several searches in one call take longer than a chat reply
 CAPTION_PROMPT = ("디스코드 단톡방에 올라온 이미지(사진·짤·스티커·이모지)다. 뭐가 보이는지, 무슨 밈·분위기인지, "
                   "글자가 있으면 그 글자까지 한국어 한 줄(40자 이내)로만 설명해라. 설명만 출력.")
 
 
 class Provider(Protocol):
-    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply: ...
+    def generate(self, system: str, prompt: str, images: list[str] | None = None, tier: str = CHAT) -> LLMReply: ...
 
 
 def parse_reply(raw: str | None) -> LLMReply:
@@ -174,7 +178,7 @@ class GeminiProvider:
             required=["reply", "messages"],
         )
 
-    def complete(self, system: str, prompt: str, max_tokens: int = 1500) -> str:
+    def complete(self, system: str, prompt: str, max_tokens: int = 1500, tier: str = SMALL) -> str:
         """Free-form text (no chat JSON schema): used for jobs like summing up what the galleries are saying."""
         from google.genai import errors
 
@@ -186,7 +190,7 @@ class GeminiProvider:
         except errors.ServerError as e:
             raise LLMUnavailable(str(e)) from e
 
-    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
+    def generate(self, system: str, prompt: str, images: list[str] | None = None, tier: str = CHAT) -> LLMReply:
         from google.genai import errors  # images are not sent to Gemini
 
         config = self._types.GenerateContentConfig(
@@ -217,7 +221,8 @@ class GeminiProvider:
 
 
 class ClaudeProvider:
-    """Anthropic Messages API. Structured JSON output, low effort (short chat replies)."""
+    """Anthropic Messages API. Structured JSON output, low effort (short chat replies). Each kind of job has its model (CHAT, RESEARCH,
+    SMALL). Thinking is never switched off: Opus and Sonnet 5.6 refuse such a call."""
 
     SCHEMA = {
         "type": "object",
@@ -236,10 +241,10 @@ class ClaudeProvider:
         "additionalProperties": False,
     }
 
-    def __init__(self, api_key: str, model: str, client=None):
+    def __init__(self, api_key: str, model: str, client=None, research_model: str = "", small_model: str = ""):
         import anthropic
 
-        self._model = model
+        self._models = {CHAT: model, RESEARCH: research_model or model, SMALL: small_model or model}
         # short timeout: one hung call must not stall every channel for minutes
         self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30, max_retries=1)
         self._cache_ttl: str | None = "1h"  # replies come in bursts with gaps: an hour keeps the persona cached between them
@@ -253,28 +258,29 @@ class ClaudeProvider:
         return [{"type": "text", "text": static, "cache_control": control}, {"type": "text", "text": dynamic}]
 
     @staticmethod
-    def _log_usage(resp) -> None:
+    def _log_usage(resp, model: str) -> None:
         u = getattr(resp, "usage", None)
         if u is not None:
-            log.info("tokens in=%s cache_read=%s cache_write=%s out=%s", getattr(u, "input_tokens", "?"),
+            log.info("tokens in=%s cache_read=%s cache_write=%s out=%s model=%s", getattr(u, "input_tokens", "?"),
                      getattr(u, "cache_read_input_tokens", 0), getattr(u, "cache_creation_input_tokens", 0),
-                     getattr(u, "output_tokens", "?"))
+                     getattr(u, "output_tokens", "?"), model)
 
-    def generate(self, system: str, prompt: str, images: list[str] | None = None) -> LLMReply:
+    def generate(self, system: str, prompt: str, images: list[str] | None = None, tier: str = CHAT) -> LLMReply:
         import anthropic
 
+        model = self._models[tier]
         content: str | list[dict] = prompt
         if images:  # photos, stickers, server emojis, GIF previews in the new messages
             content = [{"type": "image", "source": {"type": "url", "url": u}} for u in images]
             content.append({"type": "text", "text": prompt})
         try:
             try:
-                resp = self._create(system, content)
+                resp = self._create(model, system, content)
             except anthropic.BadRequestError as e:
                 if self._cache_ttl and ("ttl" in str(e).lower() or "cache_control" in str(e).lower()):
                     log.warning("1h prompt cache refused (%s): falling back to the default 5 minutes", e)
                     self._cache_ttl = None
-                    resp = self._create(system, content)
+                    resp = self._create(model, system, content)
                 else:
                     raise
         except anthropic.RateLimitError as e:
@@ -285,29 +291,29 @@ class ClaudeProvider:
             raise
         except (anthropic.InternalServerError, anthropic.APIConnectionError) as e:
             raise LLMUnavailable(str(e)) from e
-        if resp.stop_reason == "refusal":
-            raise LLMBlocked("refusal")
-        self._log_usage(resp)
+        self._log_usage(resp, model)
+        if resp.stop_reason in ("refusal", "max_tokens", "schema_enforcement_failed"):   # half a JSON must never reach the chat
+            raise LLMBlocked(resp.stop_reason)
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         return parse_reply(text)
 
-    def _create(self, system: str, content):
+    def _create(self, model: str, system: str, content):
         return self._client.messages.create(
-            model=self._model,
-            max_tokens=2048,
+            model=model,
+            max_tokens=2048 + THINKING_ROOM,
             system=self._system(system),
             messages=[{"role": "user", "content": content}],
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": self.SCHEMA}},
         )
 
-    def complete(self, system: str, prompt: str, max_tokens: int = 1500) -> str:
+    def complete(self, system: str, prompt: str, max_tokens: int = 1500, tier: str = SMALL) -> str:
         """Free-form text (no chat JSON schema): used for jobs like summing up what the galleries are saying."""
         import anthropic
 
+        model = self._models[tier]
         try:
-            # thinking off: with it on, a small token budget can all go to thinking and leave no answer text at all
-            resp = self._client.messages.create(model=self._model, max_tokens=max_tokens, system=system, thinking={"type": "disabled"},
-                                                messages=[{"role": "user", "content": prompt}])
+            resp = self._client.messages.create(model=model, max_tokens=max_tokens + THINKING_ROOM, system=system,
+                                                output_config={"effort": "low"}, messages=[{"role": "user", "content": prompt}])
         except anthropic.RateLimitError as e:
             raise LLMRateLimited(str(e)) from e
         except anthropic.BadRequestError as e:
@@ -316,7 +322,7 @@ class ClaudeProvider:
             raise
         except (anthropic.InternalServerError, anthropic.APIConnectionError) as e:
             raise LLMUnavailable(str(e)) from e
-        self._log_usage(resp)
+        self._log_usage(resp, model)
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
 
     def research(self, system: str, prompt: str, domains: tuple[str, ...] = ()) -> Research:
@@ -327,14 +333,16 @@ class ClaudeProvider:
         tool = {"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES}
         if domains:
             tool["allowed_domains"] = list(domains)
+        model = self._models[RESEARCH]
         messages: list[dict] = [{"role": "user", "content": prompt}]
         blocks: list = []
         try:
             for _ in range(MAX_RESUMES + 1):
                 resp = self._client.messages.create(
-                    model=self._model, max_tokens=8000, system=system, messages=messages,
+                    model=model, max_tokens=8000, system=system, messages=messages,
                     tools=[tool], output_config={"effort": "medium"}, timeout=RESEARCH_TIMEOUT_S,
                 )
+                self._log_usage(resp, model)
                 if resp.stop_reason == "refusal":
                     raise LLMBlocked("refusal")
                 blocks += resp.content
@@ -355,15 +363,17 @@ class ClaudeProvider:
         """One short Korean caption for a photo/sticker/emoji/GIF preview, written into the chat history."""
         import anthropic
 
+        model = self._models[SMALL]
         try:
             resp = self._client.messages.create(
-                model=self._model, max_tokens=512, output_config={"effort": "low"},
+                model=model, max_tokens=512 + THINKING_ROOM, output_config={"effort": "low"},
                 messages=[{"role": "user", "content": [
                     {"type": "image", "source": {"type": "url", "url": url}},
                     {"type": "text", "text": prompt}]}],
             )
         except anthropic.APIError:
             return ""
+        self._log_usage(resp, model)
         return " ".join("".join(b.text for b in resp.content if getattr(b, "type", "") == "text").split())[:80]
 
 
@@ -371,5 +381,5 @@ def make_provider(cfg: Config) -> Provider:
     if cfg.llm_provider == "gemini":
         return GeminiProvider(cfg.gemini_api_key, cfg.llm_model)
     if cfg.llm_provider == "claude":
-        return ClaudeProvider(cfg.anthropic_api_key, cfg.llm_model)
+        return ClaudeProvider(cfg.anthropic_api_key, cfg.llm_model, research_model=cfg.llm_research_model, small_model=cfg.llm_small_model)
     raise ValueError(f"unknown LLM_PROVIDER: {cfg.llm_provider}")

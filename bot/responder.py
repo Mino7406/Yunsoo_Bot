@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bot.gameinfo import SOURCE_KINDS, InfoQuestion, source_kind
 from bot.games import versus
-from bot.llm import UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
+from bot.llm import CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_head, voice_tail, is_flowing, QUESTION_EMOJI)
 from bot.trigger import is_called, refers_to_real, strip_invocation
@@ -397,19 +397,18 @@ class Responder:
         self._memory = list(memory or [])
 
     def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
-              ask: str | None = None, avoid: list[str] | None = None) -> LLMReply | None:
+              ask: str | None = None, avoid: list[str] | None = None, tier: str = CHAT) -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
                                       unprompted=unprompted, ask_override=ask, avoid=avoid, memory=getattr(self, "_memory", None) or None,
                                       accounts=getattr(self, "_accounts", None) or None)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
+        extra = {**({"images": images} if images else {}), **({"tier": tier} if tier != CHAT else {})}
         for attempt in range(2):
             self.stats["calls"] += 1
             p = prompt if attempt == 0 else prompt + "\n(짧게)"
             try:
-                if images:
-                    return self._provider.generate(system, p, images=images)
-                return self._provider.generate(system, p)
+                return self._provider.generate(system, p, **extra)
             except LLMBlocked as e:
                 self.stats["blocked"] += 1
                 log.warning("LLM blocked (attempt %d): %s", attempt + 1, e)
@@ -459,7 +458,7 @@ class Responder:
         """A friend's message nobody called the bot for: ask the model whether 윤수 would put an emoji on it, and which.
         (The chance of asking at all is ambient_reaction_probability, gated by the caller; this never says anything.)"""
         try:
-            r = self._call(history, farewell=False, ask=AMBIENT_REACTION_ASK)
+            r = self._call(history, farewell=False, ask=AMBIENT_REACTION_ASK, tier=SMALL)
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return None
@@ -733,7 +732,7 @@ class Responder:
             prompt = "[저장된 사실]\n" + "\n".join(f"- {f}" for f in known[-40:]) + "\n\n" + prompt
         self.stats["calls"] += 1
         try:
-            r = self._provider.generate(system, prompt)
+            r = self._provider.generate(system, prompt, tier=SMALL)
         except (LLMBlocked, LLMUnavailable, LLMRateLimited):
             return None
         fact = (r.learn or "").strip()

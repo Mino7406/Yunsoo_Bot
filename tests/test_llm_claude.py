@@ -1,10 +1,11 @@
+import logging
 from types import SimpleNamespace
 
 import anthropic
 import httpx2
 import pytest
 
-from bot.llm import ClaudeProvider, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, make_provider
+from bot.llm import RESEARCH, SMALL, ClaudeProvider, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, make_provider
 from config import load_config
 
 
@@ -74,7 +75,6 @@ def test_claude_server_error_unavailable():
 def test_make_provider_claude():
     cfg = load_config({"LLM_PROVIDER": "claude", "ANTHROPIC_API_KEY": "k"})
     assert isinstance(make_provider(cfg), ClaudeProvider)
-    assert cfg.llm_model == "claude-haiku-5-5"
 
 
 def test_claude_client_has_short_timeout():
@@ -109,3 +109,58 @@ def test_claude_describe_image_returns_short_caption():
 def test_claude_describe_image_failure_returns_empty():
     p, _ = provider(api_error(anthropic.BadRequestError, 400, "Could not fetch image"))
     assert p.describe_image("https://cdn.discordapp.com/x.png") == ""
+
+
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
+CHAT_JSON = '{"reply": true, "messages": ["ㅇㅇ"], "gif": ""}'
+
+
+def split_provider(result):
+    """As the bot makes it from an .env that names no model."""
+    p = make_provider(load_config({"ANTHROPIC_API_KEY": "k"}))
+    fm = FakeMessages(result)
+    p._client = SimpleNamespace(messages=fm)
+    return p, fm
+
+
+@pytest.mark.parametrize("ask, model", [
+    (lambda p: p.generate("s", "p"), OPUS),
+    (lambda p: p.generate("s", "p", tier=SMALL), HAIKU),
+    (lambda p: p.research("s", "p"), SONNET),
+    (lambda p: p.complete("s", "p"), HAIKU),
+    (lambda p: p.complete("s", "p", tier=RESEARCH), SONNET),
+    (lambda p: p.describe_image("https://cdn.discordapp.com/x.png"), HAIKU),
+])
+def test_each_job_goes_to_its_model(ask, model):
+    p, fm = split_provider(msg(CHAT_JSON))
+    ask(p)
+    assert [c["model"] for c in fm.calls] == [model]
+
+
+def test_complete_leaves_thinking_on_and_room_for_it():
+    """Opus and Sonnet 5.6 refuse a call that turns thinking off; what is thought counts toward max_tokens, so a one-word answer needs more."""
+    p, fm = split_provider(msg("사람"))
+    assert p.complete("s", "p", 20) == "사람"
+    call = fm.calls[0]
+    assert "thinking" not in call and call["output_config"] == {"effort": "low"}
+    assert call["max_tokens"] >= 1000
+
+
+@pytest.mark.parametrize("stop", ["max_tokens", "schema_enforcement_failed"])
+def test_a_reply_that_was_cut_off_is_never_posted(stop):
+    p, _ = split_provider(msg('{"situation": "철수가 점심 얘기", "reply": true, "messages": ["라', stop=stop))
+    with pytest.raises(LLMBlocked):
+        p.generate("s", "p")
+
+
+def test_the_log_says_which_model_used_the_tokens(caplog):
+    answer = msg(CHAT_JSON)
+    answer.usage = SimpleNamespace(input_tokens=10, cache_read_input_tokens=5, cache_creation_input_tokens=0, output_tokens=3)
+    p, _ = split_provider(answer)
+    with caplog.at_level(logging.INFO, "yunsoo.llm"):
+        p.generate("s", "p")
+        p.research("s", "p")
+        p.complete("s", "p")
+        p.describe_image("https://cdn.discordapp.com/x.png")
+    said = [r.getMessage() for r in caplog.records if "tokens in=10" in r.getMessage()]
+    assert [m.rsplit("model=", 1)[1] for m in said] == [OPUS, SONNET, HAIKU, HAIKU]
