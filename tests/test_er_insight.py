@@ -95,3 +95,21 @@ def test_cobalt_places_are_wins_and_losses_not_top3():
     assert not [p for p in insight.points(cobalt) if "3등 안" in p.text or "1등이 한 번도" in p.text]
     mixed = cobalt + [game(rank=r) for r in (6, 7, 5, 8, 4)]                        # only the five ranked games are placed
     assert [p.text for p in insight.points(mixed) if "3등 안" in p.text] == ["5판 중 3등 안에 든 건 0판뿐"]
+
+
+def test_cobalt_and_the_island_are_never_added_up():
+    island = [game(rank=r, k=1, a=1, d=5) for r in (4, 5, 6, 4, 5, 6, 4, 5, 6)]
+    cobalt = [game(rank=1, win=True, k=20, a=10, d=1, mode=6) for _ in range(4)]
+    texts = [p.text for p in insight.points(cobalt + island)]
+    assert not any("연승" in t for t in texts) and any("9연패" in t for t in texts)             # by itself: nine lost on the island
+    kda = next(t for t in texts if "KDA" in t or "죽음" in t)
+    assert "코발트 4판은 빼고" in kda
+    texts = [p.text for p in insight.points(cobalt * 3 + island)]
+    assert any("12연승" in t and "루미아 섬 9판은 빼고" in t for t in texts) and not any("1등, 1등" in t for t in texts)
+    assert not any("빼고" in p.text for p in insight.points(island))
+
+
+def test_what_somebody_does_whatever_the_mode_is_still_counted_together():
+    mixed = [game(mode=6, hour=0, give_up=1), game(hour=0), game(hour=0), game(mode=6, hour=0)]
+    texts = [p.text for p in insight.points(mixed)]
+    assert any("4판 중 4판이 새벽" in t for t in texts) and any("탈주한 판이 1번" in t for t in texts)

@@ -119,6 +119,29 @@ def test_a_handful_of_games_proves_nothing():
     assert "우연" in about(lol_block([lol_game(i < 12) for i in range(20)]), "최근 20판 승률 60%") and lol_block([]) == ""
 
 
+def test_lol_the_rift_is_judged_without_the_aram_games():
+    rift = [lol_game(i % 2 == 0, d=3) for i in range(12)]
+    aram = [lol_game(False, "Zed", lane="", queue=450, k=20, d=15, a=30, foe_gold=None) for _ in range(8)]
+    block = lol_block([g for pair in zip(rift, aram) for g in pair] + rift[8:])
+    head = block.splitlines()[0]
+    assert "소환사의 협곡 12판" in head and "칼바람 8판(0승 8패)은 뺌" in head
+    assert "소환사의 협곡 12판 승률 50% (6승 6패)" in block and "20판" not in block and "제드" not in block and "15%" in about(block, "팀 데스")
+
+
+def test_lol_mostly_aram_is_judged_as_aram():
+    block = lol_block([lol_game(i % 2 == 0, lane="", queue=450) for i in range(14)] + [lol_game(True) for _ in range(6)], lol.Rank("GOLD", "II", 50, 120, 118))
+    head = block.splitlines()[0]
+    assert "칼바람 14판" in head and "소환사의 협곡 6판(6승 0패)은 뺌" in head and "칼바람 14판 승률 50%" in block and "맞라인" not in block
+    assert "제자리" in about(block, "솔로랭크 시즌")                                            # the season is a record of its own
+    only = lol_block([lol_game(i % 2 == 0, lane="", queue=450) for i in range(20)])
+    assert "칼바람 20판" in only.splitlines()[0] and "뺌" not in only
+
+
+def test_lol_a_queue_nobody_knows_is_the_rift_when_it_has_lanes():
+    assert "최근 20판" in lol_block([lol_game(queue=420 if i % 2 else 4999) for i in range(20)]).splitlines()[0]
+    assert "칼바람 아수라장 12판" in lol_block([lol_game(queue=2400, lane="") for _ in range(12)] + [lol_game() for _ in range(8)]).splitlines()[0]
+
+
 def test_lol_keeps_what_the_analysis_needs_of_a_match():
     raw = match(1)
     me, mate, foe = raw["info"]["participants"]
@@ -191,6 +214,19 @@ def test_valorant_ranked_games_say_more_than_a_mix_and_a_deathmatch_has_no_round
     assert "K/D 1.50" in dm and "ACS" not in dm and "승률" not in dm
 
 
+def test_valorant_a_deathmatch_says_nothing_about_the_rounds():
+    dm = [val_game(mode="팀 데스매치", rounds=(0, 0), k=40, d=20) for _ in range(12)]
+    block = val_block([val_game(i % 2 == 0, "일반전" if i % 3 else "경쟁전", k=12) for i in range(14)] + dm)
+    head = block.splitlines()[0]
+    assert "K/D 0.75" in block and "14판" in head and "팀 데스매치 12판" in head and "뺌" in head and "경쟁전" in head and "일반전" in head
+    assert "26판" not in block
+
+
+def test_valorant_a_mode_with_rules_of_its_own_is_judged_by_itself():
+    block = val_block([val_game(mode="스파이크 돌격", rounds=(4, 2), k=5, d=10) for _ in range(9)] + [val_game(i < 6, "일반전", k=20, d=10) for i in range(12)])
+    assert "일반전 12판 승률 50%" in block and "K/D 2.00" in block and "스파이크 돌격 9판" in block.splitlines()[0]
+
+
 def test_valorant_reads_the_damage_taken_and_counts_the_steps_between_ranks():
     raw = round_game(0)
     raw["stats"]["damage"]["received"] = 2800
@@ -240,6 +276,34 @@ def test_overwatch_draws_are_no_losses_and_quick_play_is_kept_apart():
     p = overwatch.Player("Foo", "1", "nexon", quick=ow(1000, 480, draws=40), comp=ow(20, 10))
     block = ow_block(p)
     assert "빠른 대전 승률 50% (480승 480패)" in block and "거의 안 함" in about(block, "경쟁전은 20판")
+
+
+def nexon_group(ruleset, wins, games, hero="소전", hours=10, mode="RankedStatGameMode"):
+    stats = [{"stat": "치른 게임", "amount": str(games)}, {"stat": "승리한 게임", "amount": str(wins)}, {"stat": "플레이 시간", "amount": f"{hours}:00:00"},
+             {"stat": "처치", "amount": "1000"}, {"stat": "죽음", "amount": "300"}, {"stat": "영웅에게 준 피해", "amount": "500000"}]
+    return {"inputPool": "MouseKeyboard", "gameMode": mode, "rulesetGroup": ruleset, "statsByType": [{"statType": t, "stats": stats} for t in ("모든 영웅", hero)]}
+
+
+def nexon_player(*groups):
+    return overwatch.parse_nexon({"battleTag": "Foo#1234", "visibility": "PublicVisibility", "lastUpdatedDate": "2026-12-29 10:00:00", "heroStatsByGameMode": list(groups)})
+
+
+def test_overwatch_role_queue_and_open_queue_are_two_games():
+    p = nexon_player(nexon_group("Stats - OW2 Ranked - Season 26 RoleQueue", 20, 50), nexon_group("Stats - OW2 Ranked - Season 26 OpenQueue", 28, 30, "아나", 6),
+                     nexon_group("Stats - OW2 Ranked - Season 25 RoleQueue", 35, 60), nexon_group("Stats - OW2 Ranked - Season 25 OpenQueue", 1, 30, "아나", 6))
+    assert p.seasons[0][1]["games"] == 80                                                       # the card still shows the whole season
+    block = ow_block(p, "comp")
+    head = block.splitlines()[0]
+    assert "역할 고정" in head and "자유 역할 30판(28승 2패)은 뺌" in head
+    assert "승률 40% (20승 30패)" in block and "아나" not in block and "60%" not in block
+    assert "58% (35승 25패)" in about(block, "직전")                                            # role queue beside role queue
+
+
+def test_overwatch_heroes_are_not_weighed_across_quick_play_and_ranked():
+    p = nexon_player(nexon_group("Stats - OW2 Ranked - Season 26 RoleQueue", 20, 50, "소전", 10), nexon_group("Stats - Quick", 90, 100, "트레이서", 30, "UnrankedStatGameMode"))
+    block = ow_block(p)
+    assert "트레이서" in block and "나머지는" not in block and "빠른 대전 승률 90%" in block and "경쟁전" in block
+    assert "영웅은 빠른 대전 기준" in block.splitlines()[0] and "소전" not in block
 
 
 # ------------------------------------------------------------------------------------------------------------------- MapleStory

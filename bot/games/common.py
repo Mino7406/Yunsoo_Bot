@@ -12,16 +12,16 @@ from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
-from bot.er.charinfo import patch_lines
+from bot.er.charinfo import by_mode  # noqa: F401 (what the other games read their notes with)
 from bot.er.news import KST, NewsError
 from bot.er.patchnote import PatchRequest
+from bot.games import modes
 from bot.llm import Finding
 
 TIMEOUT_S = 20
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
            "Accept-Language": "ko-KR,ko;q=0.9", "Accept-Encoding": "gzip"}
 MAX_CACHED = 24        # downloads kept per client: the VPS has little memory
-MAX_PATCH_LINES = 8    # lines of a patch note kept per hero and patch
 
 
 def http_text(url: str, headers: dict[str, str] | None = None, timeout: float = TIMEOUT_S) -> str:
@@ -96,31 +96,41 @@ _BLOCK = {"p", "div", "li", "tr", "br", "ul", "ol", "table", "h1", "h2", "h3", "
 
 
 class _Lines(HTMLParser):
-    def __init__(self):
+    def __init__(self, heads: tuple[str, ...] = ()):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.skip = 0
+        self.heads = heads
+        self.head: list[str] | None = None        # the heading being read
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "noscript", "svg"):
             self.skip += 1
+        elif self.head is not None:
+            self.head.append(" ")
+        elif tag in self.heads:
+            self.head = []
         elif tag in _BLOCK:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "noscript", "svg"):
             self.skip = max(0, self.skip - 1)
+        elif self.head is not None:
+            if tag in self.heads:
+                title, self.head = " ".join("".join(self.head).split()), None
+                self.parts.append(f"\n**{title}**\n" if title else "\n")
         elif tag in _BLOCK:
             self.parts.append("\n")
 
     def handle_data(self, data):
         if not self.skip:
-            self.parts.append(re.sub(r"[\s ​]+", " ", data))
+            (self.parts if self.head is None else self.head).append(re.sub(r"[\s ​]+", " ", data))
 
 
-def html_lines(page: str) -> list[str]:
-    """The visible text of a page, one line per block."""
-    p = _Lines()
+def html_lines(page: str, heads: tuple[str, ...] = ()) -> list[str]:
+    """The visible text of a page, one line per block. heads: the tags whose text is a heading, marked **so** (as Eternal Return's are)."""
+    p = _Lines(heads)
     p.feed(page)
     return [l.strip() for l in "".join(p.parts).split("\n") if l.strip()]
 
@@ -131,6 +141,7 @@ class PatchEntry:
     title: str
     url: str
     day: date | None    # the day it was published (KST)
+    extra: bool = False # what the note of the same day left out: read with it, never announced
 
 
 def riot_patch_entries(page: str, base: str, title_hint: str = "패치 노트") -> list[PatchEntry]:
@@ -193,37 +204,51 @@ def pick_patch(entries: list[PatchEntry], req: PatchRequest, today: date) -> tup
             best = min(dated, key=lambda e: (abs((e.day - target).days), -e.day.toordinal()))
             return best, best.day == target
     if req.previous and len(entries) > 1:
-        return entries[1], True
+        return next((e for e in entries if e.day != entries[0].day), entries[1]), True      # not the newest one's own second part
     return entries[0], True
 
 
 MIN_NOTE_CHARS = 2_000     # "the newest patch" that is but a few bug fixes: what was asked about is as likely in the one before
 MAX_NOTE_CHARS = 40_000
+LOOK_BACK, LOOK_BACK_MODE = 3, 6                           # days of notes read for "the newest", and for the newest that changed one mode
+MODE_LEFT_ALONE = "(이 패치노트에는 이 모드만 따로 바꾼 내용이 없다)"
 
 
-def note_findings(adapter, req: PatchRequest, today: date) -> list[Finding]:
-    """The official note a question is about, whole, as what an answer may rest on; [] when there is none to read (pictures only, or
-    nothing of the day asked for)."""
+def note_findings(adapter, req: PatchRequest, today: date, asked: list[str] = ()) -> list[Finding]:
+    """The official note a question is about, whole, as what an answer may rest on, each mode of the game by itself; [] when there is
+    none to read (pictures only, or nothing of the day asked for). asked: the modes the question names, the only ones wanted then. When
+    the note leaves such a mode alone it says so, and "the newest" is followed by the last one that did change it."""
     entries = adapter.patches()
     entry, exact = pick_patch(entries, req, today)
     if not exact:
         return []
     newest = req == PatchRequest(hotfix=req.hotfix)
+    base = modes.base_of(adapter.key)
+    wanted = {*asked, base} if {*asked} & {base, *modes.apart(adapter.key)} else {*asked}      # what holds for 5v5 and 6v6 alike answers for either
     out: list[Finding] = []
+    days: list[date | None] = []
+
+    def add(e: PatchEntry, mode: str, body: str) -> None:
+        text = f"{e.title}\n{body}"
+        out.append(Finding(text if len(text) <= MAX_NOTE_CHARS else text[:MAX_NOTE_CHARS] + "\n(뒤는 너무 길어서 잘림)", e.url, e.title, "", e.day, mode))
+
+    def enough() -> bool:
+        if any(f.mode in asked and f.mode != base and MODE_LEFT_ALONE not in f.text for f in out):
+            return True
+        return (not asked or base in wanted) and sum(len(f.text) for f in out) >= MIN_NOTE_CHARS
     for e in entries[entries.index(entry):]:
         part = e.day is not None and e.day == entry.day           # "13.0 패치노트 Part.2" is the same patch
-        if not part and not (newest and len(out) < 3 and sum(len(f.text) for f in out) < MIN_NOTE_CHARS):
+        if not part and (not newest or enough() or len(set(days)) >= (LOOK_BACK_MODE if asked else LOOK_BACK)):
             break
-        body = "\n".join(adapter.patch_text(e)).strip()
-        if body:
-            text = f"{e.title}\n{body}"
-            out.append(Finding(text if len(text) <= MAX_NOTE_CHARS else text[:MAX_NOTE_CHARS] + "\n(뒤는 너무 길어서 잘림)", e.url, e.title, "", e.day))
+        days.append(e.day)
+        parts = [(mode, body) for mode, lines in modes.sections(adapter.key, adapter.patch_text(e)) if (body := "\n".join(lines).strip())]
+        for mode, body in parts:
+            if not asked or mode in wanted:
+                add(e, mode, body)
+        if e is entry and parts and wanted.isdisjoint(mode for mode, _ in parts):
+            for mode in asked:
+                add(e, mode, MODE_LEFT_ALONE)
     return out
-
-
-def mentions(lines: list[str], name: str, all_names: set[str]) -> list[str]:
-    """What patch-note lines say about a hero/champion/weapon (see charinfo.patch_lines)."""
-    return patch_lines("\n".join(lines), name, all_names)[:MAX_PATCH_LINES]
 
 
 MAX_NEW_AGE_DAYS = 30
@@ -258,7 +283,7 @@ class FeedWatcher:
             return []
         today = datetime.now(KST).date()
         # a post dated long ago is never "new" (an old note whose key fell out of the memory must not be announced again)
-        fresh = (e for e in entries if e.key not in self._seen and (e.day is None or (today - e.day).days <= MAX_NEW_AGE_DAYS))
+        fresh = (e for e in entries if e.key not in self._seen and not getattr(e, "extra", False) and (e.day is None or (today - e.day).days <= MAX_NEW_AGE_DAYS))
         return sorted(fresh, key=lambda e: e.day or date.min)
 
     def confirm(self, entry: PatchEntry) -> None:

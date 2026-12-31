@@ -140,6 +140,12 @@ def test_a_date_backs_a_date_and_nothing_else():
     assert unbacked("30억쯤 함", FACTS, "2026-12-30") == ["30"]
 
 
+def test_a_rounded_share_and_a_manner_of_speaking_are_no_made_up_figures():
+    facts = "승률 52.1%, 픽률 9.7%, 시세 30.5억"
+    assert unbacked("승률 52%면 쎈 거지", facts) == [] and unbacked("픽률 10퍼 정도", facts) == [] and unbacked("100% 밴감에 이건 1황임, 단점이 1도 없음", facts) == []
+    assert unbacked("승률 53%임", facts) == ["53"] and unbacked("30억임", facts) == ["30"] and unbacked("1티어임", facts) == ["1"] and unbacked("승률 100%임", facts) == ["100"]
+
+
 def test_a_but_in_a_source_is_no_only():
     assert unbacked("하드 스우에서만 줌", "하드 스우가 준다. 하지만 확률은 낮다. 다만 바뀔 수 있다") == ["에서만"]
     assert unbacked("하드 스우에서만 줌", "이 장신구는 하드 스우만 준다") == []

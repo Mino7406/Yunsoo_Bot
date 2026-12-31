@@ -7,6 +7,7 @@ from bot.er.client import DakClient, ErError
 from bot.er.intent import _GAME_RE, _SELF_RE, _YOU_RE
 from bot.er.news import NewsError
 from bot.er.patchnote import PatchNotes
+from bot.games import modes
 
 _ASKING = re.compile(r"어때|어떰|어떠|평가|쎄|쎔|센가|세냐|약함|약해|약하|강함|강해|좋냐|좋음|좋아|괜찮|쓸만|할만|티어|메타|성능|승률|픽률"
                      r"|상향|하향|버프|너프|사기|떡상|떡락|뭐가\s?나음|해볼|써볼|어떻게\s?생각|요즘"
@@ -51,10 +52,8 @@ def detect_character_request(text: str, names: list[str], context_game: bool = F
     return found[:MAX_NAMES] or None
 
 
-def patch_lines(text: str, name: str, all_names: set[str]) -> list[str]:
-    """What a patch note says about a character: the block under its name line (up to the next character or heading),
-    else a few lines that mention it."""
-    lines = text.split("\n")
+def _block(lines: list[str], name: str, all_names: set[str]) -> list[str]:
+    """The lines under a character's name line, up to the next character or heading."""
     for i, line in enumerate(lines):
         if line.strip("* ") == name:
             block = []
@@ -62,8 +61,29 @@ def patch_lines(text: str, name: str, all_names: set[str]) -> list[str]:
                 if nxt.startswith("**") or nxt.strip("* ") in all_names:
                     break
                 block.append(nxt)
-            return block[:MAX_PATCH_LINES]
-    return [l for l in lines if name in l and len(l) <= 160][:3]
+            if block:
+                return block[:MAX_PATCH_LINES]
+    return []
+
+
+def _mentions(lines: list[str], name: str) -> list[str]:
+    said = re.compile(rf"(?<![가-힣A-Za-z]){re.escape(name)}")
+    return [l for l in lines if said.search(l) and len(l) <= 160][:3]
+
+
+def by_mode(game: str, lines: list[str], name: str, all_names: set[str]) -> list[tuple[str, list[str]]]:
+    """What a patch note says about a character in each mode of the game: the block under its name line, else, when no mode has one,
+    a few lines that mention it."""
+    parts = modes.sections(game, lines)
+    found = [(mode, _block(part, name, all_names)) for mode, part in parts]
+    if not any(block for _, block in found):
+        found = [(mode, _mentions(part, name)) for mode, part in parts]
+    return [(mode, block) for mode, block in found if block]
+
+
+def patch_lines(text: str, name: str, all_names: set[str]) -> list[str]:
+    """The same for a text that is about one mode only."""
+    return [line for _, block in by_mode("", text.split("\n"), name, all_names) for line in block]
 
 
 class CharInfo:
@@ -105,16 +125,15 @@ class CharInfo:
             tier = main.get("tier", "?")
             patch = snap.get("patch")
             ver = f"{patch // 1000}.{patch % 1000 // 10}" if isinstance(patch, int) else "현재"
-            lines.append(f"{ver} 패치, 다이아 이상 최근 3일 기준 (표본 {games:,}판)")
+            lines.append(f"{ver} 패치, 랭크 다이아 이상 최근 3일 기준 (표본 {games:,}판)")
             lines.append(f"티어 {_TIER_WORDS.get(tier, tier)}, 실험체 {len(scored)}명 중 성능 {rank}위, 승률 {win / games * 100:.1f}%, "
                          f"TOP3 {top3 / games * 100:.1f}%, 평균 순위 {place / games:.1f}위, 픽률 {games / total_games * 100:.1f}%")
         if self._notes is not None:
             try:
                 all_names = set(self.names())
                 for post, text in self._notes.recent(2):
-                    got = patch_lines(text, name, all_names)
-                    if got:
-                        lines.append(f"[{post.title} 에서 {name}]")
+                    for mode, got in by_mode("eternal_return", text.split("\n"), name, all_names):
+                        lines.append(f"[{post.title} 에서 {name} / {mode}]")
                         lines.extend(got)
             except NewsError:
                 pass

@@ -48,6 +48,8 @@ class Player:
     quick_heroes: list[tuple[str, dict]] = field(default_factory=list)
     seasons: list[tuple[int | None, dict, list[tuple[str, dict]]]] = field(default_factory=list)   # ranked, newest first: (season, totals, heroes). Blizzard has the last one only
     rank_season: int | None = None                                        # the season the tiers are of
+    comp_heroes: list[tuple[str, dict]] = field(default_factory=list)
+    queues: dict[int | None, dict[str, tuple[dict, list[tuple[str, dict]]]]] = field(default_factory=dict)   # season (None: all of them) -> role or open queue
     stale: bool = False                                                   # Nexon could not be asked, so this may be an old record
 
     @property
@@ -123,14 +125,27 @@ def _nexon_mode(groups: list[dict]) -> tuple[dict | None, list[tuple[str, dict]]
 _SEASON = re.compile(r"Stats - OW2 Ranked - Season (\d+)(?: |$)")         # may go on with RoleQueue or OpenQueue
 
 
+def _queues(groups: list[dict]) -> dict[str, tuple[dict, list[tuple[str, dict]]]]:
+    """Ranked games by how the team is made up, where every one of them says so: role queue and open queue have rules and sizes of their own."""
+    by: dict[str, list[dict]] = {}
+    for g in groups:
+        m = re.search(r"(Role|Open) ?Queue", g.get("rulesetGroup") or "")
+        by.setdefault({"Role": "역할 고정", "Open": "자유 역할"}[m.group(1)] if m else "", []).append(g)
+    if "" in by:
+        return {}
+    split = {name: _nexon_mode(gs) for name, gs in by.items()}
+    return {name: (total, _merge(heroes)) for name, (total, heroes) in split.items() if total["games"]}
+
+
 def parse_nexon(d: dict) -> Player:
     if d.get("visibility") != "PublicVisibility":
         raise ProfileError("hidden")
     name, _, tag = d["battleTag"].partition("#")
     groups = [g for g in d.get("heroStatsByGameMode") or [] if g.get("inputPool") == _POOL]
     quick, quick_heroes = _nexon_mode([g for g in groups if g.get("gameMode") == "UnrankedStatGameMode"])
-    comp, comp_heroes = _nexon_mode([g for g in groups if g.get("gameMode") == "RankedStatGameMode" or
-                                     re.match(r"Stats - (?:(?:OW2 )?Ranked - Season \d|Competitive Open Queue )", g.get("rulesetGroup") or "")])
+    ranked = [g for g in groups if g.get("gameMode") == "RankedStatGameMode" or
+              re.match(r"Stats - (?:(?:OW2 )?Ranked - Season \d|Competitive Open Queue )", g.get("rulesetGroup") or "")]
+    comp, comp_heroes = _nexon_mode(ranked)
     by_season: dict[int, list[dict]] = {}
     for g in groups:
         m = _SEASON.match(g.get("rulesetGroup") or "")
@@ -153,7 +168,8 @@ def parse_nexon(d: dict) -> Player:
     except ValueError:
         updated = None
     return Player(name, tag, "nexon", pub.get("avatarPortraitUrl") or "", pub.get("nameplateUrl") or "", (pub.get("endorsementInfo") or {}).get("endorsementLevel") or 0,
-                  updated, ranks, quick, comp, None, _merge(quick_heroes + comp_heroes), _merge(quick_heroes), seasons, rank_season)
+                  updated, ranks, quick, comp, None, _merge(quick_heroes + comp_heroes), _merge(quick_heroes), seasons, rank_season,
+                  _merge(comp_heroes), {s: split for s, gs in [(None, ranked), *by_season.items()] if (split := _queues(gs))})
 
 
 # --- Blizzard, through OverFast --------------------------------------------------------------------------------------------
@@ -188,7 +204,7 @@ def parse_blizzard(body: dict, tag: str) -> Player:
     season = ranked.get("season")
     return Player(summary["username"], tag, "blizzard", summary.get("avatar") or "", summary.get("namecard") or "", (summary.get("endorsement") or {}).get("level") or 0,
                   summary.get("last_updated_at"), ranks, quick, comp, season if comp else None, _merge(quick_heroes + comp_heroes), _merge(quick_heroes),
-                  [(season, comp, _merge(comp_heroes))] if comp else [], season)
+                  [(season, comp, _merge(comp_heroes))] if comp else [], season, _merge(comp_heroes))
 
 
 # --- asking ------------------------------------------------------------------------------------------------------------------

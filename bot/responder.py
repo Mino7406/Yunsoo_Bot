@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bot.gameinfo import SOURCE_KINDS, InfoQuestion, source_kind
-from bot.games import analysis, versus
+from bot.er.charinfo import find_character_names
+from bot.games import analysis, modes, versus
 from bot.llm import CACHE_BREAK, CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_flex, voice_head, voice_static, voice_tail, is_flowing, QUESTION_EMOJI)
@@ -235,6 +236,9 @@ _ONLY_BACKED_RE = re.compile(r"(?<![\d십백천지다])만(?=[\s.,)]|$)|유일|�
 _SWEAR_NUMBER_RE = re.compile(r"(?<=[시씨븅병빙개새지좆조존꺼애느이염엠])\d{1,2}(?=[가-힣])(?![억만천백조개번원명판배초분시월일층성강렙퍼])")   # "시1발", "븅1신"
 
 
+_SAYING_RE = re.compile(r"1황|1도\s?(?:안|없|모)|(?<!률 )(?<!률)100\s?(?:%|퍼(?:센트)?|프로)")       # manners of speaking, not figures
+
+
 _NAMES_WITH_NUMBERS = "솔져:76"      # his own hero: no figure that a record would have to back
 
 
@@ -252,17 +256,40 @@ def _numbers(text: str) -> set[str]:
 def unbacked(line: str, backing: str, dates: str = "") -> list[str]:
     """The numbers ("250억", "수백 억") and exclusive claims ("~에서만") of an answer that are nowhere in what it was answered from.
     dates: today and the days of the sources, which back a date only ("12월 30일", not "30억")."""
-    line = _SWEAR_NUMBER_RE.sub("", _CUSTOM_EMOJI_RE.sub(" ", line))
+    line = _SAYING_RE.sub(" ", _SWEAR_NUMBER_RE.sub("", _CUSTOM_EMOJI_RE.sub(" ", line)))
     known, days, flat = _numbers(backing), _numbers(dates.replace("-", " ")), re.sub(r"\s", "", backing)
+    shares = {n for s in re.findall(r"(\d+\.\d+)\s?%", backing) for n in (s.partition(".")[0], f"{float(s):.0f}")}      # 52.1% may be told as 52%
     out = []
     for m in _QUANTITY_RE.finditer(line):
         said = m.group()
-        backed = known | days if re.match(r"\s?[년월일]", line[m.end():]) else known
+        after = line[m.end():]
+        backed = known | days if re.match(r"\s?[년월일]", after) else known | shares if re.match(r"\s?(?:%|퍼|프로)", after) else known
         if not (_numbers(said) <= backed if said[0].isdigit() else re.sub(r"\s", "", said) in flat):
             out.append(said)
     if not _ONLY_BACKED_RE.search(backing):
         out += [m.group() for m in _ONLY_RE.finditer(line)]
     return out
+
+
+def mode_mix_up(game: str, line: str, about: list[str], parts: dict[str, str], names: dict[str, str] | None = None) -> tuple[str, list[str]]:
+    """(what is wrong with a line that tells a change for another mode of the game than it was made in, "" when nothing is; the modes the
+    line is about). about: the modes the line before it was about. parts: what is known, by mode. names: how heroes are called -> their name."""
+    base, siblings = modes.base_of(game), modes.apart(game)
+    about = modes.named(game, line) or about
+    holds = {*about} if about else {base}
+    if holds & {*siblings}:
+        holds.add(base)                                    # what is common to 5v5 and 6v6 is true of either
+    mine, line = "\n".join(t for m, t in parts.items() if m in holds), modes.unnamed(game, line)
+    others = {m: t for m, t in parts.items() if m not in holds}
+    known = _numbers(mine)
+    said = [(m.group(), lambda t, n=_numbers(m.group()): n <= _numbers(t)) for m in _QUANTITY_RE.finditer(line)
+            if m.group()[0].isdigit() and not re.match(r"\s?[년월일]", line[m.end():]) and not _numbers(m.group()) <= known]
+    said += [(n, lambda t, full=names[n]: full in t) for n in find_character_names(line, list(names or {})) if names[n] not in mine]
+    for word, stands_in in said:
+        owners = [m for m, t in others.items() if stands_in(t)]
+        if owners:
+            return f"{word!r} 은(는) {'·'.join(owners)}에서 바뀐 것이다. 어느 모드 얘기인지 맞게 밝혀라", about
+    return "", about
 
 
 def _usable(findings: list[Finding], question: str) -> list[Finding]:
@@ -280,15 +307,32 @@ NOTE_READER = (
     "- '제일 크게 너프된', '누가 이득 봄'처럼 본문에 답이 적혀 있지 않은 건 적힌 변화들을 서로 견줘서 네가 골라라. 바뀐 항목이 많고 폭이 큰 쪽이다. "
     "고른 건 네 판단이니 '~가 제일 아파 보임'처럼 말하고, 근거 하나는 적힌 숫자 그대로 붙여라 ('200에서 175로'). 퍼센트나 차이를 새로 계산하지 마라.\n"
     "- 줄었다고 다 너프가 아니다. 재사용 대기시간·자원 소모·비용·준비 시간은 늘어야 너프고 줄면 버프다.\n"
-    "- 한 모드에만 적용되는 변경(5대5, 6대6, 칼바람, 아레나 등)은 어느 모드 얘기인지 같이 말해라.\n"
     "- 패치가 여러 개면 물은 것에 맞는 가장 최근 것을 쓰고 며칠 패치인지 말해라. 버그 수정뿐이면 그렇다고 하고 그 앞 패치에서 답해라."
 )
+
+
+def _note_rules(game: str, asked: list[str], given: list[Finding]) -> str:
+    """How to answer from a note: modes that are balanced apart are different games, and which of them this answer is about."""
+    if game not in modes.GAMES:
+        return NOTE_READER
+    rules = ("\n- [확인된 사실]은 모드별로 나뉘어 있고 괄호 안에 모드가 적혀 있다. 모드가 다르면 사실상 다른 게임이다. "
+             "한 모드의 변경을 다른 모드 얘기처럼 말하지 말고, 서로 다른 모드의 변경끼리 견줘서 하나를 고르지도 마라.\n")
+    base, siblings, there = modes.base_of(game), modes.apart(game), list(dict.fromkeys(f.mode for f in given if f.mode))
+    if asked:
+        rules += f"- 친구가 물은 건 {'·'.join(asked)}다. 다른 모드 얘기는 꺼내지 말고 그것만 답해라."
+    elif set(siblings) & set(there):
+        rules += (f"- 어느 모드인지 안 밝혔으니 {'와 '.join(siblings)}을 한 줄씩 따로 답해라. 줄마다 어느 쪽 얘기인지 말하고, 한쪽은 바뀐 게 없거나 거의 없으면 "
+                  "그렇다고 말해라. 그 밖의 모드 얘기는 하지 마라.")
+    elif len(there) > 1:
+        rules += (f"- 어느 모드인지 안 밝혔으니 {base} 기준으로 답해라. 다른 모드({', '.join(m for m in there if m != base)})에 훨씬 눈에 띄는 변경이 있으면 "
+                  "모드 이름을 붙여서 한 줄만 덧붙여도 된다.")
+    return NOTE_READER + rules
 
 
 def _finding_line(f: Finding) -> str:
     if not f.url:
         return f"- {f.text}"
-    return f"- [{source_kind(f.url)}, {f.day or '날짜 모름'}] {f.text}" + (f' (원문: "{f.quote}")' if f.quote else "")
+    return f"- [{source_kind(f.url)}, {f.day or '날짜 모름'}{', ' + f.mode if f.mode else ''}] {f.text}" + (f' (원문: "{f.quote}")' if f.quote else "")
 
 
 def _source_of(messages: list[str], findings: list[Finding]) -> str | None:
@@ -300,6 +344,7 @@ def _source_of(messages: list[str], findings: list[Finding]) -> str | None:
 
 MAX_SEARCH_LINES = 2  # a friend answering in chat, not a patch-note digest
 MAX_WARFRAME_LINES = 4  # Warframe is 윤수's life: his answers there are allowed to be fuller
+MAX_CARD_LINES = 4      # as many as a model's reply is let through with (bot/llm.py)
 MAX_GAME_LINES = 3      # any other named game (Eternal Return, Overwatch, LoL, Valorant...): room for exact numbers
 GAME_EXPERT = (
     "\n\n[게임 전문가 모드] — 이 게임은 잘 아는 사람처럼 답해라 (위의 '핵심 하나만 툭', '2줄' 제한은 여기선 3줄까지 풀린다)\n"
@@ -812,11 +857,13 @@ class Responder:
         out = self.answer_game(history, InfoQuestion("other", "", ()), fallback=False)
         return out if out is not None and out.messages else None
 
-    def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True, given: list[Finding] | None = None) -> Outcome | None:
+    def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True, given: list[Finding] | None = None,
+                    asked: list[str] | None = None, names: dict[str, str] | None = None) -> Outcome | None:
         """Factual question, in two steps so 윤수's voice cannot bend the facts: a plain search that keeps only what a page is cited for,
         then the answer told from those findings alone, with the link it came from. Falls back to chat (or, with fallback=False,
         returns None so the caller can decide). None as well when the model sees that nothing was asked.
-        given: the official patch note the question is about, already at hand: nothing is searched then."""
+        given: the official patch note the question is about, already at hand: nothing is searched then. asked: the modes of the game the
+        question names. names: how the game's heroes are called -> their name in the note."""
         if given is None and getattr(self._provider, "research", None) is None:
             return self.respond(history) if fallback else None
         question = retrieval_query(history)
@@ -827,7 +874,8 @@ class Responder:
                 return None
             if q.game == "warframe" and _OWN_RECORD_RE.search(question):
                 findings.append(OWN_RECORD)
-            messages = self._voice_findings(history, q, question, findings, unknown, NOTE_READER if given else "") if findings else []
+            messages = self._voice_findings(history, q, question, findings, unknown, _note_rules(q.game, asked or [], given) if given else "",
+                                            self._keeps_modes(q.game, given or [], asked or [], names)) if findings else []
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)
@@ -877,7 +925,7 @@ class Responder:
         return [], unknown
 
     def _voice_findings(self, history: list[ChatLine], q: InfoQuestion, question: str, findings: list[Finding], unknown: list[str],
-                        more: str = "") -> list[str]:
+                        more: str = "", mixed=None) -> list[str]:
         """The findings told by 윤수. A line with a number or an "only there" that no finding gives is redone once, then left out."""
         head = (
             "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 정보를 물었고, 답에 쓸 사실은 [확인된 사실]에 다 있다. "
@@ -916,23 +964,41 @@ class Responder:
         backing = " ".join([*(f"{f.text} {f.quote} {f.title}" for f in findings), *unknown, question, *(known or [])])
         dates = " ".join(d.isoformat() for d in (datetime.date.today(), *(f.day for f in findings if f.day)))
         limit = MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES
-        return self._backed(system, prompt, backing, dates, limit, "[확인된 사실]")
+        return self._backed(system, prompt, backing, dates, limit, "[확인된 사실]", mixed)
 
-    def _backed(self, system: str, prompt: str, backing: str, dates: str, limit: int, source: str) -> list[str]:
+    @staticmethod
+    def _keeps_modes(game: str, given: list[Finding], asked: list[str], names: dict[str, str] | None):
+        """The check of a line against the modes a note is cut into; None when there is but one to speak of."""
+        parts: dict[str, str] = {}
+        for f in given:
+            parts[f.mode] = f"{parts.get(f.mode, '')}\n{f.text}"
+        return (lambda line, about: mode_mix_up(game, line, asked if about is None else about, parts, names)) if len(parts) > 1 else None
+
+    def _backed(self, system: str, prompt: str, backing: str, dates: str, limit: int, source: str, mixed=None) -> list[str]:
         """What the model says, every number of it found in what it was given (which the prompt calls `source`). Redone once, then the
-        lines that are still wrong are left out."""
+        lines that are still wrong are left out. mixed(line, modes the line before was about) -> (what is wrong, modes): see mode_mix_up;
+        with it there is one more try, for a patch note always holds an answer."""
         again = ""
-        for _ in range(2):
+        for _ in range(3 if mixed else 2):
             self.stats["calls"] += 1
             r = self._provider.generate(system, prompt + again)
             messages = [m for m in (_plain_chat_line(m) for m in r.messages) if m][:limit] if r.reply else []
-            wrong = [w for m in messages for w in unbacked(m, backing, dates)]
+            right, wrong, about = [], [], None
+            for m in messages:
+                faults = [f"{w!r} 은(는) {source}에 없다" for w in unbacked(m, backing, dates)]
+                mix, now = mixed(m, about) if mixed else ("", None)
+                faults += [mix] if mix else []
+                if faults:
+                    wrong += faults
+                else:
+                    right.append(m)
+                    about = now
             if not wrong:
-                return messages
-            log.info("not in what it was given: %s in %s", wrong, messages)
-            again = f"\n\n방금 쓴 답의 {', '.join(repr(w) for w in dict.fromkeys(wrong))} 은(는) {source}에 없다. 그 말은 빼고 다시 답해라."
+                return right
+            log.info("not as it was given: %s in %s", wrong, messages)
+            again = "\n\n[방금 쓴 답]\n" + "\n".join(messages) + f"\n\n이 답은 틀린 데가 있다. {'. '.join(dict.fromkeys(wrong))}. 그 부분을 고치거나 빼고 다시 답해라."
         self.stats["unbacked"] = self.stats.get("unbacked", 0) + 1
-        return [m for m in messages if not unbacked(m, backing, dates)]
+        return right
 
     def er_nick_taken(self, owner: str) -> Outcome:
         return Outcome([f"그건 {owner} 닉인데"], None, False)
@@ -1105,9 +1171,11 @@ class Responder:
         return messages[:1]
 
     def answer_character(self, history: list[ChatLine], facts: list[str], subject: str = "이터널 리턴 실험체",
-                         live: bool = False, max_lines: int = 3, extra: str = "") -> Outcome:
+                         live: bool = False, max_lines: int = 3, extra: str = "", game: str = "") -> Outcome:
         """A short take on a game's character/hero/weapon (or, with live=True, on what is going on in the game right now),
-        written only from the numbers, patch-note lines and times given."""
+        written only from the numbers, patch-note lines and times given. game: its key, when the facts say what holds in which mode."""
+        question = retrieval_query(history)
+        parts, asked = modes.in_facts(game, facts), modes.named(game, question)
         if live:
             task = (f"친구가 {subject}에 대해 지금 상황을 물었다. 아래 [자료]에 있는 이름·장소·시간·남은 시간·보상을 그대로 정확하게 말해라. "
                     "물은 것만 골라서 말하고, 자료에 없는 건 지어내지 마라. 목록이 길면 눈에 띄는 3~4개만.\n")
@@ -1125,6 +1193,9 @@ class Responder:
             else:
                 task += ("- 윤수는 어느 게임이든 딜러를 한다 (오버워치는 솔져:76·소전·엠레·시에라 같은 메인 딜러). 자기가 하는 거면 "
                          "애정이나 변명이 묻어나도 된다. 억지로 끼워넣진 마라.\n")
+        if game in modes.GAMES:
+            task += ("- 패치 변경 제목 끝에 '/ 모드 이름'이 있으면 그 모드에서만 바뀐 것이다. 모드가 다르면 사실상 다른 게임이니 어느 모드 얘기인지 꼭 말하고, "
+                     "서로 다른 모드의 변경을 섞지 마라. " + (f"친구가 물은 건 {'·'.join(asked)}다. 그것만 답해라.\n" if asked else "모드마다 다르게 바뀌었으면 한 줄씩 따로 말해라.\n"))
         head = ("너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. " + task + extra +
                 f"- 1~{max_lines}줄, 한 줄은 50자 안팎 (수치를 말하려면 길어져도 된다). 목록·마크다운·존댓말 금지.\n"
                 '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
@@ -1132,18 +1203,21 @@ class Responder:
                               *voice_tail(self._data, self._index, retrieval_query(history))])
         prompt = (f"[최근 대화]\n{render_history(history[-8:])}\n\n[자료]\n" + "\n\n".join(facts) +
                   ("\n\n▶ 윤수로서 물은 것만 알려줘라." if live else "\n\n▶ 윤수로서 평가 한마디 해라."))
-        self.stats["calls"] += 1
         try:
-            r = self._provider.generate(system, prompt)
+            if live:                                       # (times to go are worked out from the ones given: no number to look for)
+                self.stats["calls"] += 1
+                r = self._provider.generate(system, prompt)
+                lines = [m for m in (_plain_chat_line(x) for x in r.messages) if m] if r.reply else []
+            else:
+                mixed = (lambda line, about: mode_mix_up(game, line, asked if about is None else about, parts)) if len(parts) > 1 or set(parts) - {modes.base_of(game)} else None
+                lines = self._backed(system, prompt, " ".join([*facts, subject, question, _NAMES_WITH_NUMBERS]), datetime.date.today().isoformat(), MAX_CARD_LINES, "[자료]", mixed)
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)
         except (LLMBlocked, LLMUnavailable) as e:
             log.warning("character take failed: %s", e)
             return Outcome([], None, False)
-        messages = []
-        if r.reply:
-            messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
+        messages, _ = self._clean_messages(lines) if lines else ([], None)
         return Outcome(messages[:max_lines], None, False)  # up to three lines: the exact numbers need room
 
     def judge_record(self, history: list[ChatLine], facts: list[str], subject: str, more: str = "") -> Outcome:

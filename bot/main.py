@@ -54,7 +54,7 @@ from bot.games import (accounts as accounts_mod, analysis, asking, cards, gamepr
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, profile_url, _people_in as people_in
 from bot.names import find as find_name, guest_id, join_titles, newcomer
-from bot.games.ask import GameRequest, context_adapter, detect_changes, detect_game_request, game_in
+from bot.games.ask import GameRequest, context_adapter, detect_changes, detect_game_request, game_in, mode_follow_up
 from bot import factlearn
 from bot import memes as memes_mod
 from bot.er.community import DcGallery as DcGalleryClient
@@ -1550,7 +1550,7 @@ class YunsooBot(discord.Client):
         if not facts:
             return self.responder.er_refusal()
         log.info("character take for %s", names)
-        return await asyncio.to_thread(self.responder.answer_character, history, facts)
+        return await asyncio.to_thread(lambda: self.responder.answer_character(history, facts, game="eternal_return"))
 
     def _game_request(self, history: list[ChatLine], channel_id: int):
         """A patch note, a take on a hero/champion/weapon, or Warframe's live state, for LoL / Valorant / Overwatch / Warframe /
@@ -1565,7 +1565,8 @@ class YunsooBot(discord.Client):
             req = detect_game_request(self._also_patch(history, line.text), self.game_adapters, context=context)
             if req is None:
                 noted = [*self.game_adapters, *([EternalReturn(self.patchnotes)] if self.patchnotes is not None else [])]
-                req = detect_changes(line.text, noted, context=context_adapter(before, noted))
+                about = context_adapter(before, noted)
+                req = detect_changes(line.text, noted, context=about) or mode_follow_up(line.text, before, noted, context=about)
             if req is not None:
                 return req
         return None
@@ -1574,13 +1575,20 @@ class YunsooBot(discord.Client):
         """"최신 패치에서 누가 너프됨": told from the official note itself, and from the web only when there is no note to read."""
         key = req.adapter.key
         try:
-            given = await asyncio.to_thread(note_findings, req.adapter, req.patch, datetime.now(KST).date())
+            given = await asyncio.to_thread(note_findings, req.adapter, req.patch, datetime.now(KST).date(), req.asked)
         except Exception as e:
             log.warning("patch note of %s not readable: %s", key, e)
             given = []
-        log.info("what changed in %s: %s", key, [f.title for f in given] or "no note to read, searching")
+        log.info("what changed in %s%s: %s", key, req.asked or "", [f"{f.title} / {f.mode}" for f in given] or "no note to read, searching")
         question = InfoQuestion(key, GAMES[key].name, GAMES[key].domains)
-        out = await asyncio.to_thread(lambda: self.responder.answer_game(history, question, given=given or None))
+
+        def names() -> dict[str, str]:
+            try:
+                heroes = self.charinfo.names() if key == "eternal_return" and self.charinfo is not None else req.adapter.heroes()
+                return {n: n for n in heroes} | (getattr(req.adapter, "aliases", None) or {})
+            except Exception:                              # (they only help to check the answer)
+                return {}
+        out = await asyncio.to_thread(lambda: self.responder.answer_game(history, question, given=given or None, asked=req.asked, names=names()))
         return out if out is not None else await asyncio.to_thread(self.responder.respond, history)
 
     async def _answer_game_request(self, history: list[ChatLine], req: GameRequest) -> Outcome:
@@ -1605,7 +1613,7 @@ class YunsooBot(discord.Client):
                 return "\n".join([adapter.facts(name), *hero_mentions(adapter, name)])
             facts = [await asyncio.to_thread(build, n) for n in req.names]
             log.info("%s take for %s", adapter.key, req.names)
-            return await asyncio.to_thread(self.responder.answer_character, history, facts, adapter.subject)
+            return await asyncio.to_thread(lambda: self.responder.answer_character(history, facts, adapter.subject, game=adapter.key))
         except NewsError as e:
             log.warning("%s %s failed: %s", adapter.key, req.kind, e)
         except Exception:

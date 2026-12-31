@@ -108,7 +108,7 @@ def test_hero_request_gets_facts_and_patch_lines_for_the_commentary(tmp_path):
     bot = make_bot(tmp_path)
     seen = {}
 
-    def answer(history, facts, subject="", live=False, max_lines=3):
+    def answer(history, facts, subject="", game=""):
         seen.update(facts=facts, subject=subject)
         return Outcome(["케일 쎔"], None, False)
 
@@ -123,7 +123,7 @@ class Asked:
     def __init__(self):
         self.calls = []
 
-    def answer_game(self, history, question, given=None):
+    def answer_game(self, history, question, given=None, asked=None, names=None):
         self.calls.append((question, given))
         return Outcome(["케일 버프"], None, False)
 

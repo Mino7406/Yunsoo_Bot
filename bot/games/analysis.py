@@ -12,6 +12,7 @@ from statistics import NormalDist
 
 from bot.games.cardkit import pct
 from bot.games.maplecard import short_set
+from bot.games.modes import LOL_QUEUES as QUEUES
 
 log = logging.getLogger(__name__)
 HEAD = "[분석]"
@@ -22,7 +23,8 @@ GOOD, BAD, NOTE = "강점", "약점", "참고"
 MAYBE = "우연일 수 있는 차이라 단정 못 함"
 
 GUIDES = {
-    "lol": "- '맞라인' 비교는 같은 판에서 같은 자리에 선 상대와 잰 것이라 티어 차이가 이미 빠져 있다. 개인 기량은 이걸 제일 먼저 봐라 (경기 끝 기준이라 라인전만 본 건 아니다).\n"
+    "lol": "- 괄호 안에 모드가 적혀 있으면 그 모드 판만 따진 분석이다. 협곡, 칼바람, 아레나는 서로 다른 게임이니 어느 모드 얘기인지 말하고 뺀 모드와 견주지 마라.\n"
+           "- '맞라인' 비교는 같은 판에서 같은 자리에 선 상대와 잰 것이라 티어 차이가 이미 빠져 있다. 개인 기량은 이걸 제일 먼저 봐라 (경기 끝 기준이라 라인전만 본 건 아니다).\n"
            "- 성장은 앞서는데 지면 데스·한타·운영 문제고, 성장이 밀리는데 이기면 팀이 이겨준 것이다. 이긴 판과 진 판이 어떻게 다른지를 짚어라.\n"
            "- 서폿은 CS·골드·딜로 깎아내리지 말고 시야·킬관여·데스로 봐라.\n"
            "- 랭크 승률이 50% 근처면 제 티어에 있다는 뜻이지 못한다는 뜻이 아니다. 칼바람·아레나만 있으면 실력 판정 말고 노는 판으로 봐라.\n",
@@ -31,6 +33,7 @@ GUIDES = {
                 "- 헤드샷 비율은 오퍼레이터나 산탄총을 쓰면 낮아진다. 그것만으로 에임을 판정하지 마라.\n"
                 "- 개인 성적과 승률이 어긋나면 그게 이 사람의 핵심이다.\n",
     "overwatch": "- 역할마다 보는 게 다르다. 공격은 처치·피해, 지원은 치유와 안 죽는 것, 돌격은 덜 죽으면서 이기는 것이다. 지원을 피해로, 공격을 치유로 평가하지 마라.\n"
+                 "- 역할 고정과 자유 역할, 빠른 대전과 경쟁전은 룰이 다른 게임이다. 괄호 안에 적힌 쪽만 따진 분석이니 그쪽 얘기로만 말해라.\n"
                  "- '본인의 다른 영웅'과의 비교는 같은 사람끼리라 제일 믿을 만하다. 어떤 영웅을 잡아야 하는지, 버려야 하는지로 결론을 내라.\n"
                  "- 티어와 경쟁전이 먼저고, 빠른 대전 승률은 실력의 근거로는 약하다.\n",
     "maple": "- 전투력이나 레벨을 읽어 주지 말고 스펙의 구멍이 어디고 다음에 뭘 올려야 하는지를 짚어라. 스타포스·잠재·HEXA 코어·방어율 무시의 균형을 봐라.\n"
@@ -153,26 +156,48 @@ def _mean(values) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
+def _one_mode(games: list, mode_of, won, first: str) -> tuple[str, list, str]:
+    """(mode, its games, what was left out): games of different modes are different games and are not added up. The mode played most
+    is the one judged, `first` when it is a tie."""
+    by: dict[str, list] = {}
+    for g in games:
+        by.setdefault(mode_of(g), []).append(g)
+    if not by:
+        return first, [], ""
+    mode = max(by, key=lambda m: (len(by[m]), m == first))
+    return mode, by[mode], _left_out([(m, sum(map(won, gs)), len(gs)) for m, gs in by.items() if m != mode])
+
+
+def _left_out(others: list[tuple[str, int, int]]) -> str:
+    said = [f"{name} {n:,}판({w:,}승 {n - w:,}패)" for name, w, n in others if n]
+    return ", ".join(said) + "은 뺌" if said else ""
+
+
 # --- League of Legends ---------------------------------------------------------------------------------------------------------
-ARENA = 1700                                     # teams of two or three: what share of "the team" somebody had means nothing there
+RIFT, ARENA = "소환사의 협곡", "아레나"          # (in the arena, teams of two or three: what share of "the team" somebody had means nothing)
+
+
+def _lol_mode(g: dict) -> str:
+    return next((mode for mode, queues in QUEUES.items() if g["queue"] in queues), RIFT if g["lane"] else "그 밖의 모드")
 
 
 @_never_raises
 def lol(p, champs: dict[str, str], lanes: dict[str, str]) -> str:
     """p: lol.Player. champs, lanes: their Korean names."""
-    games, n = p.games, len(p.games)
-    won, lost = [g for g in games if g["win"]], [g for g in games if not g["win"]]
-    notes = [_record(f"최근 {n}판", len(won), n)]
+    mode, games, left = _one_mode(p.games, _lol_mode, lambda g: g["win"], RIFT)
+    n, won, lost = len(games), [g for g in games if g["win"]], [g for g in games if not g["win"]]
+    basis = f"최근 {n}판" if mode == RIFT and not left else f"{mode} {n}판"
+    notes = [_record(basis, len(won), n)]
     for label, rank, queue in (("솔로랭크", p.solo, 420), ("자유랭크", p.flex, 440)):
         if rank:
-            notes += _season(label, rank.wins, rank.wins + rank.losses, [g["win"] for g in games if g["queue"] == queue])
+            notes += _season(label, rank.wins, rank.wins + rank.losses, [g["win"] for g in p.games if g["queue"] == queue])
     run = next((i for i, g in enumerate(games) if g["win"] != games[0]["win"]), n)
     if run >= 3:
-        notes.append(Note(GOOD if games[0]["win"] else BAD, f"지금 {run}연{'승' if games[0]['win'] else '패'} 중", 1.2 + run * 0.2))
+        notes.append(Note(GOOD if games[0]["win"] else BAD, f"{mode + '만 치면 ' if left else ''}지금 {run}연{'승' if games[0]['win'] else '패'} 중", 1.2 + run * 0.2))
 
     main = max(lanes, key=lambda l: sum(g["lane"] == l for g in games))
     notes += _lane(lanes[main], main, [g for g in games if g["lane"] == main and g.get("foe_gold")])
-    team = [g for g in games if g["queue"] != ARENA and g.get("team_deaths") and g.get("team_gold") and g.get("team_dmg")]
+    team = [g for g in games if mode != ARENA and g.get("team_deaths") and g.get("team_gold") and g.get("team_dmg")]
     if len(team) >= 5:
         notes += _share(team, main if any(g["lane"] == main for g in games) else "")
 
@@ -193,7 +218,7 @@ def lol(p, champs: dict[str, str], lanes: dict[str, str]) -> str:
     if apart(sum(g["win"] for g in long), len(long), len(won) - sum(g["win"] for g in long), n - len(long)):
         w, short = sum(g["win"] for g in long), n - len(long)
         notes.append(Note(NOTE, f"30분 넘긴 판 승률 {_wl(w, len(long))}, 그 전에 끝난 판은 {_wl(len(won) - w, short)}", 1.8))
-    return block("lol", p.name, f"최근 {n}판" if n else "", notes)
+    return block("lol", p.name, ", ".join(x for x in (basis if n else "", left) if x), notes)
 
 
 def _season(label: str, wins: int, games: int, last: list[bool]) -> list[Note | None]:
@@ -262,15 +287,23 @@ def _share(games: list[dict], lane: str) -> list[Note]:
 
 
 # --- VALORANT ------------------------------------------------------------------------------------------------------------------
+STANDARD = ("경쟁전", "일반전", "프리미어")      # one and the same game: first to 13 rounds, with the same money and abilities
 LATEST = 15                                      # the games "lately" is, beside at least as many before them
 
 
 @_never_raises
 def valorant(p, mixed: bool, label: str, games: list[dict], agent_name, role_of, map_name, tier_number, tier_of) -> str:
-    """games: all there are of the page's mode, more than the card shows. mixed: of every mode, then ranked ones go first."""
-    ranked = [g for g in games if g["mode"] == "경쟁전"]
+    """games: all there are of the page's mode, more than the card shows. mixed: of every mode, then ranked ones go first, or else the
+    ones of the mode played most: a K/D out of a deathmatch is none of a game with rounds."""
+    ranked, left = [g for g in games if g["mode"] == "경쟁전"], ""
     if mixed and len(ranked) >= 10:
         games, label = ranked, "경쟁전"
+    elif mixed and games:
+        same = "·".join(m for m in STANDARD if any(g["mode"] == m for g in games))
+        kind, mine, _ = _one_mode(games, lambda g: same if g["mode"] in STANDARD else g["mode"], lambda g: False, same)
+        others = dict.fromkeys(g["mode"] for g in games if not any(g is x for x in mine))
+        left = ", ".join(f"{m} {sum(g['mode'] == m for g in games)}판" for m in others)
+        games, label = mine, kind
     n, decided = len(games), [g for g in games if g["result"] in ("win", "loss")]
     won = lambda g: g["result"] == "win"
     wins = sum(map(won, decided))
@@ -335,7 +368,7 @@ def valorant(p, mixed: bool, label: str, games: list[dict], agent_name, role_of,
             up = w * 2 > len(close)
             notes.append(Note(GOOD if up else BAD, f"두 라운드 차 이내 접전 {len(close)}판 중 {w}승: 접전에 {'강함' if up else '약함'}", 1.8) if sure(w, len(close))
                          else Note(NOTE, f"두 라운드 차 이내 접전 {len(close)}판 중 {w}승: {MAYBE}", 0.8))
-    return block("valorant", p.name, f"{label} 최근 {n}판" if n else "", notes)
+    return block("valorant", p.name, f"{label} 최근 {n}판" + (f", {left}은 뺌" if left else "") if n else "", notes)
 
 
 # --- Overwatch ------------------------------------------------------------------------------------------------------------------
@@ -358,23 +391,41 @@ def overwatch(p, tab: str, name_of, role_of, tier_text, season_name) -> str:
     """p: overwatch.Player. role_of: hero -> tank, damage, support, None when it is not known."""
     label, heroes, notes = "전체", p.heroes, []
     lost = lambda t: max(0, t["games"] - t["wins"] - t["draws"])
+    record = lambda what, t: _record(what, t["wins"], t["wins"] + lost(t))
+    queue = None                                                          # role queue and open queue are different games: one of them is judged
     if tab in ("comp", "season"):
         season, t, heroes = p.seasons[0] if p.seasons else (None, dict.fromkeys(("games", "wins", "draws"), 0), [])
         label = "경쟁전" + (f" {season_name(season)}" if season else "")
-        notes.append(_record(label, t["wins"], t["wins"] + lost(t)))
+        parts = p.queues.get(season) or {}
+        if parts:
+            queue = max(parts, key=lambda q: parts[q][0]["games"])
+            t, heroes = parts[queue]
+            label += f" {queue}"
+        notes.append(record(label, t))
+        left = _left_out([(q, x["wins"], x["wins"] + lost(x)) for q, (x, _) in parts.items() if q != queue])
+        label += f", {left}" if left else ""
     elif tab == "quick":
         label, heroes = "빠른 대전", p.quick_heroes
     if tab in ("all", "quick") and p.quick:
         notes.append(_record("빠른 대전", p.quick["wins"], p.quick["wins"] + lost(p.quick)))
     if tab == "all" and p.comp:
-        notes.append(_record("경쟁전", p.comp["wins"], p.comp["wins"] + lost(p.comp)))
+        parts = p.queues.get(None) or {}
+        notes += [record(f"경쟁전 {q}", t) for q, (t, _) in parts.items()] if len(parts) > 1 else [record("경쟁전", p.comp)]
+        kinds = {"빠른 대전": p.quick_heroes, **({f"경쟁전 {q}": hs for q, (_, hs) in parts.items()} or {"경쟁전": p.comp_heroes})}
+        kinds = {k: hs for k, hs in kinds.items() if hs}
+        if len(kinds) > 1:                                                # a hero's numbers in one are no yardstick for another's in the other
+            kind = max(kinds, key=lambda k: sum(t["seconds"] for _, t in kinds[k]))
+            label, heroes = f"전체, 영웅은 {kind} 기준", kinds[kind]
         if p.quick and p.comp["games"] * 10 <= p.quick["games"]:
             notes.append(Note(NOTE, f"경쟁전은 {p.comp['games']:,}판, 빠른 대전은 {p.quick['games']:,}판: 경쟁전은 거의 안 함", 1.5))
     if tab != "quick":
-        played = [(s, t) for s, t, _ in p.seasons if s and t["wins"] + lost(t)]
+        if queue is None and p.queues.get(None):
+            queue = max(p.queues[None], key=lambda q: p.queues[None][q][0]["games"])
+        played = [(s, t) for s, whole, _ in p.seasons if s and (t := p.queues[s][queue][0] if queue in p.queues.get(s, {}) else None if queue else whole)
+                  and t["wins"] + lost(t)]
         if len(played) >= 2 and played[0][0] == p.seasons[0][0]:
             (s1, a), (s2, b) = played[:2]
-            notes.append(_trend(season_name(s1), a["wins"], a["wins"] + lost(a), f"직전 {season_name(s2)}", b["wins"], b["wins"] + lost(b)))
+            notes.append(_trend(season_name(s1) + (f" {queue}" if queue else ""), a["wins"], a["wins"] + lost(a), f"직전 {season_name(s2)}", b["wins"], b["wins"] + lost(b)))
 
     time = sum(t["seconds"] for _, t in heroes)
     roles: dict[str, int] = {}

@@ -41,6 +41,7 @@ class Finding:
     title: str = ""
     quote: str = ""          # the words on the page it rests on
     day: date | None = None  # when the page was last changed, if the search knows
+    mode: str = ""           # of a patch note: the mode of the game this part of it is about (bot/games/modes.py)
 
 
 @dataclass

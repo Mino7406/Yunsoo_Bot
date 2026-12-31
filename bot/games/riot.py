@@ -2,7 +2,7 @@
 patch notes). Hero facts are the static numbers plus what the latest patch notes changed for that champion/agent."""
 import json
 
-from bot.games.common import Cache, PatchEntry, html_lines, http_text, mentions, riot_patch_entries
+from bot.games.common import Cache, PatchEntry, by_mode, html_lines, http_text, riot_patch_entries
 
 DAY = 24 * 3600
 LOL_BASE = "https://www.leagueoflegends.com"
@@ -37,7 +37,7 @@ class LeagueOfLegends:
         return self._cache.get("patches", 600, lambda: riot_patch_entries(self._get(f"{LOL_BASE}/ko-kr/news/tags/patch-notes/"), LOL_BASE))
 
     def patch_text(self, entry: PatchEntry) -> list[str]:
-        return self._cache.get("text:" + entry.key, 6 * 3600, lambda: html_lines(self._get(entry.url)))
+        return self._cache.get("text:" + entry.key, 6 * 3600, lambda: html_lines(self._get(entry.url), ("h2",)))
 
     def facts(self, name: str) -> str:
         c = self._champions().get(name)
@@ -76,7 +76,7 @@ class Valorant:
         return self._cache.get("patches", 600, lambda: riot_patch_entries(self._get(f"{VALO_BASE}/ko-kr/news/game-updates/"), VALO_BASE))
 
     def patch_text(self, entry: PatchEntry) -> list[str]:
-        return self._cache.get("text:" + entry.key, 6 * 3600, lambda: html_lines(self._get(entry.url)))
+        return self._cache.get("text:" + entry.key, 6 * 3600, lambda: html_lines(self._get(entry.url), ("h1", "h2")))
 
     def facts(self, name: str) -> str:
         a = self._agents().get(name)
@@ -88,13 +88,22 @@ class Valorant:
         return "\n".join(lines)
 
 
+LOOK_BACK, LOOK_DAYS = 6, 45      # notes read for one hero (most of a game's are small fixes), and how old they may be
+
+
 def hero_mentions(adapter, name: str, patches: int = 2) -> list[str]:
-    """Lines of the newest patch notes that are about this hero, each block headed by the patch title."""
+    """What the newest patch notes that are about this hero say, each block headed by the patch title and, where a game has modes that
+    are balanced apart, by the mode."""
     out: list[str] = []
-    names = set(adapter.heroes())
-    for entry in adapter.patches()[:patches]:
-        got = mentions(adapter.patch_text(entry), name, names)
-        if got:
-            out.append(f"[{entry.title} 에서 {name}]")
-            out.extend(got)
+    names, entries = set(adapter.heroes()), adapter.patches()
+    for entry in entries[:LOOK_BACK]:
+        if entry.day and entries[0].day and (entries[0].day - entry.day).days > LOOK_DAYS:
+            break
+        got = by_mode(adapter.key, adapter.patch_text(entry), name, names)
+        for mode, lines in got:
+            out.append(f"[{entry.title} 에서 {name}{' / ' + mode if mode else ''}]")
+            out.extend(lines)
+        patches -= bool(got)
+        if not patches:
+            break
     return out

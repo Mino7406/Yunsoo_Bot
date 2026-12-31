@@ -31,10 +31,10 @@ def _streak(matches: list[Match]) -> Point | None:
         n += 1
     if n < 3:
         return None
-    ranks = ", ".join(f"{m.rank}등" for m in matches[:min(n, 6)])
+    ranks = "" if matches[0].mode == COBALT else f" ({', '.join(f'{m.rank}등' for m in matches[:min(n, 6)])})"
     if first:
-        return Point("칭찬", f"지금 {n}연승 중 ({ranks})", 2.0 + n * 0.7)
-    return Point("놀림", f"지금 {n}연패 중 ({ranks})", 2.4 + n * 0.8)
+        return Point("칭찬", f"지금 {n}연승 중{ranks}", 2.0 + n * 0.7)
+    return Point("놀림", f"지금 {n}연패 중{ranks}", 2.4 + n * 0.8)
 
 
 def _mmr(matches: list[Match]) -> Point | None:
@@ -183,6 +183,14 @@ def _norm(name: str) -> str:
     return "".join(ch for ch in name.lower() if ch.isalnum())
 
 
+def _one_mode(matches: list[Match]) -> tuple[list[Match], str]:
+    """(the games that can be added up, what is said about the rest): in cobalt two teams fight and one of them wins, on the island one
+    out of many does, so neither kills and deaths nor wins of the two make one number. The one played more is judged."""
+    cobalt, island = [m for m in matches if m.mode == COBALT], [m for m in matches if m.mode != COBALT]
+    mine, rest, name = (cobalt, island, "루미아 섬") if len(cobalt) > len(island) else (island, cobalt, "코발트")
+    return mine, f" ({name} {len(rest)}판은 빼고 셈)" if rest else ""
+
+
 def points(matches: list[Match], names: dict[int, str] | None = None, killer_names: dict[str, str] | None = None,
            shown: int | None = None) -> list[Point]:
     """The strongest few observations, loudest first. `killer_names` maps a normalised English character name to Korean.
@@ -194,9 +202,12 @@ def points(matches: list[Match], names: dict[int, str] | None = None, killer_nam
     names = names or {}
     ko = killer_names or {}
     seen = matches[:shown] if shown else matches
-    found = [_streak(matches), _mmr(matches), _quits(matches), _placing(matches), _kda(matches), _deaths(matches),
-             _worst_game(seen), _killers(matches, ko), _night(seen), _damage_but_lost(seen), _one_trick(matches, names), _no_ranked(matches),
-             _kda_vs_winrate(matches), _winrate(matches)]
+    mine, rest = _one_mode(matches)
+    alike = [_streak(mine), _kda(mine), _deaths(mine), _damage_but_lost(_one_mode(seen)[0]), _one_trick(mine, names), _kda_vs_winrate(mine), _winrate(mine)]
+    for p in alike:
+        if p:
+            p.text += rest
+    found = [*alike, _mmr(matches), _quits(matches), _placing(matches), _worst_game(seen), _killers(matches, ko), _night(seen), _no_ranked(matches)]
     return sorted((p for p in found if p), key=lambda p: -p.weight)[:TOP_POINTS]
 
 

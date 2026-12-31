@@ -15,6 +15,7 @@ from bot.er.news import NewsError
 from bot.games import analysis, cards
 from bot.games.cardkit import (BODY, BOTTOM, HOLE, INK, MUTED, RX, SIDE, WIDTH, WIN, X, Canvas, ago, pct, rate_color, result_color, tint_of)
 from bot.games.common import Cache, http_status, http_text
+from bot.games.modes import LOL_QUEUES
 from bot.games.wfprofile import ProfileError
 
 ASIA, KR = "https://asia.api.riotgames.com", "https://kr.api.riotgames.com"
@@ -30,9 +31,9 @@ TIERS = {"IRON": "아이언", "BRONZE": "브론즈", "SILVER": "실버", "GOLD":
          "DIAMOND": "다이아몬드", "MASTER": "마스터", "GRANDMASTER": "그랜드마스터", "CHALLENGER": "챌린저"}
 APEX = {"MASTER", "GRANDMASTER", "CHALLENGER"}                      # these have no divisions
 DIVISIONS = {"I": 1, "II": 2, "III": 3, "IV": 4}
-TABS = {"all": ("전체", ()), "solo": ("솔랭", (420,)), "flex": ("자랭", (440,)), "normal": ("일반", (400, 430, 490)), "aram": ("칼바람", (450,)),
-        "arena": ("아레나", (1700,))}                                  # key -> (what the card calls it, Riot's queue numbers; none = every queue)
-QUEUES = {420: "솔로랭크", 440: "자유랭크", 450: "칼바람", 400: "일반", 430: "일반", 490: "빠른 대전", 1700: "아레나"}
+TABS = {"all": ("전체", ()), "solo": ("솔랭", (420,)), "flex": ("자랭", (440,)), "normal": ("일반", (400, 430, 480, 490)), "aram": ("칼바람", (450,)),
+        "arena": ("아레나", (1700, 1710, 1750))}                                  # key -> (what the card calls it, Riot's queue numbers; none = every queue)
+QUEUES = {q: label for queues in LOL_QUEUES.values() for q, label in queues.items()}
 LANES = {"TOP": ("탑", "top"), "JUNGLE": ("정글", "jungle"), "MIDDLE": ("미드", "mid"), "BOTTOM": ("원딜", "adc"), "UTILITY": ("서폿", "support")}
 MULTI = {2: "더블킬", 3: "트리플킬", 4: "쿼드라킬", 5: "펜타킬"}
 MULTI_TINT = "#e5484d"

@@ -1,13 +1,14 @@
 """What a message asks about LoL, Valorant, Overwatch, Warframe or MapleStory: a patch note, a take on a hero/champion/weapon,
 or (Warframe) what is going on in the game right now. The answer is made in main.py from the adapters' data."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 from bot.er.charinfo import _ASKING, _PLAYER_STATS, find_character_names
 from bot.er.news import KST
 from bot.er.patchnote import _PATCH_RE, PatchRequest, parse_patch_request
 from bot.gameinfo import GAMES, _mentions, asks
+from bot.games import modes
 from bot.games.others import WORLD_TOPICS
 
 _WORLD_ASK = re.compile(r"뭐|뭔|언제|어디|지금|알려|보여|있[음나어냐]|몇|어때|떴|열려|와\b|옴\b|오냐|가냐|가야|해야|돌[까아려]|종류|뭐야|뭐임")
@@ -22,6 +23,7 @@ class GameRequest:
     patch: PatchRequest | None = None
     names: list[str] | None = None
     topics: list[str] | None = None
+    asked: list[str] = field(default_factory=list)     # "changes": the modes of the game the question names (bot/games/modes.py)
 
 
 def game_in(text: str, adapters) -> object | None:
@@ -57,7 +59,22 @@ def detect_changes(text: str, adapters, context=None, today: date | None = None)
         adapter = context
     if adapter is None:
         return None
-    return GameRequest("changes", adapter, patch=parse_patch_request(text, today or datetime.now(KST).date()))
+    return GameRequest("changes", adapter, patch=parse_patch_request(text, today or datetime.now(KST).date()), asked=modes.named(adapter.key, text))
+
+
+_ONLY_A_MODE_RE = re.compile(r"(?:(?:그럼|그러면|그리고|근데|아니|글고)\s*)?(?:[은는도]|에선|에서는?|기준(?:으로)?[은는]?|으로[는]?)?\s*"
+                             r"(?:누구|누가|뭐|뭔데|어떰|어때|어떤데|어떰|어떻게\s?됨|알려줘|너프됨|버프됨)?\s*(?:임|야|인데|바뀜|너프됨|버프됨)?\s*\?*")
+
+
+def mode_follow_up(text: str, before: list[str], adapters, context=None, today: date | None = None) -> GameRequest | None:
+    """"그럼 5대5는?" after "최신 패치에서 누가 너프됨?": the same question about another mode."""
+    for earlier in reversed(before[-4:]):
+        req = detect_changes(earlier, adapters, context, today)
+        if req is not None:
+            asked = modes.named(req.adapter.key, text)
+            rest = " ".join(modes.unnamed(req.adapter.key, text).split())
+            return replace(req, asked=asked) if asked and _ONLY_A_MODE_RE.fullmatch(rest) else None
+    return None
 
 
 def detect_game_request(text: str, adapters, context=None, today: date | None = None) -> GameRequest | None:

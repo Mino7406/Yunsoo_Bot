@@ -23,18 +23,21 @@ _OW_TITLE = re.compile(r"패치 노트\s*[-–—]\s*(\d{4})년\s*(\d{1,2})월\s
 _OW_HEADING = re.compile(r"오버워치 패치 노트\s*[-–—]\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
 _OW_NUXT = re.compile(r'id="__NUXT_DATA__"[^>]*>(.*?)</script>', re.S)
 _OW_POSTED = re.compile(r"\d+\s*(?:초|분|시간|일)\s*전|방금\s*전|\d{4}[.\-]\s*\d{1,2}[.\-]\s*\d{1,2}\.?")
-_OW_NAME = re.compile(r'PatchNotesHeroUpdate-name[^>]*>\s*([^<]+?)\s*<')
+_OW_NAME = re.compile(r'class="PatchNotesHeroUpdate-name[^"]*"[^>]*>\s*([^<]+?)\s*<')
+_OW_BOTH = re.compile(r"<li>\s*<em>(.*?)</em>\s*</li>", re.S)
 _OW_KNOWN = ("D.Va", "도미나", "라인하르트", "레킹볼", "로드호그", "마우가", "시그마", "오리사", "윈스턴", "자리야", "정커퀸", "해저드", "둠피스트",
              "애쉬", "바스티온", "캐서디", "에코", "겐지", "파라", "정크랫", "메이", "한조", "리퍼", "솔저: 76", "솜브라", "소전", "시메트라",
              "토르비욘", "트레이서", "위도우메이커", "벤처", "프레야", "아나", "바티스트", "브리기테", "일리아리", "키리코", "라이프위버",
-             "루시우", "메르시", "모이라", "주노", "젠야타", "엠레", "시에라")
+             "루시우", "메르시", "모이라", "주노", "젠야타", "엠레", "시에라", "라마트라", "D.Mon", "독트린", "안란", "벤데타", "시온", "허드슨", "우양", "미즈키",
+             "제트팩 캣")
 OW_ALIASES = {"디바": "D.Va", "솔져": "솔저: 76", "솔저": "솔저: 76", "솔저76": "솔저: 76", "정크퀸": "정커퀸", "위도우": "위도우메이커", "위도": "위도우메이커"}
 
 
 def parse_overwatch_patches(page: str, base: str = OW_BASE) -> list[PatchEntry]:
     """The "패치 노트 – YYYY년 M월 D일" posts on Nexon's board page. The page embeds its posts in __NUXT_DATA__: one flat
     JSON array where each field of a post object is the position of its value in that array, not the value itself.
-    The key is the date (ow-YYYY-MM-DD), as when Blizzard's site was read, so a patch already announced is not again."""
+    The key is the date (ow-YYYY-MM-DD), as when Blizzard's site was read, so a patch already announced is not again. An appendix
+    ("... 12월 9일 - 부록") has the date of the note it belongs to and a key of its own: it once took that note's place."""
     m = _OW_NUXT.search(page)
     if not m:
         return []
@@ -56,8 +59,9 @@ def parse_overwatch_patches(page: str, base: str = OW_BASE) -> list[PatchEntry]:
         if not t:
             continue
         day = date(int(t.group(1)), int(t.group(2)), int(t.group(3)))
-        key = f"ow-{day.isoformat()}"
-        found.setdefault(key, PatchEntry(key, title.strip(), f"{base}/news/patchnotes/{no}", day))
+        more = title[t.end():].strip(" -–—")
+        key = f"ow-{day.isoformat()}" + (f"-{more}" if more else "")
+        found.setdefault(key, PatchEntry(key, title.strip(), f"{base}/news/patchnotes/{no}", day, bool(more)))
     return list(found.values())
 
 
@@ -74,7 +78,7 @@ class Overwatch:
 
     def patches(self) -> list[PatchEntry]:
         return sorted(self._cache.get("patches", 600, lambda: parse_overwatch_patches(self._get(OW_LIST))),
-                      key=lambda e: e.day or date.min, reverse=True)
+                      key=lambda e: (e.day or date.min, not e.extra), reverse=True)
 
     def _page(self, entry: PatchEntry) -> str:
         return self._cache.get(f"page:{entry.url}", 6 * HOUR, lambda: self._get(entry.url))
@@ -89,8 +93,12 @@ class Overwatch:
         return sorted(names)
 
     def patch_text(self, entry: PatchEntry) -> list[str]:
-        """The body of one patch post: from under its heading (the posted-when line dropped) to the share buttons."""
-        lines = html_lines(self._page(entry))
+        """The body of one patch post: from under its heading (the posted-when line dropped) to the share buttons. What a 5v5 part has in
+        italics holds for 6v6 as well, which it says once at the top: here every such line says so itself."""
+        page = self._page(entry)
+        if "기울임꼴" in page:
+            page = _OW_BOTH.sub(r"<li>\1 (5대5·6대6 공통)</li>", page)
+        lines = html_lines(page, ("h4",))
         start = next((i for i, l in enumerate(lines) if _OW_HEADING.search(l) and "|" not in l), None)
         if start is None:
             return []
