@@ -49,7 +49,7 @@ from bot.er.coupons import Coupon, CouponWatcher, announcement
 from bot.er.news import KST, NewsError, OfficialNews
 from bot.er.patchnote import PatchNotes, PatchWatcher, detect_patch_request
 from bot import holdon, webread
-from bot.games import (accounts as accounts_mod, asking, cards, gameprofiles, intent, maplechar, maplepick, newcomers, recordmenu, recordtabs, steam, steambook, versus,
+from bot.games import (accounts as accounts_mod, analysis, asking, cards, gameprofiles, intent, maplechar, maplepick, newcomers, recordmenu, recordtabs, steam, steambook, versus,
                        wfprofile)
 from bot.er.intent import _GAME_RE as ACCOUNT_ER_RE
 from bot.games.accounts import LABELS as ACCOUNT_LABELS, WARFRAME_KEYS, detect_wf_code, detect_wf_stats, GameAccounts, Query, Teaching, detect_denials, detect_query, detect_teachings, profile_url, _people_in as people_in
@@ -2029,18 +2029,22 @@ class YunsooBot(discord.Client):
         return out
 
     async def _verdict(self, history: list[ChatLine], subject: str, pics) -> list[str]:
-        """A one-line take on the stats card just posted (a card that came out, not a link or an error). Never raises."""
+        """What he makes of the stats card just posted (a card that came out, not a link or an error): the analysis of the record weighed up,
+        or a remark on the numbers where there is none. Never raises."""
         facts, self._card_facts = self._card_facts, []
         if not pics or not facts:
             return []
         extra = ("방금 전적 카드를 보여줬다. 카드에 이미 보이는 수치를 줄줄이 반복하지 말고 눈에 띄는 한두 개(레벨·랭킹·티어·승률 등)를 짚어서 "
                  "친구한테 한마디 평가해라. 높으면 인정하거나 부러워하고, 낮거나 비어 있으면 가볍게 놀려라. 자료에 없는 건 지어내지 마라.\n" + versus.RULE)
         try:
-            out = await asyncio.to_thread(self.responder.answer_character, history, facts, subject, False, 2, extra)
+            if analysis.games_in(facts):
+                most, out = 3, await asyncio.to_thread(self.responder.judge_record, history, facts, subject, versus.RULE)
+            else:
+                most, out = 2, await asyncio.to_thread(self.responder.answer_character, history, facts, subject, False, 2, extra)
             wrong = [m for m in out.messages if not versus.honest(m, facts)]
             if wrong:
                 log.info("left out of the verdict, not true of him: %s", wrong)
-            return [m for m in out.messages if m and m not in wrong][:2]
+            return [m for m in out.messages if m and m not in wrong][:most]
         except Exception:
             log.exception("verdict on the stats card failed")
             return []

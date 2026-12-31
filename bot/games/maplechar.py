@@ -5,7 +5,7 @@ import logging
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from bot.games import cards, maplecard
+from bot.games import analysis, cards, maplecard
 from bot.games.common import Cache, http_error_text, http_status, http_text
 from bot.games.maplecard import short_ability, short_set
 from bot.games.wfprofile import ProfileError
@@ -174,5 +174,5 @@ def card_for(name: str, key: str, ranking: str = "", get=http_text) -> bytes:
     best = sorted(v["gear"].items(), key=lambda x: -x[1]["stars"])[:5]
     cards.add_facts([f"{v['name']} / {v['job']} · {v['world']} / Lv.{v['level']} ({v['exp']:.2f}%)", f"전투력 {v['power']}" if v["power"] else "",
                      *(f"{label} {value}" for label, value in [*v["records"], *v["stats"]]), *(f"{a} ({g} 어빌리티)" for a, g in v["ability"]),
-                     *(f"{slot} {g['name']} {g['stars']}성 {g['grade'] or '잠재 없음'}" for slot, g in best)])
+                     *(f"{slot} {g['name']} {g['stars']}성 {g['grade'] or '잠재 없음'}" for slot, g in best), analysis.maple(parts)])
     return maplecard.draw(v, pics.get("me"), {k[1]: p for k, p in pics.items() if k[0] == "gear"}, {k[1]: p for k, p in pics.items() if k[0] == "core"})

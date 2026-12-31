@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from bot.er.news import NewsError
-from bot.games import cards
+from bot.games import analysis, cards
 from bot.games.cardkit import RX, WIDTH, X, Canvas, ago, head_of, pct, result_color
 from bot.games.common import Cache, http_status, http_text
 from bot.games.wfprofile import ProfileError
@@ -43,6 +43,18 @@ def tier_ko(name: str) -> str:
     """"Gold 2" -> "골드 2", "" -> "언랭크"."""
     word, _, rest = (name or "unranked").strip().partition(" ")
     return f"{TIERS.get(word.lower(), word)} {rest}".strip()
+
+
+def tier_number(name: str) -> int | None:
+    """The number a match gives for a tier: "Iron 1" is 3, every division one more, "Radiant" 27. None without a rank."""
+    word, _, division = (name or "").strip().lower().partition(" ")
+    at = list(TIERS).index(word) if word in TIERS else 99
+    return None if at > 8 else 27 if at == 8 else 3 + at * 3 + (int(division) if division in ("1", "2", "3") else 1) - 1
+
+
+def tier_of(number: int) -> str:
+    """The other way round, in Korean: 12 is "골드 1"; "" for no rank."""
+    return "" if not 3 <= number <= 27 else TIERS["radiant"] if number == 27 else f"{list(TIERS.values())[(number - 3) // 3]} {(number - 3) % 3 + 1}"
 
 
 def _dict(x) -> dict:
@@ -90,7 +102,7 @@ def parse_games(data) -> list[dict]:
                     "agent": agent.get("id") or "", "agent_name": agent.get("name") or "?", "tier": _int(st.get("tier")),
                     "k": _int(st.get("kills")), "d": _int(st.get("deaths")), "a": _int(st.get("assists")), "score": _int(st.get("score")),
                     "head": _int(shots.get("head")), "shots": sum(_int(shots.get(x)) for x in ("head", "body", "leg")),
-                    "damage": _int(_dict(st.get("damage")).get("made"))})
+                    "damage": _int(_dict(st.get("damage")).get("made")), "taken": _int(_dict(st.get("damage")).get("received"))})
     return sorted(out, key=lambda g: -g["ts"])
 
 
@@ -155,7 +167,7 @@ def _tables(get=http_text) -> dict:
         agents, maps, tiers = (json.loads(get(f"{TABLES}/{path}"))["data"] for path in
                                ("agents?language=ko-KR&isPlayableCharacter=true", "maps?language=ko-KR", "competitivetiers"))
         tiers = [t for t in tiers[-1]["tiers"] if t.get("smallIcon")]
-        return {"agents": {a["uuid"]: (a["displayName"], a.get("displayIcon"), a.get("fullPortrait")) for a in agents},
+        return {"agents": {a["uuid"]: (a["displayName"], a.get("displayIcon"), a.get("fullPortrait"), (a.get("role") or {}).get("displayName") or "") for a in agents},
                 "maps": {m["uuid"]: (m["displayName"], m.get("listViewIcon")) for m in maps},
                 "tiers": {t["tier"]: t["smallIcon"] for t in tiers},
                 "names": {(t.get("tierName") or "").strip().lower(): t.get("largeIcon") or t["smallIcon"] for t in tiers}}
@@ -187,9 +199,10 @@ def summarize(games: list[dict]) -> dict:
 
 
 def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -> bytes:
-    games, now = [g for g in p.games if tab == "all" or g["mode"] == TABS[tab]][:GAMES], now or time.time()
+    every, now = [g for g in p.games if tab == "all" or g["mode"] == TABS[tab]], now or time.time()
+    games = every[:GAMES]
     s, t = summarize(games), _tables(get)
-    none = ("", None, None)
+    none = ("", None, None, "")
     top = s["agents"][0][0] if s["agents"] else ""
     urls = {"tier": t["names"].get(p.tier.strip().lower()), "card": f"https://media.valorant-api.com/playercards/{p.card}/wideart.png" if p.card else None}
     urls |= {f"agent{a}": t["agents"].get(a, none)[1] for a in {*(x[0] for x in s["agents"]), *(g["agent"] for g in games[:SHOWN])}}
@@ -208,7 +221,9 @@ def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -
     rank = tier_ko(p.tier) + (f" · {p.rr} RR" if p.rr is not None else "")
     cards.add_facts([f"{p.name} / 발로란트 / {rank}", f"최고 티어: {tier_ko(p.peak)}" if p.peak else "",
                      f"최근 {s['n']}판: {s['wins']}승 {s['losses']}패, K/D {s['kd']}, ACS {number(s['acs'])}, 헤드샷 {pct(s['hs'])}" if s["n"] else "최근 경기 없음",
-                     *(f"많이 한 요원 {agent_name(a, en)}: {n}판 {w}승, K/D {kd}" for a, en, n, w, kd in s["agents"])])
+                     *(f"많이 한 요원 {agent_name(a, en)}: {n}판 {w}승, K/D {kd}" for a, en, n, w, kd in s["agents"]),
+                     analysis.valorant(p, tab == "all", TABS[tab], every, agent_name, lambda a: t["agents"].get(a, none)[3],
+                                       lambda m, english: t["maps"].get(m, none)[0] or english, tier_number, tier_of)])
     c = Canvas(WIDTH if games else 900)
     accent = cards.ACCENTS["valorant"]
     c.header(p.name, line=rank, detail=f"최고 {tier_ko(p.peak)}" if p.peak else "경쟁전", emblem=pics.get("tier"), card=pics.get("card"), card_w=424,

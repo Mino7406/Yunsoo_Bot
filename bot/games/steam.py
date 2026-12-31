@@ -2,9 +2,10 @@
 weeks, drawn as one card. Only works for profiles whose game details and hours are public. Every failure is a ProfileError."""
 import json
 import re
+import time
 import urllib.parse
 
-from bot.games import cards
+from bot.games import analysis, cards
 from bot.games.common import Cache, http_status, http_text
 from bot.games.wfprofile import ProfileError
 
@@ -119,4 +120,6 @@ def card_for(ref: str, key: str, get=http_text) -> bytes:
     games = sorted(p["games"], key=lambda g: -g.get("playtime_forever", 0))[:8]
     avatar, *arts = cards.fetch_icons([p.get("avatar"), *[ART.format(app=g["appid"]) for g in games]])
     icons = cards.fetch_icons([ICON.format(app=g["appid"], icon=g["img_icon_url"]) if g.get("img_icon_url") and not art else None for g, art in zip(games, arts)])
-    return card(p, icons, avatar, arts)
+    png = card(p, icons, avatar, arts)
+    cards.add_facts([analysis.steam(p, time.time())])
+    return png

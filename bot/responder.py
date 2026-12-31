@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bot.gameinfo import SOURCE_KINDS, InfoQuestion, source_kind
-from bot.games import versus
-from bot.llm import CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
+from bot.games import analysis, versus
+from bot.llm import CACHE_BREAK, CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
-                         retrieval_query, voice_head, voice_tail, is_flowing, QUESTION_EMOJI)
+                         retrieval_query, voice_flex, voice_head, voice_static, voice_tail, is_flowing, QUESTION_EMOJI)
 from bot.trigger import is_called, refers_to_real, strip_invocation
 from bot.unprompted import EOM_LINES
 
@@ -233,6 +233,9 @@ _QUANTITY_RE = re.compile(r"\d+(?:[.,]\d+)*|[수몇]\s?[십백천만](?=\s?(?:[�
 _ONLY_RE = re.compile(r"에서만|에게만|한테만|유일|밖에\s?(?:안|못)\s?(?:나|얻|구|드|주|줌)")
 _ONLY_BACKED_RE = re.compile(r"(?<![\d십백천지다])만(?=[\s.,)]|$)|유일|밖에|전용")   # not the 만 of "하지만", "다만"
 _SWEAR_NUMBER_RE = re.compile(r"(?<=[시씨븅병빙개새지좆조존꺼애느이염엠])\d{1,2}(?=[가-힣])(?![억만천백조개번원명판배초분시월일층성강렙퍼])")   # "시1발", "븅1신"
+
+
+_NAMES_WITH_NUMBERS = "솔져:76"      # his own hero: no figure that a record would have to back
 
 
 def _numbers(text: str) -> set[str]:
@@ -900,6 +903,11 @@ class Responder:
         backing = " ".join([*(f"{f.text} {f.quote} {f.title}" for f in findings), *unknown, question, *(known or [])])
         dates = " ".join(d.isoformat() for d in (datetime.date.today(), *(f.day for f in findings if f.day)))
         limit = MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES
+        return self._backed(system, prompt, backing, dates, limit, "[확인된 사실]")
+
+    def _backed(self, system: str, prompt: str, backing: str, dates: str, limit: int, source: str) -> list[str]:
+        """What the model says, every number of it found in what it was given (which the prompt calls `source`). Redone once, then the
+        lines that are still wrong are left out."""
         again = ""
         for _ in range(2):
             self.stats["calls"] += 1
@@ -908,8 +916,8 @@ class Responder:
             wrong = [w for m in messages for w in unbacked(m, backing, dates)]
             if not wrong:
                 return messages
-            log.info("not in the findings: %s in %s", wrong, messages)
-            again = f"\n\n방금 쓴 답의 {', '.join(repr(w) for w in dict.fromkeys(wrong))} 은(는) [확인된 사실]에 없다. 그 말은 빼고 다시 답해라."
+            log.info("not in what it was given: %s in %s", wrong, messages)
+            again = f"\n\n방금 쓴 답의 {', '.join(repr(w) for w in dict.fromkeys(wrong))} 은(는) {source}에 없다. 그 말은 빼고 다시 답해라."
         self.stats["unbacked"] = self.stats.get("unbacked", 0) + 1
         return [m for m in messages if not unbacked(m, backing, dates)]
 
@@ -1124,6 +1132,40 @@ class Responder:
         if r.reply:
             messages, _ = self._clean_messages([m for m in (_plain_chat_line(x) for x in r.messages) if m])
         return Outcome(messages[:max_lines], None, False)  # up to three lines: the exact numbers need room
+
+    def judge_record(self, history: list[ChatLine], facts: list[str], subject: str, more: str = "") -> Outcome:
+        """The verdict on a record that was analysed (bot/games/analysis.py): what kind of player this is and why, not a number read out.
+        A line with a number that is not in the record is redone once, then left out."""
+        head = (
+            "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. "
+            f"방금 {subject} 카드를 보여줬고, 이제 그 기록을 제대로 뜯어본 평가를 할 차례다. 아래 [자료]의 '{analysis.HEAD}' 줄들은 기록 전체를 계산해서 나온 것이다.\n"
+            "\n[평가하는 법] — 정확한 게 제일 중요하다\n"
+            "- 카드에 보이는 숫자를 읽어 주는 건 평가가 아니다. 분석 줄 두세 개를 엮어서 이 사람이 어떤 유형이고 왜 그런 결과가 나오는지 결론을 내라 "
+            "(예: '라인에선 맨날 이기는데 진 판마다 혼자 다 죽어서 토해냄').\n"
+            "- 첫 줄은 결론, 다음 줄은 그 근거가 되는 숫자 한두 개, 남으면 제일 먼저 고칠 것이나 진짜 인정할 것. 할 말이 없으면 줄을 줄여라.\n"
+            "- '우연일 수 있는', '판단 못 함', '단정 못 함'이라고 적힌 건 그대로 받아들여라. 그걸로 잘한다 못한다 하지 말고, 말하더라도 '아직 모름' 정도로 해라.\n"
+            "- 강점과 약점은 적힌 대로다. 약점을 칭찬하거나 강점을 까지 마라. 약점은 친구답게 콕 찔러 놀리고 강점은 인정해라.\n"
+            "- 숫자와 이름은 자료에 적힌 그대로만 써라. 반올림하거나 새로 계산하지 말고, 어느 영웅·챔피언·맵·부위의 숫자인지 바꿔 말하지 마라. "
+            "다른 사람들 평균이나 상위 몇 퍼센트처럼 자료에 없는 비교는 하지 마라.\n"
+            "- 기록이 여러 명이나 여러 게임이면 누구의 무엇인지 헷갈리지 않게 이름을 붙여 말해라.\n"
+            "\n[이 게임 보는 법]\n" + "".join(analysis.GUIDES[g] for g in analysis.games_in(facts)) + more +
+            "\n[말하는 법]\n"
+            f"- 1~{MAX_GAME_LINES}줄, 한 줄은 50자 안팎 (근거를 말하려면 조금 길어져도 된다). 설명문 말고 채팅에서 툭 던지는 말로.\n"
+            "- 목록·번호·마크다운·존댓말 금지. '분석 결과', '자료에 따르면' 같은 말도 금지.\n"
+            '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
+        system = "\n\n".join(voice_static(self._data)) + CACHE_BREAK + "\n\n".join(
+            [*voice_flex(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history)), head])
+        prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[자료]\n" + "\n\n".join(facts) + "\n\n▶ 윤수로서 이 기록을 평가해라."
+        try:
+            messages = self._backed(system, prompt, " ".join([*facts, subject, _NAMES_WITH_NUMBERS]), "", MAX_GAME_LINES, "[자료]")
+        except LLMRateLimited:
+            self.stats["rate_limited"] += 1
+            return Outcome([QUOTA_MESSAGE], None, True)
+        except (LLMBlocked, LLMUnavailable) as e:
+            log.warning("the verdict on a record failed: %s", e)
+            return Outcome([], None, False)
+        messages, _ = self._clean_messages(messages)
+        return Outcome(messages, None, False)
 
     @staticmethod
     def _repeats(messages: list[str], recent: list[str]) -> bool:

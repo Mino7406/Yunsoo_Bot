@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bot.er.news import NewsError
-from bot.games import cards
+from bot.games import analysis, cards
 from bot.games.cardkit import (BODY, BOTTOM, HOLE, INK, MUTED, RX, SIDE, WIDTH, WIN, X, Canvas, ago, pct, rate_color, result_color, tint_of)
 from bot.games.common import Cache, http_status, http_text
 from bot.games.wfprofile import ProfileError
@@ -118,16 +118,27 @@ def compact(raw: dict, puuid: str) -> dict | None:
     p = next((x for x in people if x.get("puuid") == puuid), None)
     if p is None or not (info.get("gameDuration") or 0) >= MIN_SECONDS or p.get("gameEndedInEarlySurrender"):
         return None
+    team = [x for x in people if x.get("teamId") == p.get("teamId")]
+    foe = next((x for x in people if x not in team and p.get("teamPosition") and x.get("teamPosition") == p["teamPosition"]), None)
+
+    def cs(x):
+        return (x.get("totalMinionsKilled") or 0) + (x.get("neutralMinionsKilled") or 0)
+
+    def of_team(key):
+        return sum(x.get(key) or 0 for x in team)
     styles = (p.get("perks") or {}).get("styles") or []
     picks = styles[0].get("selections") if styles else None
     return {"ts": (info.get("gameEndTimestamp") or info.get("gameCreation") or 0) / 1000, "seconds": info["gameDuration"], "queue": info.get("queueId") or 0,
             "win": bool(p.get("win")), "champ": p.get("championName") or "", "k": p.get("kills") or 0, "d": p.get("deaths") or 0, "a": p.get("assists") or 0,
-            "cs": (p.get("totalMinionsKilled") or 0) + (p.get("neutralMinionsKilled") or 0),
+            "cs": cs(p),
             "items": [p.get(f"item{i}") or 0 for i in range(7)], "spells": [p.get("summoner1Id") or 0, p.get("summoner2Id") or 0],
             "rune": picks[0].get("perk") or 0 if picks else 0, "style": (styles[1].get("style") or 0) if len(styles) > 1 else 0,
             "lane": p.get("teamPosition") or "",
             "multi": next((n for n, k in ((5, "pentaKills"), (4, "quadraKills"), (3, "tripleKills"), (2, "doubleKills")) if p.get(k)), 0),
-            "team_kills": sum(x.get("kills") or 0 for x in people if x.get("teamId") == p.get("teamId"))}
+            "team_kills": of_team("kills"), "team_deaths": of_team("deaths"),
+            "dmg": p.get("totalDamageDealtToChampions") or 0, "team_dmg": of_team("totalDamageDealtToChampions"),
+            "gold": p.get("goldEarned") or 0, "team_gold": of_team("goldEarned"), "vision": p.get("visionScore") or 0,
+            **{"foe_" + k: v if foe else None for k, v in (("cs", foe and cs(foe)), ("gold", foe and foe.get("goldEarned") or 0), ("vision", foe and foe.get("visionScore") or 0))}}
 
 
 def _store_file(puuid: str) -> Path:
@@ -153,7 +164,7 @@ def _games(puuid: str, key: str, get, queues: tuple[int, ...] = ()) -> list[dict
         known = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         known = {}
-    missing = [i for i in ids if i not in known]
+    missing = [i for i in ids if i not in known or known[i] and "dmg" not in known[i]]      # (kept before the analysis needed more of a match)
     failed: ProfileError | None = None
 
     def load(match_id):
@@ -290,7 +301,8 @@ def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -
     cards.add_facts([f"{p.name}#{p.tag} / 리그 오브 레전드 / 레벨 {p.level}",
                      *(f"{label}: {r.text} {r.lp} LP, {r.wins}승 {r.losses}패" if r else f"{label}: 언랭크" for label, r in (("솔로랭크", p.solo), ("자유랭크", p.flex))),
                      f"최근 {s['n']}판: {s['wins']}승 {s['losses']}패, 평점 {s['rating']}" if s["n"] else "최근 경기 없음",
-                     *(f"많이 한 챔피언 {names.get(ch, ch)}: {n}판 {w}승, 평점 {r}" for ch, n, w, r in s["champs"])])
+                     *(f"많이 한 챔피언 {names.get(ch, ch)}: {n}판 {w}승, 평점 {r}" for ch, n, w, r in s["champs"]),
+                     analysis.lol(p, names, {lane: name for lane, (name, _) in LANES.items()})])
     c = Canvas()
     top = s["champs"][0][0] if s["champs"] else ""
     c.header(p.name, line=f"#{p.tag}", detail=f"레벨 {p.level:,}" if p.level else "", emblem=pics.get("profile"), circle=True, art=pics.get(f"art{top}"), art_w=230,

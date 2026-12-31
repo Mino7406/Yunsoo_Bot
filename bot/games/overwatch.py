@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from bot.er.news import KST, NewsError
-from bot.games import cards
+from bot.games import analysis, cards
 from bot.games.cardkit import ACCENT, BODY, BOTTOM, GAP, INK, MUTED, RX, SIDE, WIDTH, X, Canvas, pct, rate_color, tint_of
 from bot.games.common import Cache, http_status, http_text
 from bot.games.wfprofile import ProfileError
@@ -440,7 +440,8 @@ def card(p: Player, get=http_text, now: float | None = None, tab: str = "all") -
 
     cards.add_facts([f"{p.name} / 오버워치 2 / 추천 레벨 {p.endorsement}", *(f"{ROLES[r]} 티어: {tier_text(v)}" for r, v in p.ranks.items()),
                      f"{TABS[tab]} {t['games']:,}판, 승률 {pct(_rate(t))}, KDA {_kda(t)}, 플레이 {clock(t['seconds'])}" if t["games"] else "기록 없음",
-                     *(f"오래 한 영웅 {name_of(h)}: {clock(v['seconds'])}, 승률 {pct(_rate(v))}, KDA {_kda(v)}" for h, v in heroes)])
+                     *(f"오래 한 영웅 {name_of(h)}: {clock(v['seconds'])}, 승률 {pct(_rate(v))}, KDA {_kda(v)}" for h, v in heroes),
+                     analysis.overwatch(p, tab, name_of, lambda h: table.get(h, {}).get("role"), tier_text, season_name)])
     ranks_only = tab == "comp" and not t["games"] and bool(p.ranks)
     c = Canvas(WIDTH if t["games"] else 980 if ranks_only else 900)
     c.header(p.name, f"#{p.tag}", detail=" · ".join([TABS[tab], *([f"{_day(p.updated, now)} 갱신"] if p.updated else [])]), emblem=pics.get("avatar"), circle=True,
