@@ -178,7 +178,7 @@ def test_the_claims_of_the_screenshot_never_go_out():
 
 def test_nothing_confirmed_is_said_plainly_without_a_link_or_a_guess():
     p = FakeSearch(search=Research([]))
-    out = answer(p)
+    out = answer(p, "메이플 루컨마 어디서 드랍함?")
     assert len(out.messages) == 1 and "출처" not in out.messages[0] and "모르" in out.messages[0]
     assert p.prompts == []                                            # nothing to voice: the model is not asked to fill the gap
 
@@ -192,14 +192,17 @@ def test_trusted_sites_are_tried_when_the_open_web_confirms_nothing():
 
 
 def test_an_old_price_is_no_price():
-    p = FakeSearch(search=Research([found("22성 거공은 250억이다", INVEN, day=date(2025, 7, 1))]))
-    assert "250" not in "".join(answer(p).messages)
+    p = FakeSearch(LLMReply(True, ["22성 거공 250억임"], None), LLMReply(True, ["22성 거공 250억임", "옥션에서 시세검색 눌러보셈"], None),
+                   search=Research([found("22성 거공은 250억이다", INVEN, day=date(2025, 7, 1))]))
+    said = "".join(answer(p).messages)
+    assert "250" not in said and "시세검색" in said and "250" not in p.prompts[0]          # not told, and not let through from memory either
     p = FakeSearch(LLMReply(True, ["거공은 고통의 근원이랑 다른 부위임"], None), search=Research([found("거공은 고통의 근원과 다른 부위다", INVEN, day=date(2025, 7, 1))]))
     assert answer(p, "메이플 거공 정보 알려줘").messages[0].startswith("거공은")     # anything else may be from an older post
 
 
 def test_a_figure_from_a_post_of_unknown_age_is_no_price_but_a_live_page_is():
-    assert "250" not in "".join(answer(FakeSearch(search=Research([found("22성 거공은 250억이다", INVEN)]))).messages)
+    p = FakeSearch(LLMReply(True, ["지금 값은 모르겠음"], None), search=Research([found("22성 거공은 250억이다", INVEN)]))
+    assert answer(p).messages == ["지금 값은 모르겠음"] and "250" not in p.prompts[0]
     text = "지금 환율 얼마임"
     p = FakeSearch(LLMReply(True, ["1달러에 1450원임"], None), search=Research([found("1달러는 1450원이다", "https://example.com/usd")]))
     assert answer(p, text).messages == ["1달러에 1450원임\n-# 출처: <https://example.com/usd>"]

@@ -68,13 +68,15 @@ _INFO_RE = re.compile(
     r"얘기해|애기해|말해|설명|알아봐|모딩|모드|아케인|국룰|세팅|셋팅|정리|"
     r"빈도|사용률|통계|시세|볼\s?수\s?(?:있|없)|확인\s?(?:할|가능|되)|"
     r"뭔지|뭐지|뭔뜻|무슨\s?뜻|뜻이|뜻\s?알|무슨\s?소리|알아\s?[?？]|알아$|알아\s?ㅋ|아냐|아나\?|알고\s?있|아는\s?사람|들어봤")
+# how to get somewhere or something: only with the name of the game in it ("밥 먹으려면 뭐 해야됨")
+_HOW_RE = re.compile(r"려면|[뭐뭘]\s?해야|조건|입장|어케|(?:하|가|얻|깨|잡|여)는\s?(?:방?법|길)")
 # Those words alone are talk about one's own game as often ("롤 티어 떡락함", "메이플 업뎃 받는 중"). It also has to be asked, in so many words
 _ASKED_RE = re.compile(
     r"[?？]|뭐|뭔|뭘|무슨|어느|어떤|어떻|어떰|어때|어케|언제|누구|누가|몇|어디|얼마|알려|말해|얘기해|애기해|설명|알아봐|추천|짜\s?줘|짜\s?봐|"
     r"정리\s?(?:좀|해\s?(?:줘|봐|주))|보여|찾아|볼\s?수\s?(?:있|없)|확인\s?(?:할|가능|되)|뜻이|뜻\s?알|알아\s?ㅋ|알아$|아냐|아나\?|알고\s?있|아는\s?사람|들어봤|있[나냐]|요약|줘|주라|줄래|좀\s*$")
 # or be nothing but the name of the thing ("롤 티어표", "워프 토리드 빌드", "토리드 세팅좀")
 _THING_RE = re.compile(
-    r"(?:패치|업뎃|업데이트|티어|메타|공략|빌드|세팅|셋팅|모딩|조합|스펙|국룰|확률|드랍|드롭|파밍|위치|정보|통계|사용률|빈도|시세|샘플|구성)"
+    r"(?:패치|업뎃|업데이트|티어|메타|공략|빌드|세팅|셋팅|모딩|조합|스펙|국룰|확률|드랍|드롭|파밍|위치|정보|통계|사용률|빈도|시세|샘플|구성|조건)"
     r"\s?(?:표|노트|내용|리스트|순위|테이블|루트|법|률|곳)?\s*(?:좀|ㄱ+)?[\s.~!ㅋㅎ]*$")
 # the update somebody is running on their own computer is no news about the game
 _CHORE_RE = re.compile(
@@ -115,6 +117,11 @@ def asks(text: str) -> bool:
     return bool(_ASKED_RE.search(text) or _THING_RE.search(text))
 
 
+def game_named(text: str) -> InfoQuestion | None:
+    """The game a text names, as what a question about it is looked up with."""
+    return next((InfoQuestion(key, g.name, g.domains) for key, g in GAMES.items() if any(_mentions(text, k) for k in g.keywords)), None)
+
+
 def detect_info_question(text: str, context: list[str] | None = None) -> InfoQuestion | None:
     """`context`: the lines said just before. A question that names no game ("보유 무기 중 사용 빈도도 볼 수 있음?") is about
     the game the chat was just on."""
@@ -122,8 +129,9 @@ def detect_info_question(text: str, context: list[str] | None = None) -> InfoQue
     if not text:
         return None
     info = bool(_INFO_RE.search(text)) and asks(text)
+    how = bool(_HOW_RE.search(text)) and asks(text)
     for key, game in GAMES.items():
-        if info and any(_mentions(text, k) for k in game.keywords):
+        if (info or how) and any(_mentions(text, k) for k in game.keywords):
             return InfoQuestion(key, game.name, game.domains)
     if context and info and _ASKED_RE.search(text):
         for prev in reversed(context):

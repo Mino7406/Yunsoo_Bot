@@ -503,9 +503,11 @@ def test_not_knowing_means_searching_first_and_only_then_saying_so():
     # the search finds nothing: it is said plainly, once, and with no source for it
     p2 = FakeSearch(told("ㅋㅋ 그 얘기는 안 함"), search=looked_up())
     out2 = responder(p2).respond(hist)
-    assert len(out2.messages) == 1 and out2.messages[0] in UNSURE and len(p2.search_calls) == 1
+    assert len(out2.messages) == 1 and out2.messages[0] in UNSURE
+    where = [domains for _, domains in p2.search_calls]               # the open web, then the sites of the game that was named, and no more
+    assert len(where) == 2 and where[0] == () and "playeternalreturn.com" in where[1]
     p2 = FakeSearch(told("모르겠음"), search=looked_up())      # in its own words, when it had said so itself
-    assert responder(p2).respond(hist).messages == ["모르겠음"] and len(p2.search_calls) == 1
+    assert responder(p2).respond(hist).messages == ["모르겠음"] and len(p2.search_calls) == 2
 
     # a failed search never loops: the original reply stands
     p3 = FakeSearch(told("ㅋㅋ 그 얘기는 안 함"), told("ㅋㅋ 그 얘기는 안 함"), search=LLMUnavailable("down"))
@@ -522,7 +524,8 @@ def test_not_knowing_means_searching_first_and_only_then_saying_so():
     p5 = FakeSearch(told("그 얘기는 안 함"), search=looked_up())
     r5 = responder(p5)
     r5.respond(hist)
-    assert r5.search_instead(hist) is None and len(p5.search_calls) == 1
+    searched = len(p5.search_calls)
+    assert r5.search_instead(hist) is None and len(p5.search_calls) == searched
 
 
 def test_a_get_lost_only_talked_about_does_not_end_the_session():

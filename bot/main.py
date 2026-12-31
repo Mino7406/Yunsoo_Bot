@@ -61,6 +61,7 @@ from bot.er.community import DcGallery as DcGalleryClient
 from bot.er.memelearn import LearnedMemes, SYSTEM as MEME_SYSTEM, candidates as meme_candidates, parse_memes, prompt_for as meme_prompt
 from bot.er.trends import GALLERIES, TrendWatcher
 from bot.games.common import FeedWatcher, http_text, note_findings, pick_patch
+from bot.games.noteparts import notes_of
 from bot.games import card as card_mod
 from bot.games.card import coupon_card, notice_card
 from bot.games.notices import PATCH, CyphersFeed, DnfFeed, EndfieldFeed, EternalReturnFeed, MapleFeed, MonsterHunterWildsFeed, SteamFeed, UmamusumeFeed, WutheringFeed, ZenlessFeed
@@ -1574,8 +1575,12 @@ class YunsooBot(discord.Client):
     async def _what_changed(self, history: list[ChatLine], req: GameRequest) -> Outcome:
         """"최신 패치에서 누가 너프됨": told from the official note itself, and from the web only when there is no note to read."""
         key = req.adapter.key
+        text = " ".join(l.text for l in history if l.new and l.kind != "bot")
+
+        def read() -> list:
+            return notes_of([req.adapter])(key, text) or note_findings(req.adapter, req.patch, datetime.now(KST).date(), req.asked)
         try:
-            given = await asyncio.to_thread(note_findings, req.adapter, req.patch, datetime.now(KST).date(), req.asked)
+            given = await asyncio.to_thread(read)
         except Exception as e:
             log.warning("patch note of %s not readable: %s", key, e)
             given = []
@@ -2496,6 +2501,7 @@ def main() -> None:
     bot.charinfo = CharInfo(dak, bot.patchnotes)
     zzz, wuwa = ZenlessFeed(), WutheringFeed()  # notice boards that are also game adapters (patch notes on request and as a watcher)
     bot.game_adapters = [LeagueOfLegends(), Valorant(), Overwatch(), Warframe(), MapleStory(), zzz, wuwa]
+    responder.notes = notes_of(bot.game_adapters)
     bot.game_watchers = {a.key: FeedWatcher(a.patches, cfg.persona_dir / f"patchwatch_{a.key}.json") for a in bot.game_adapters}
     bot.notice_feeds = [zzz, wuwa, MapleFeed(), EternalReturnFeed(news), DnfFeed(), CyphersFeed(), UmamusumeFeed(),
                         EndfieldFeed(), SteamFeed("limbus", "림버스 컴퍼니", 1973530), MonsterHunterWildsFeed()]

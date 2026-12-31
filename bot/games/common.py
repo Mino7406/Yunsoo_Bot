@@ -3,6 +3,7 @@ choosing, and the watcher that announces a new patch note. Everything is keyless
 import gzip
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -80,15 +81,17 @@ class Cache:
     def __init__(self, clock: Callable[[], float] = time.time):
         self._clock = clock
         self._data: dict[str, tuple[float, object]] = {}
+        self._lock = threading.Lock()
 
     def get(self, key: str, ttl: float, load: Callable[[], object]):
         hit = self._data.get(key)
         if hit and self._clock() - hit[0] < ttl:
             return hit[1]
         value = load()
-        self._data[key] = (self._clock(), value)
-        while len(self._data) > MAX_CACHED:
-            del self._data[next(iter(self._data))]
+        with self._lock:                      # several pages are read at once
+            self._data[key] = (self._clock(), value)
+            while len(self._data) > MAX_CACHED:
+                del self._data[next(iter(self._data))]
         return value
 
 
@@ -210,8 +213,23 @@ def pick_patch(entries: list[PatchEntry], req: PatchRequest, today: date) -> tup
 
 MIN_NOTE_CHARS = 2_000     # "the newest patch" that is but a few bug fixes: what was asked about is as likely in the one before
 MAX_NOTE_CHARS = 40_000
+OUTLINE_CHARS = 120
 LOOK_BACK, LOOK_BACK_MODE = 3, 6                           # days of notes read for "the newest", and for the newest that changed one mode
 MODE_LEFT_ALONE = "(이 패치노트에는 이 모드만 따로 바꾼 내용이 없다)"
+
+
+def outline(lines: list[str]) -> list[str]:
+    """A note too long to be read whole: every heading (**so**) and how the part under it begins."""
+    out, room = [], 0
+    for line in lines:
+        if line.startswith("**"):
+            room = OUTLINE_CHARS
+        elif room <= 0:
+            continue
+        else:
+            room -= len(line)
+        out.append(line)
+    return out
 
 
 def note_findings(adapter, req: PatchRequest, today: date, asked: list[str] = ()) -> list[Finding]:
@@ -241,7 +259,8 @@ def note_findings(adapter, req: PatchRequest, today: date, asked: list[str] = ()
         if not part and (not newest or enough() or len(set(days)) >= (LOOK_BACK_MODE if asked else LOOK_BACK)):
             break
         days.append(e.day)
-        parts = [(mode, body) for mode, lines in modes.sections(adapter.key, adapter.patch_text(e)) if (body := "\n".join(lines).strip())]
+        note = outline(adapter.patch_text(e)) if getattr(adapter, "wordy", False) else adapter.patch_text(e)
+        parts = [(mode, body) for mode, lines in modes.sections(adapter.key, note) if (body := "\n".join(lines).strip())]
         for mode, body in parts:
             if not asked or mode in wanted:
                 add(e, mode, body)

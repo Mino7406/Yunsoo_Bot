@@ -322,8 +322,36 @@ _MAPLE_ITEM = re.compile(r'<a href="(/news/update/(\d+))"[^>]*>\s*<span>(.*?)</s
 _MAPLE_DATE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
 
 
+def _maple_note(page: str) -> list[str]:
+    """The text of an update note under its headings, marked **so**: they are the numbered list the note opens with. What players
+    wrote under the note is no part of it."""
+    start = page.find(">", page.find("new_board_con")) + 1
+    depth, end = 1, len(page)
+    for m in re.finditer(r"<(/?)div\b[^>]*>", page[start:]):
+        depth += -1 if m.group(1) else 1
+        if not depth:
+            end = start + m.start()
+            break
+    lines = html_lines(page[start:end])
+    titles = []
+    while len(titles) < len(lines) and (m := re.match(r"\d+\.\s*(.+)", lines[len(titles)])):
+        titles.append(m.group(1).strip())
+    if "new_board_con" not in page or not titles:
+        raise NewsError("update note without its contents")
+    body = lines[len(titles):]
+    twice = {a for a, b in zip(body, body[1:]) if a == b}           # how the page writes a heading, nearly always
+    out: list[str] = []
+    for i, line in enumerate(body):
+        if line in titles and (line not in twice or body[i + 1:i + 2] == [line]):
+            out.append(f"**{line}**")
+        elif out and not (out[-1] == f"**{line}**"):
+            out.append(line)
+    return out
+
+
 class MapleStory:
     key = "maple"
+    wordy = True            # its notes explain (who gets in, until when) rather than list numbers, and are far too long to be read whole
     label = "메이플"
     subject = "메이플스토리"
     aliases: dict[str, str] = {}
@@ -350,7 +378,7 @@ class MapleStory:
         return self._cache.get("patches", 600, load)
 
     def patch_text(self, entry: PatchEntry) -> list[str]:
-        return []
+        return self._cache.get(entry.url, 3600, lambda: _maple_note(self._get(entry.url)))
 
     def facts(self, name: str) -> str:
         return f"[{name}]"

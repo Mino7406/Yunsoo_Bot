@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bot import holdon
-from bot.gameinfo import SOURCE_KINDS, InfoQuestion, source_kind
+from bot.gameinfo import SOURCE_KINDS, InfoQuestion, game_named, source_kind
 from bot.er.charinfo import find_character_names
 from bot.games import analysis, modes, versus
 from bot.llm import CACHE_BREAK, CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
@@ -245,6 +245,21 @@ UNSURE = ("그건 확실하게 모르겠음", "찾아봐도 확실한 게 없어
 MAX_FINDINGS = 8
 PRICE_DAYS = 60          # a price in a game is worth nothing after this long
 _PRICE_RE = re.compile(r"시세|가격|얼마에|환율|주가|비트코인")
+_MARKET_RE = re.compile(r"시세")
+_AMOUNT_RE = re.compile(r"(?:\d|[수몇십백천만])\s?(?:[억만]|메소|플래|플\b|골드|크레딧|원\b)")
+AUCTION = Finding("지금 시세는 게임 안 메이플 옥션에서 아이템을 누르고 [시세검색]을 누르면 최근 3개월 거래 금액과 날짜로 볼 수 있다",
+                  "https://maplestory.nexon.com/Guide/N23GameInformation/Articles/394", "메이플 옥션 가이드")
+MARKET_READER = (
+    "\n\n[시세에서 답하기]\n"
+    "- 금액은 [확인된 사실]에 적힌 것만, 언제 기준인지 붙여서 말해라. 강화나 옵션에 따라 다른 값이면 무엇의 값인지도 말해라.\n"
+    "- 금액이 거기 없으면 비싸다느니 얼마대라느니 짐작하지 말고, 지금 값은 모른다고 한 다음 어디서 보면 나오는지 말해라."
+)
+PART_READER = (
+    "\n\n[공식 공지에서 답하기] — 이번 [확인된 사실]은 게임사 업데이트 공지에서 물은 것이 나오는 부분만 옮긴 것이다\n"
+    "- 조건을 물으면 적힌 조건을 하나도 빼지 말고 말해라 (레벨, 전직, 먼저 깨야 하는 퀘스트). 날짜나 기간을 물으면 적힌 그대로.\n"
+    "- 공지끼리 다르면 최근 것이 맞다. 예정이라고 적힌 건 예정이라고 말해라.\n"
+    "- 물은 것의 답이 여기 없으면 비슷한 얘기로 때우지 말고 '그건 모르겠음' 한 줄만 써라. 그러면 웹에서 따로 찾아본다."
+)
 _SHAKY = ("커뮤니티 글", "웹 글", "위키 옛날 판")
 _OWN_RECORD_RE = re.compile(r"사용\s?빈도|사용률|킬\s?수|사용\s?시간")
 OWN_RECORD = Finding("무기별 사용 빈도·킬 수·사용 시간 같은 내 계정 기록은 외부 사이트가 아니라 게임 안 프로필의 통계 화면에서 본다", "")
@@ -317,7 +332,9 @@ def _usable(findings: list[Finding], question: str) -> list[Finding]:
     if _PRICE_RE.search(question):
         oldest = _today() - datetime.timedelta(days=PRICE_DAYS)
         old = lambda f: f.day < oldest if f.day else source_kind(f.url) in ("커뮤니티 글", "위키 옛날 판")
-        findings = [f for f in findings if not re.search(r"\d", f.text) or not old(f)]
+        findings = [f for f in findings if not _QUANTITY_RE.search(f.text) or not old(f)]
+    if _MARKET_RE.search(question):               # a wiki does not say when something went for that
+        findings = [f for f in findings if source_kind(f.url) != "위키" or not _AMOUNT_RE.search(f.text)]
     return sorted(findings, key=lambda f: SOURCE_KINDS.index(source_kind(f.url)))[:MAX_FINDINGS]
 
 
@@ -465,6 +482,7 @@ class Responder:
         self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0, "redone": 0}
         self.reaction_book: dict[str, list[tuple[str, int]]] = {}  # interjection -> what 윤수 really sent back (filled at startup)
         self._drafts: list[list[str]] = []   # what the model wrote for the message being answered, for the log
+        self.notes = None             # (game, question) -> what the game's official notes say about it (bot/games/noteparts.py)
         self._memory: list[str] = []  # what was talked about in earlier conversations of the channel being answered
 
     def know_accounts(self, notes: list[str] | None) -> None:
@@ -895,7 +913,7 @@ class Responder:
         self.stats["searched_instead"] = self.stats.get("searched_instead", 0) + 1
         log.info("did not know: searching the web instead")
         holdon.begin()
-        out = self.answer_game(history, InfoQuestion("other", "", ()), fallback=False)
+        out = self.answer_game(history, game_named(retrieval_query(history)) or InfoQuestion("other", "", ()), fallback=False)
         return out if out is not None and out.messages else None
 
     def answer_game(self, history: list[ChatLine], q: InfoQuestion, fallback: bool = True, given: list[Finding] | None = None,
@@ -909,14 +927,23 @@ class Responder:
             return self.respond(history) if fallback else None
         question = retrieval_query(history)
         try:
-            findings, unknown = (given, []) if given else self._look_up(history, q, question)
-            if findings is None:
-                log.info("no question after all")
-                return None
-            if q.game == "warframe" and _OWN_RECORD_RE.search(question):
-                findings.append(OWN_RECORD)
-            messages = self._voice_findings(history, q, question, findings, unknown, _note_rules(q.game, asked or [], given) if given else "",
-                                            self._keeps_modes(q.game, given or [], asked or [], names)) if findings else []
+            parts = [] if given else self._official(q, question)
+            messages = self._voice_findings(history, q, question, parts, [], PART_READER) if parts else []
+            findings, unknown = given or parts, []
+            if not messages or any(_NOT_FOUND_RE.search(m) for m in messages):
+                if not given:
+                    findings, unknown = self._look_up(history, q, question)
+                if findings is None:
+                    log.info("no question after all")
+                    return None
+                findings = [*(f for f in parts if f not in findings), *findings]
+                if q.game == "warframe" and _OWN_RECORD_RE.search(question):
+                    findings.append(OWN_RECORD)
+                if q.game == "maple" and _MARKET_RE.search(question):
+                    findings.append(AUCTION)
+                messages = self._voice_findings(history, q, question, findings, unknown, _note_rules(q.game, asked or [], given) if given else
+                                                MARKET_READER if _MARKET_RE.search(question) else "",
+                                                self._keeps_modes(q.game, given or [], asked or [], names)) if findings else []
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)
@@ -929,6 +956,14 @@ class Responder:
         if source:
             messages[-1] += f"{SOURCE_HEAD}<{source}>"  # on its own it came late, under whatever was said meanwhile
         return Outcome(messages, None, False)
+
+    def _official(self, q: InfoQuestion, question: str) -> list[Finding]:
+        """What the game's own update notes say about the thing asked: at hand in a second, where a search takes up to a minute."""
+        try:
+            return self.notes(q.game, question) if self.notes is not None else []
+        except Exception as e:
+            log.warning("official notes of %s not readable: %s", q.game, e)
+            return []
 
     def _look_up(self, history: list[ChatLine], q: InfoQuestion, question: str) -> tuple[list[Finding] | None, list[str]]:
         """(what the web confirms, what it does not), the findings None when nothing was asked. The whole web first; when that confirms
