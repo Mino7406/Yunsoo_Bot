@@ -340,20 +340,6 @@ def test_an_interjection_gets_only_a_very_short_answer():
     assert len("".join(out.messages)) <= 8 or out.reaction
 
 
-def test_the_second_line_of_a_reply_can_be_trimmed_by_a_setting():
-    h = hist(("철수", "이거 너야", "human", True))
-    r, d = responder(LLMReply(True, ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"], None))
-    assert r.respond(h).messages == ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"]           # off unless the setting says so
-    r, d = responder(LLMReply(True, ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"], None))
-    d.settings["burst_trim"] = 1.0
-    assert r.respond(h).messages == ["ㅇㅇ 내 계정임"]
-    r, d = responder(LLMReply(True, ["ㅇㅇ 내 계정임", "근데 그거 프로필 공개로 해놨었네"], None))
-    d.settings["burst_trim"] = 0.0
-    assert len(r.respond(h).messages) == 2
-    from bot.settings import DEFAULTS
-    assert 0 < DEFAULTS["burst_trim"] < 1                                  # on by default for the real bot
-
-
 def test_the_rules_describe_how_he_really_answers_being_sworn_at():
     assert "[욕을 먹으면]" in RULES
     block = RULES.split("[욕을 먹으면]")[1].split("[꼬리물기 금지]")[0]

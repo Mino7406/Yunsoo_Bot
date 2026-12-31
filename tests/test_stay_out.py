@@ -11,7 +11,7 @@ from tests.test_responder import Fake
 
 def make(*results, reaction=False):
     d = data()
-    d.settings.update(emoji_enabled=True, reaction_enabled=reaction, reaction_probability=1.0, gif_enabled=False, burst_trim=0.0,
+    d.settings.update(emoji_enabled=True, reaction_enabled=reaction, reaction_probability=1.0, gif_enabled=False,
                       sticker_enabled=False)
     d.emojis = [{"emoji": "🦆", "count": 5}]
     return Responder(d, ExampleIndex(d.examples), Fake(*results), random.Random(0)), d
@@ -115,7 +115,7 @@ def test_the_redo_asks_for_something_real_not_for_a_bare_agreement():
         return original(system, prompt)
 
     rep._provider.generate = spy
-    rep._try_again(chat("점심 뭐먹지", author="김민호"), stuck=["롤첩"])
+    rep._try_again(chat("점심 뭐먹지", author="김민호"), ["그래서 롤첩은 어쩔건데"], stuck=["롤첩"])
     assert "롤첩" in prompts[0] and "내용 없는 맞장구만 하지 마라" in prompts[0] and "구체적으로 반응" in prompts[0]
 
 

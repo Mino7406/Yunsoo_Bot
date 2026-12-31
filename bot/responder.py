@@ -14,9 +14,11 @@ from bot.llm import CACHE_BREAK, CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, 
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_flex, voice_head, voice_static, voice_tail, is_flowing, QUESTION_EMOJI)
 from bot.trigger import is_called, refers_to_real, strip_invocation
-from bot.unprompted import EOM_LINES
+from bot.unprompted import EOM_LINES, KST
 
 QUOTA_MESSAGE = "아. 씨12발 한도 끝남;; ㅂㅂ."
+# the model could not be reached, and a friend asked the bot something: a random "ㅇㅇ" would read as an answer
+NO_ANSWER = ("렉 먹어서 방금 거 못 봄 다시 말해봐", "잠깐 멈췄었음 다시 ㄱ", "방금 렉 걸림 한 번만 다시 말해줘")
 # instant reactions to a bare "하이 윤수" (user-specified feel), no LLM call
 GREETINGS = ("왜", "왜 이년아.", "왜 이씨1발아", "왜 날 부름", "뭐", "왜 불러 시1발", "ㅇ")
 # when an Eternal Return lookup can't be done (unknown nickname, site not answering...) 윤수 just doesn't feel like it:
@@ -95,6 +97,7 @@ _ASKING_WHY_RE = re.compile(
     r"[\s,]*(?:근데|그런데|아니)?\s*(?:왜|뭘|뭐)\s*(?:그렇게\s*)?(?:물음|물어봄|물어보냐|물어봐|물어|묻냐|묻는데|궁금해함|궁금함|궁금해|궁금하냐)[?!~ㅋ\s]*$")
 # replies that pick a fight or turn the question around instead of answering ("어제자는 왜 찾음", "먼저 까고 얘기하셈")
 _UNKNOWN_RE = re.compile(r"모르겠|모름|몰라|처음\s?(?:들|봄|듣)|뭔지\s?모|잘\s?모|그\s?얘기는\s?안|얘기는\s?안\s?함|패치\s?노트나|찾아\s?봐라|검색\s?해\s?봐라|뭔\s?소린지|무슨\s?말인지|뭔데\s?[?？]?$")
+_HONEST_RE = re.compile(r"모르겠|모름|몰라|잘\s?모")      # not the brush-offs of _UNKNOWN_RE ("패치노트나 보셈")
 _NOT_FOUND_RE = re.compile(r"모르겠|모름|못\s?찾|확인\s?(?:못|안)")
 _ASKING_RE = re.compile(r"[?？]|뭐|뭔|뭘|누구|언제|어디|왜|어떻게|알아|몰라|인지|뜻|무슨|몇|얼마")
 
@@ -122,17 +125,19 @@ _CHALLENGE_RE = re.compile(
     r"|(?:나|내가)\s?(?:뭘|아무)\s?(?:했|짓)|건드린\s?적\s?(?:없|안)|건드린\s?거\s?맞|욕\s?나오는\s?거\s?보니"
     r"|(?:니가|네가|니\s?쪽이)\s?먼저\s?(?:욕|시작|깠|건드|꺼냈)|먼저\s?(?:시작|깠|깐|꺼냈|건드|쳤|욕)|꺼낸\s?게\s?누|누가\s?먼저\s?(?:깠|꺼|시작|건드|욕)|누군데"
     r"|꺼냈(?:잖|으니|는데|거든)|꺼낸\s?건\s?(?:니|너)|니가\s?꺼낸|책임\s?(?:지셈|져라|지라)|똑바로\s?(?:해라|하셈)|말\s?걸었으면"
-    r"|^그(?:럼|러면)\s.{0,24}(?:면|이면|라면)\s.{0,16}$")  # "그럼 얼마면 거지 탈출임": digging further into what they said
+    r"|^그(?:럼|러면)\s.{0,20}(?:얼마|몇|언제|어느|누구|뭐).{0,6}면\s.{0,16}$")  # "그럼 얼마면 거지 탈출임": digging further into what they said
 ACK_MAX_CHARS = 5  # to a bare "ㄹㅇ" only "ㅇㅇ"-sized replies: anything longer invents things
 _INTERJ_QUESTION_RE = re.compile(r"뭐|왜|뭔|무슨|뭘|어디|어떻|\?")
 SHORT_REACTIONS = (("ㅋㅋ", 11), ("?", 6), ("엄", 6), ("엄준", 5), ("흠.", 5), ("ㅇㅇ", 4), ("뭣", 4), ("🦆", 4))
 _QUESTION_END_RE = re.compile(r"(?:\?|냐|니|ㅇ까|임\?|함\?)\s*$")
-RETRY_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 답은 상대 말을 따지거나 되묻는 식이라 어색했다. 되묻지 말고 이렇게 해라: "
+RETRY_ASK = ("이 답은 상대 말을 따지거나 되묻는 것처럼 읽힐 수 있다. 정말 그러면 되묻지 말고 이렇게 다시 써라: "
              "요청이면 들어주고, 질문이면 답하고(모르면 '잘 모름'), 드립이면 이어받아 한 술 더 뜨고, 이야기면 네 생각이나 경험을 한 줄 얹어라. "
              "상대를 몰아세우거나 시비 걸지 마라.")
+# The checks go by the look of a line, so they take a fitting answer for a bad one now and then: the model, shown what it wrote, decides
+KEEP_IT = " 다시 봐도 상대가 방금 한 말에 맞는 자연스러운 답이면 고칠 필요 없다. 그대로 다시 써라."
 
 
-_INTERROGATIVE_RE = re.compile(r"뭐|뭔|왜|무슨|어떻게|뭘")
+_INTERROGATIVE_RE = re.compile(r"뭐(?=임|야|냐|고|라|길래|때|가|를|\s?(?:하(?!나)|어쩌)|\s*[?!ㅋ]*$)|뭔|왜|무슨|어떻게|뭘")      # not the 뭐 that only fills in: "뭐 나쁘지 않지?"
 _QUESTIONISH_END_RE = re.compile(r"(?:냐|임|음|데|함|니|까|\?)\s*[?!ㅋ]*$")
 _LEAD_FILLER_RE = re.compile(r"^(?:[ㅋㅎㅠㅜ]+|[아어오음흠엥헐와]+|ㅇㅇ|아니)[\s.,!?~]+")
 
@@ -161,7 +166,7 @@ def is_echo_question(messages: list[str], history: list[ChatLine]) -> bool:
 _NO_WARFRAME_RE = re.compile(
     r"(?:워프(?:레임)?|와프|레후레임)\s?(?:는|도|를|은|가|이)?\s?(?:(?:요즘|이제|지금|요새|진짜|걍|그냥|완전|이젠)\s?)?(?:안\s?함|안\s?해|안\s?하(?![는던])|안\s?한(?!\s?(?:사람|놈|애|새끼|인간|건|게))|접음|접었|접을|그만\s?(?:함|했)|끊었|끊음|질림|질렸|손\s?놓)"
     r"|(?:나|난|내가|저는)\s?(?:요즘\s?)?(?:워프(?:레임)?|와프|레후레임)\s?(?:안|못)")
-FACT_ASK = ("▶ 새 메시지에 윤수로서 답해라. 단, 방금 쓰려던 답은 사실과 달랐다. 윤수는 워프레임을 거의 매일 하는 사람이다 (인생이나 다름없다). "
+FACT_ASK = ("이 답은 사실과 다르니 다시 써라. 윤수는 워프레임을 거의 매일 하는 사람이다 (인생이나 다름없다). "
             "워프레임을 안 한다거나 접었다고 하지 마라. 놀려도 부정하지 말고 인정하거나 오히려 으스대라.")
 
 
@@ -170,15 +175,22 @@ _NAME_SSI_RE = re.compile(r"(?<![가-힣])([가-힣]{2,3})씨(?=\s|$|[,.!?~])")
 
 
 def thin_out_names(messages: list[str], history: list[ChatLine]) -> list[str]:
-    """He calls people "민호씨" now and then. Not in every single reply: a "XX씨" that one of the bot's last lines already used is dropped."""
+    """He calls people "민호씨" now and then. Not in every single reply: a "XX씨" that one of the bot's last lines already used is dropped
+    where it only calls the friend being answered. Anywhere else ("그거 민호씨 닉임") the sentence is about that person and needs the name."""
     recent = " ".join(l.text for l in history if l.kind == "bot")  # the bot's own earlier lines
     if not recent:
         return messages
-    out = []
-    for m in messages:
-        thinned = " ".join(_NAME_SSI_RE.sub(lambda mo: "" if f"{mo.group(1)}씨" in recent else mo.group(0), m).split())
-        out.append(thinned or m)
-    return out
+    talking = [l.author for l in history if l.new and l.kind != "bot"]
+
+    def thinned(m: str) -> str:
+        for call in _NAME_SSI_RE.finditer(m):
+            name, before, after = call.group(1), m[:call.start()], m[call.end():]
+            calls = not _LEAD_FILLER_RE.sub("", before).strip() or not after.strip(" .,!?~ㅋㅎ")
+            if f"{name}씨" in recent and calls and (not talking or any(a.endswith(name) for a in talking)):
+                rest = " ".join((before + after.lstrip(",")).split())
+                return rest if len(rest.split()) > 1 else m      # "민호씨 닉임" -> "닉임" says nothing
+        return m
+    return [thinned(m) for m in messages]
 
 
 def denies_warframe(messages: list[str]) -> bool:
@@ -187,8 +199,9 @@ def denies_warframe(messages: list[str]) -> bool:
 
 
 def is_deflecting(messages: list[str]) -> bool:
-    """A reply that challenges the person instead of answering ("왜 찾음", "먼저 ~하셈")."""
-    return bool(messages) and bool(_CHALLENGE_RE.search(messages[-1].strip()))
+    """A reply that challenges the person instead of answering ("왜 찾음", "먼저 ~하셈"). Sending them to Google with a question for
+    experts is his own way out of one (bot/curated_examples.json)."""
+    return bool(messages) and "구글" not in messages[-1] and bool(_CHALLENGE_RE.search(messages[-1].strip()))
 
 
 _BULLET_RE = re.compile(r"^\s*(?:[-*•>]|\d+[.)])\s+")
@@ -205,6 +218,11 @@ def _plain_chat_line(text: str) -> str:
 _DUCK = "🦆"
 _CUSTOM_EMOJI_RE = re.compile(r"<a?:\w+:\d+>")
 _EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]")
+
+
+def _today() -> datetime.date:
+    """In Korea: the server's own clock is on UTC, where it is still yesterday until nine in the morning."""
+    return datetime.datetime.now(KST).date()
 
 
 def _bot_spoke_last(history: list[ChatLine]) -> bool:
@@ -296,7 +314,7 @@ def _usable(findings: list[Finding], question: str) -> list[Finding]:
     """The findings an answer may rest on, best source first. For a price, figures from an old page are left out, and those from a post
     nobody knows the day of."""
     if _PRICE_RE.search(question):
-        oldest = datetime.date.today() - datetime.timedelta(days=PRICE_DAYS)
+        oldest = _today() - datetime.timedelta(days=PRICE_DAYS)
         old = lambda f: f.day < oldest if f.day else source_kind(f.url) in ("커뮤니티 글", "위키 옛날 판")
         findings = [f for f in findings if not re.search(r"\d", f.text) or not old(f)]
     return sorted(findings, key=lambda f: SOURCE_KINDS.index(source_kind(f.url)))[:MAX_FINDINGS]
@@ -444,6 +462,7 @@ class Responder:
         self._rng = rng or random.Random()
         self.stats = {"calls": 0, "blocked": 0, "fallbacks": 0, "rate_limited": 0, "redone": 0}
         self.reaction_book: dict[str, list[tuple[str, int]]] = {}  # interjection -> what 윤수 really sent back (filled at startup)
+        self._drafts: list[list[str]] = []   # what the model wrote for the message being answered, for the log
         self._memory: list[str] = []  # what was talked about in earlier conversations of the channel being answered
 
     def know_accounts(self, notes: list[str] | None) -> None:
@@ -455,18 +474,20 @@ class Responder:
         self._memory = list(memory or [])
 
     def _call(self, history: list[ChatLine], farewell: bool, unprompted: bool = False,
-              ask: str | None = None, avoid: list[str] | None = None, tier: str = CHAT) -> LLMReply | None:
+              ask: str | None = None, avoid: list[str] | None = None, tier: str = CHAT, redo: str = "") -> LLMReply | None:
         """LLMReply, or None when blocked twice or the server is down. Raises LLMRateLimited."""
         system, prompt = build_prompt(self._data, self._index, history, farewell=farewell, rng=self._rng,
                                       unprompted=unprompted, ask_override=ask, avoid=avoid, memory=getattr(self, "_memory", None) or None,
-                                      accounts=getattr(self, "_accounts", None) or None)
+                                      accounts=getattr(self, "_accounts", None) or None, redo=redo)
         images = [u for l in history if l.new for u in l.images][-MAX_IMAGES:]
         extra = {**({"images": images} if images else {}), **({"tier": tier} if tier != CHAT else {})}
         for attempt in range(2):
             self.stats["calls"] += 1
             p = prompt if attempt == 0 else prompt + "\n(짧게)"
             try:
-                return self._provider.generate(system, p, **extra)
+                r = self._provider.generate(system, p, **extra)
+                self._drafts.append(r.messages if r.reply else [])
+                return r
             except LLMBlocked as e:
                 self.stats["blocked"] += 1
                 log.warning("LLM blocked (attempt %d): %s", attempt + 1, e)
@@ -601,12 +622,20 @@ class Responder:
         return pick[0].msg_id if pick else None
 
     def respond(self, history: list[ChatLine]) -> Outcome:
+        self._drafts = []
+        out = self._respond(history)
+        if self._drafts and out.messages != self._drafts[-1]:      # an awkward answer: was it the model, or what was done to its words?
+            log.info("wrote %s, sent %s", " then ".join(map(str, self._drafts)), out.messages or out.sticker or out.reaction or "nothing")
+        return out
+
+    def _respond(self, history: list[ChatLine]) -> Outcome:
         new = [l for l in history if l.new and l.kind != "bot"]
         if new and all(refers_to_real(l.text) and not l.to_bot and not line_called(l) for l in new):
             return Outcome([], None, False)  # people talking about the real 윤수, not to the bot
         if (self._data.settings.get("sticker_enabled", True) and getattr(self._data, "sticker_names", None)
                 and sticker_request(history) is not None and self._rng.random() < STICKER_REFUSAL_CHANCE):
             return Outcome([self._rng.choice(STICKER_REFUSALS)], None, False, self._reply_target(LLMReply(True, [], None), history))
+        addressed = any(l.to_bot or line_called(l) for l in new)
         try:
             r = self._call(history, farewell=False)
         except LLMRateLimited:
@@ -614,8 +643,10 @@ class Responder:
             return Outcome([QUOTA_MESSAGE], None, True)
         if r is None:
             self.stats["fallbacks"] += 1
-            return Outcome([self._rng.choice(self._data.short_replies)], None, False)
-        addressed = any(l.new and l.kind != "bot" and (l.to_bot or line_called(l)) for l in history)
+            if new and not addressed and not (is_flowing(history) and _bot_spoke_last(history)):
+                return Outcome([], None, False)      # nobody asked the bot
+            asked = new and asks_something(history)
+            return Outcome([self._rng.choice(NO_ANSWER if asked else self._data.short_replies)], None, False, self._reply_target(LLMReply(True, [], None), history))
         if r.to_me is False and not addressed and not (is_flowing(history) and _bot_spoke_last(history)):
             # the model itself read it as friends talking among themselves, and nobody called the bot or answered it: a real
             # friend does not butt in. At most an emoji reaction. Only the partner's line right after the bot's own is taken as
@@ -648,7 +679,9 @@ class Responder:
         if ack_turn(history) and len("".join(messages).strip()) > ACK_MAX_CHARS:
             return Outcome([], None, False, None, None, r.learn)  # they only agreed: nothing worth picking apart
         if interjection_turn(history) and not demeans_bot(history) and not self._is_short_reaction(messages):
-            return self._reaction_outcome(self._short_reaction(history), r, history)
+            messages = [m for m in messages if self._is_short_reaction([m])][:1]      # its own line that fits, before one picked at random
+            if not messages:
+                return self._reaction_outcome(self._short_reaction(history), r, history)
         if claims_saved_account(messages, history):
             log.info("nothing was saved, but it said %r", messages)
             return Outcome([ACCOUNT_NOT_SAVED], None, False, self._reply_target(r, history), None, r.learn)
@@ -657,21 +690,25 @@ class Responder:
         wrong_fact = denies_warframe(messages)
         reason = ("wrong-fact" if wrong_fact else "challenge" if is_deflecting(messages)
                   else "question-chain" if self._question_chain(messages, history) else "fixated" if stuck else "echo" if echo else None)
-        # not knowing something is no reason to stay quiet: search first, and only if that finds nothing say 모르겠음
-        if (admits_ignorance(messages) or reason in ("echo", "challenge")) and asks_something(history):
+        # not knowing a fact is no reason to stay quiet: search first, and only if that finds nothing say 모르겠음. The model says whether it is
+        # one the web can know; without its word (another provider) the look of the answer has to do.
+        if r.look_up if r.look_up is not None else (admits_ignorance(messages) or reason in ("echo", "challenge")) and asks_something(history):
             looked = self.search_instead(history)
-            if looked is not None:
-                return looked
+            if looked is not None and not (looked.messages[0] in UNSURE and any(_HONEST_RE.search(m) for m in messages)):
+                return looked      # (nothing found, and it had said so itself: its own words fit the talk better)
         original_messages = messages
         if reason:
             self.stats["redone"] += 1
             log.info("redoing the reply (%s): %s", reason, messages)
-            retry = self._try_again(history, stuck, echo, wrong_fact)   # once; answer the person instead of questioning or circling
+            retry = self._try_again(history, messages, stuck, echo, wrong_fact)   # once; answer the person instead of questioning or circling
             retry_messages, retry_url = self._clean_messages(retry.messages) if retry and retry.reply else ([], None)
             if retry_messages:
+                stands_by_it = retry.messages == r.messages
                 r = retry
                 messages, url_in_text = retry_messages, retry_url
-                if echo and is_echo_question(messages, history) and self._short_turn(history):
+                if stands_by_it:
+                    stuck = []
+                elif echo and is_echo_question(messages, history) and self._short_turn(history):
                     return self._reaction_outcome(self._short_reaction(history), r, history)   # he almost never echoes a word back
         if stuck:
             # A rewrite can keep the very aside it was asked to drop.
@@ -679,12 +716,10 @@ class Responder:
                 fixated_words([m], history, self._friend_words()))]
             original_on_topic = [m for m in original_messages if not fixated_words([m], history, self._friend_words())
                                  and not is_deflecting([m]) and not denies_warframe([m])]
-            messages = on_topic or original_on_topic or [self._short_reaction(history)]
+            messages = on_topic or original_on_topic or ([self._short_reaction(history)] if retry and not retry.reply else messages)
         if denies_warframe(messages):  # it insisted: the wrong line never goes out
             messages = [m for m in messages if not denies_warframe([m])] or [self._short_reaction(history)]
         messages = [m for m in drop_repeated_swear_tail(thin_out_names(messages, history), history) if m]
-        if len(messages) > 1 and self._rng.random() < float(self._data.settings.get("burst_trim", 0.0)):
-            messages = messages[:1]  # he sends ~1.5 lines a time; a made-up second line is where the nonsense creeps in
         sticker = self._sticker(r.sticker, history)
         if sticker:  # a sticker says it: it replaces the words (and the GIF and the reaction), like a friend would send one
             return Outcome([], None, False, self._reply_target(r, history), None, r.learn, sticker=sticker)
@@ -707,19 +742,21 @@ class Responder:
         last_bot = next((l for l in reversed(history) if l.kind == "bot"), None)
         return last_bot is not None and bool(_QUESTION_END_RE.search(last_bot.text.strip()))
 
-    def _try_again(self, history: list[ChatLine], stuck: list[str] | None = None, echo: bool = False,
+    def _try_again(self, history: list[ChatLine], draft: list[str], stuck: list[str] | None = None, echo: bool = False,
                    wrong_fact: bool = False) -> LLMReply | None:
+        """The same question once more, with what the model wrote and what may be wrong with it."""
         ask = FACT_ASK if wrong_fact else RETRY_ASK
         if echo:
             ask = (RETRY_ASK + " 특히 상대 말의 단어를 따라 하며 뜻이나 이유를 되묻는 식이었다. 따라 하며 되묻지 마라. "
                    "모르는 말(신조어·줄임말·감탄사·욕)이어도 앞뒤 대화로 짐작해서 자연스럽게 받거나, "
                    "'ㅋㅋ', '?', 'ㅇㅇ', '엄', '🦆' 같은 짧은 반응으로 넘겨라.")
         if stuck:
-            ask = (f"▶ 새 메시지에 윤수로서 답해라. 단, 너 혼자 꺼낸 얘기({', '.join(stuck)})에 계속 꽂혀 있다. 친구들은 그 얘기를 한 적이 없다. "
+            ask = (f"이 답은 너 혼자 꺼낸 얘기({', '.join(stuck)})에 계속 꽂혀 있는 것처럼 보인다. 친구들은 그 말을 쓴 적이 없다. 정말 그러면 "
                    "그 얘기는 접고 상대가 방금 한 말의 내용에 구체적으로 반응해라 (짧게 비틀거나, 아는 걸 한 줄 얹거나, 받아쳐라). "
                    "'ㅇㅇ 그건 맞음', '그건 인정' 같은 내용 없는 맞장구만 하지 마라. 정말 할 말이 없으면 reply를 false로 해라.")
+        redo = "[방금 네가 쓴 답]\n" + "\n".join(draft) + "\n\n" + ask + ("" if wrong_fact else KEEP_IT)
         try:
-            return self._call(history, farewell=False, ask=ask)
+            return self._call(history, farewell=False, redo=redo)
         except LLMRateLimited:
             return None
 
@@ -727,7 +764,7 @@ class Responder:
     def _is_short_reaction(messages: list[str]) -> bool:
         """A reply that suits an interjection: a couple of characters, or a comment that is not a question about its meaning."""
         text = " ".join(messages).strip()
-        limit = 20 if len(messages) == 1 else 10  # one comment that fits the moment may stay; a second line is where the filler starts
+        limit = 40 if len(messages) == 1 else 10  # one comment that fits the moment may stay; a second line is where the filler starts
         return bool(text) and len(text) <= limit and not _INTERJ_QUESTION_RE.search(text)
 
     @staticmethod
@@ -895,7 +932,7 @@ class Responder:
         system = (
             "너는 게임 정보를 확인하는 조사원이다. ▶ 새 메시지가 묻는 것을 웹 검색으로 확인해서 확인된 사실만 적어라. "
             "네 글은 그대로 보여 주지 않고, 다른 사람이 이것만 보고 답한다.\n"
-            f"오늘 날짜: {datetime.date.today().isoformat()}\n" + (f"게임: {q.game_name}\n" if q.game_name else "") +
+            f"오늘 날짜: {_today().isoformat()}\n" + (f"게임: {q.game_name}\n" if q.game_name else "") +
             "\n[검색]\n"
             "- 검색어에는 줄임말 대신 게임 이름과 아이템·보스·캐릭터의 정식 이름을 같이 써라 (예: '칠흑 시세'가 아니라 '메이플스토리 칠흑의 보스 세트 시세'). "
             "정식 이름을 모르면 그것부터 찾아라.\n"
@@ -922,6 +959,7 @@ class Responder:
             log.info("research (%s): %d cited, %d usable, unknown: %s", "trusted sites" if domains else "web", len(r.findings), len(findings), unknown)
             if findings:
                 return findings, unknown
+            log.info("nothing cited in: %s", " ".join(r.text.split())[:300] or "(no text)")
         return [], unknown
 
     def _voice_findings(self, history: list[ChatLine], q: InfoQuestion, question: str, findings: list[Finding], unknown: list[str],
@@ -930,7 +968,7 @@ class Responder:
         head = (
             "너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 친구가 정보를 물었고, 답에 쓸 사실은 [확인된 사실]에 다 있다. "
             "그걸 읽어 주는 게 아니라 잘 아는 친구가 채팅에서 툭 말해 주는 것처럼 해라.\n"
-            f"오늘 날짜: {datetime.date.today().isoformat()}.\n" + (f"게임: {q.game_name}\n" if q.game_name else "") +
+            f"오늘 날짜: {_today().isoformat()}.\n" + (f"게임: {q.game_name}\n" if q.game_name else "") +
             "\n[사실] — 이게 제일 중요하다\n"
             "- [확인된 사실]에 있는 것만 말해라. 네 기억에서 이름·숫자·조건·이유를 덧붙이지 마라. 그럴듯해도 거기 없으면 틀린 말이다.\n"
             "- 숫자와 이름은 적힌 그대로 옮기고, 범위를 넓히지 마라. 하나에 대한 얘기를 전체 얘기로 바꾸거나 '~에서만', '무조건'을 붙이지 마라.\n"
@@ -962,7 +1000,7 @@ class Responder:
             facts += "\n\n[확인 못 한 것]\n" + "\n".join(f"- {u}" for u in unknown)
         prompt = f"[최근 대화]\n{render_history(history[-12:])}\n\n[확인된 사실]\n{facts}\n\n▶ 새 메시지의 질문에 윤수로서 답해라."
         backing = " ".join([*(f"{f.text} {f.quote} {f.title}" for f in findings), *unknown, question, *(known or [])])
-        dates = " ".join(d.isoformat() for d in (datetime.date.today(), *(f.day for f in findings if f.day)))
+        dates = " ".join(d.isoformat() for d in (_today(), *(f.day for f in findings if f.day)))
         limit = MAX_WARFRAME_LINES if q.game == "warframe" else MAX_SEARCH_LINES if q.game == "other" else MAX_GAME_LINES
         return self._backed(system, prompt, backing, dates, limit, "[확인된 사실]", mixed)
 
@@ -1210,7 +1248,7 @@ class Responder:
                 lines = [m for m in (_plain_chat_line(x) for x in r.messages) if m] if r.reply else []
             else:
                 mixed = (lambda line, about: mode_mix_up(game, line, asked if about is None else about, parts)) if len(parts) > 1 or set(parts) - {modes.base_of(game)} else None
-                lines = self._backed(system, prompt, " ".join([*facts, subject, question, _NAMES_WITH_NUMBERS]), datetime.date.today().isoformat(), MAX_CARD_LINES, "[자료]", mixed)
+                lines = self._backed(system, prompt, " ".join([*facts, subject, question, _NAMES_WITH_NUMBERS]), _today().isoformat(), MAX_CARD_LINES, "[자료]", mixed)
         except LLMRateLimited:
             self.stats["rate_limited"] += 1
             return Outcome([QUOTA_MESSAGE], None, True)

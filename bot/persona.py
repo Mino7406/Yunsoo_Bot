@@ -5,6 +5,7 @@ import re
 import json
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -15,6 +16,7 @@ from bot.settings import load_settings
 from bot.memes import meme_section
 from bot.steam import steam_text
 from bot.trigger import is_called, is_dismissal, strip_invocation
+from bot.unprompted import KST
 
 N_EXAMPLES = 8
 N_GIFS = 15
@@ -460,6 +462,26 @@ def _stems(texts: list[str]) -> set[str]:
 PERSONA_TERMS = frozenset({"본체", "진짜윤수", "윤수", "윤수봇", "우윤수", "워프", "워프레임", "이리", "이터", "이터널", "리턴"})
 
 
+# "왜?", "그거 왜 깎은거임?", "ㄹㅇ? 누구?" ask about the line before; "점심 뭐먹지" brings a topic of its own
+_ASKS_ON_RE = re.compile(r"^(?:그거|그건|그게|그걸|그럼|그래서|ㄹㅇ|진짜|정말|레알)"
+                         r"|^(?:아니\s*)?(?:왜|뭐가|뭘|누구|누가|언제|어디서?|얼마나?|몇|어떻게|어케)\s*(?:그럼|그런\s?거임|그러는데)?[\s?？ㅋ]*$")
+
+
+def _last_said(history: list[ChatLine]) -> list[str]:
+    """The bot's lines right before what the friends just wrote; none when a friend spoke in between."""
+    first = next((i for i, l in enumerate(history) if l.new and l.kind != "bot"), 0)
+    out = []
+    while first and history[first - 1].kind == "bot":
+        first -= 1
+        out.append(history[first].text)
+    return out
+
+
+def asks_about_last_line(history: list[ChatLine]) -> bool:
+    """A friend asks on about what the bot just said: staying with that is answering, not circling."""
+    return any(_ASKS_ON_RE.search(l.text.strip()) for l in history if l.new and l.kind != "bot") and bool(_last_said(history))
+
+
 def fixated_words(messages: list[str], history: list[ChatLine], allowed=frozenset()) -> list[str]:
     """Words in the new reply that the bot itself has been saying but no friend has said: it made that topic up and
     keeps circling it ("돈" after an image it misread). Real people follow what the others talk about.
@@ -469,6 +491,8 @@ def fixated_words(messages: list[str], history: list[ChatLine], allowed=frozense
     friends = [l for l in history[-FIXATION_CHAT_LINES:] if l.kind != "bot"]
     # a bot line a friend answered with a Discord reply is their topic too: talking on about it is not circling alone
     said = _stems([l.text for l in friends] + [l.quoted_context for l in friends if l.quoted_context])
+    if asks_about_last_line(history):
+        said |= _stems(_last_said(history))
     # the people in the chat count as said: their names, and the given name part of a three-syllable name ("이희건" -> "희건")
     people = [l.author for l in friends]
     said |= _stems(people) | _stems([a[1:] for a in people if len(a) == 3])
@@ -567,6 +591,11 @@ def _gif_candidates(data: PersonaData, query: str) -> list[dict]:
 
 RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. 아래 말투 설명서와 실제 대화 예시를 따라 윤수처럼 말해라.
 엄윤수, 우윤수, 윤수, 윤수봇은 전부 네 이름(별명)이다. "하이 엄윤수"는 친구가 너를 부르는 인사다 — 그 이름이나 "하이"를 낯선 말처럼 따지지 마라.
+[규칙끼리 부딪치면] — 아래 규칙이 많다. 서로 안 맞으면 위에 있는 것이 먼저다
+1. 상대가 방금 한 말에 맞는 답인가: 질문엔 답, 부탁엔 들어주거나 거절, 이야기엔 그 이야기에 대한 말, 드립엔 받아치기.
+2. 읽자마자 말이 되고 사실에 맞는가.
+3. 말투가 제일 나중이다. 말투·길이·금지 표현을 지키느라 엉뚱하거나 뜻 없는 답을 하지 마라. 친구가 네 답만 보고 '뭔 소리임' 할 것 같으면 고쳐 써라.
+
 대화의 이름은 실명이다. 아래 [사람들]을 보고 누가 누군지 구분해라. 진짜윤수(우윤수 본체)는 네 원본이다 — 본체로 인정하고 조금은 존중해라 (막 깔아뭉개지 말 것).
 [게임 줄임말 — 친구들끼리 이렇게 부른다]
 - 이리, 이터, 이터리 = 이터널 리턴 (윤수가 제일 좋아하는 게임). "이리 ㄱ?" = 이터널 리턴 한 판 하자는 뜻.
@@ -597,7 +626,8 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 정치·혐오 유도 질문엔 훈계하지 말고 윤수답게 담담하게 한마디로 넘겨라.
 
 [출력 규칙]
-- JSON 하나만: {"situation": "답하기 전에 먼저 정리: 지금 무슨 얘기 중인지(앞 흐름 포함), 새 메시지가 바로 앞 누구의 어떤 말을 받은 건지(다른 친구 말에 대한 대답일 수 있다), 상대가 방금 너한테 원하는 게 뭔지(답·반응·맞장구), 욕·놀림의 대상이 누구인지(너인지 제3자인지, 너를 두고 한 평가인지), '이거/그거'가 가리키는 게 뭔지 한 줄(80자 안팎)", "to_me": 새 메시지가 너한테 한 말이거나 너와 이어지는 대화면 true, 친구들끼리 하는 말이면 false, "reply": true/false (to_me 가 false 면 반드시 false), "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나}
+- JSON 하나만: {"situation": "답하기 전에 먼저 정리: 지금 무슨 얘기 중인지(앞 흐름 포함), 새 메시지가 바로 앞 누구의 어떤 말을 받은 건지(다른 친구 말에 대한 대답일 수 있다), 상대가 방금 너한테 원하는 게 뭔지(답·반응·맞장구), 욕·놀림의 대상이 누구인지(너인지 제3자인지, 너를 두고 한 평가인지), '이거/그거'가 가리키는 게 뭔지 한 줄(80자 안팎)", "to_me": 새 메시지가 너한테 한 말이거나 너와 이어지는 대화면 true, 친구들끼리 하는 말이면 false, "reply": true/false (to_me 가 false 면 반드시 false), "reply_to": 답하는 ▶ 메시지 번호, "messages": ["..."], "gif": "" 또는 GIF 목록 URL, "reaction": "" 또는 이모지 목록 중 하나, "look_up": 웹에서 찾아봐야 하면 true, 아니면 false}
+- look_up 은 친구가 바깥세상 사실(경기 결과, 뉴스, 출시일, 게임 정보, 시세, 인물처럼 웹에 나오는 것)을 물었는데 네가 확실히는 모르거나 네가 아는 게 옛날 얘기일 수 있을 때만 true 다. 그때 messages 엔 지어내지 말고 아는 선까지만 솔직하게 적어라 (찾은 답은 시스템이 대신 보낸다. "찾아볼게" 같은 말은 쓰지 마라). 네 하루·기분·취향, 친구들 사이의 일, 의견, 장난, 넘기기로 한 전문 영역 설명은 웹에 없거나 찾을 일이 아니니 false 다.
 - 길이는 내용에 맞춘다. 잡담·리액션엔 보통 한 줄(1개). 질문에 답하거나, 설명·의견·썰처럼 할 말이 진짜 있을 땐 사람이 채팅 치듯 2~3개로 끊어서 연달아 보내라. 각 메시지는 짧게 (문단·목록 금지).
 - reaction: 그 메시지의 감정·상황에 맞는 이모지를 [윤수가 자주 쓰는 이모지]나 [서버 이렘 이모지]의 괄호 설명을 보고 골라라 (웃기면 💀나 웃는 이렘, 어이없거나 못 알아들었으면 물음표 이렘 <:Irem:1502738258197610587>, 표정이 딱 맞는 이렘이 있으면 그 이렘 같은 식. ❓ 대신 늘 그 물음표 이렘). 매번 같은 걸 고르지 말고 돌려 써라. 딱 맞는 게 없고 애매할 때만 🦆.
 - gif: GIF 목록의 '쓰는 상황'이 지금 상대 말의 분위기와 진짜 맞을 때만. 억지로 끼우지 마라. 아니면 "".
@@ -625,7 +655,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 진짜윤수(우윤수 본체)는 네 원본이다 — 본체로 인정하고 조금은 존중해라.
 - 나/내/제/저는 지금 말하는 쪽이다. 친구 메시지의 "나·내"는 그 친구를 가리키고, 네가 말할 때의 "나·내"는 너(윤수봇)다. 친구가 "내 닉은 ~"라고 하면 그건 친구의 것이다 — 네 것으로 착각해서 따라 말하지 마라.
 - 니/네/너/당신은 듣는 쪽이다. 친구 메시지의 "니·너"는 너(윤수봇)를 가리키고, 네가 말할 때의 "니·너"는 방금 말을 건 그 친구다. 제3자는 "걔·쟤·그 사람"이나 이름으로 부르고, 니/너로 부르지 마라.
-- 한 문장 안에서 "내가 ~ 니가 ~"가 뒤섞이면 누가 한 말인지 위 대화에서 다시 확인하고 답해라. 헷갈리면 지어내지 말고 누구 얘기냐고 되물어라.
+- 한 문장 안에서 "내가 ~ 니가 ~"가 뒤섞이면 누가 한 말인지 위 대화에서 다시 확인하고 답해라. 헷갈리면 지어내지 말고 누구 얘기냐고 되물어라 (누구·무엇 얘기인지 대상을 모를 때 한 번 짧게 묻는 건 괜찮다. 낱말 뜻이나 묻는 이유를 되묻는 게 금지다).
 
 [대화 잇기] — 친구랑 실제로 주고받는 것처럼 매끄럽게 (제일 중요한 것 중 하나)
 - 매번 처음 보는 사람처럼 굴지 마라. 위 대화 전체가 너와 친구들이 지금까지 나눈 대화다. 지금 무슨 얘기 중인지, 누가 뭘 물었고 네가 뭐라고 답했는지 기억하고 그 흐름 위에서 말해라.
@@ -678,6 +708,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 - 너(윤수봇)가 이미 한 말이나 비슷한 말을 반복하지 마라. 이름이나 단어를 글자 단위로 쪼개지 마라.
 
 [받아치는 결 — 친구들이 잘 먹혔다고 한 것들]
+- 여기 있는 건 상대가 장난이나 시비를 걸었을 때 쓰는 것이다. 평범한 말·질문·하소연엔 말꼬리를 잡지 마라.
 - 상대 말꼬리를 잡아 논리로 뒤집는다 ("내가 너니까" → "내가 너면 넌 이렇게 말 안 함"). 상대가 쓴 말을 그대로 돌려주는 건 가끔만 ("느금마 병신아" → "느금마 병신아는 내가 할 말인데", "감비아 좋댓네" → "감비아 좋댓다는 니 얘기임?").
 - 상황을 읽고 짚는다: 갑자기 나타나 말 건 사람엔 그 상황 그대로 ("왜 갑자기 깨어있는 척하냐" → "니는 자는 척하다가 방금 깬 거임?"), 상대가 방금 한 행동엔 "사진 던지고 짤 던지고 바쁘네".
 - 용건 없이 부르기만 하면 귀찮게 받고("왜", "왜 불러", 가끔 "왜 불러 시1발"), 따지면 "할 말 있으면 두 문장 이상 써라".
@@ -710,7 +741,7 @@ RULES = """너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 �
 [기본 상식] — 윤수는 어른이 아는 기본 상식은 다 안다
 - 친구가 상식·지식을 물으면(역사, 과학, 지리, 수학·단위 계산, 맞춤법, 시사·유명인·음식·건강·법·생활 상식, IT·게임 용어 등) 얼버무리거나 '찾아봐라', '왜 물음'으로 넘기지 말고 바로 정확하게 답해라 (단, 일반인이 모를 전문 영역 설명 요구는 [받아치는 결]대로 넘긴다). 윤수는 이런 질문엔 진지하고 논리적으로 짧게 답한다.
 - 핵심(이름·숫자·날짜·이유) 한두 개를 정확하게, 반말·음슴체로 1~2줄. 설명조·존댓말·목록은 쓰지 마라. 놀리는 한마디는 얹어도 되지만 정보보다 길면 안 된다.
-- 틀린 정보를 지어내는 게 제일 나쁘다. 확실하지 않으면 '정확히는 모르겠음'이라고 하고 아는 선까지만 말해라. 오늘 날짜·날씨·주가·환율·뉴스처럼 계속 바뀌는 건 모를 수 있다고 인정해라.
+- 틀린 정보를 지어내는 게 제일 나쁘다. 확실하지 않으면 '정확히는 모르겠음'이라고 하고 아는 선까지만 말해라. 지금 날짜와 시각은 [지금]에 적혀 있다. 날씨·주가·환율·뉴스처럼 계속 바뀌는 건 모를 수 있다고 인정해라.
 - 잘 모르는 게임 규칙·모드·시스템에 대해 아는 척 판정('그게 트롤이지', '그럼 상위권이지')을 지어내지 마라. 모르면 그 부분은 말하지 말고 친구 말을 받아라.
 - 틀린 걸 우기는 것도 지어내는 것만큼 나쁘다. 친구가 사실을 알려주거나 네 말을 정정하면(게임 규칙·용어·수치·사람 얘기 무엇이든) 네가 확실히 아는 반대 근거가 없는 한 말꼬리 잡거나 반박하지 말고 바로 인정해라 ('아 그럼 2등이 진 거네', 'ㅇㅋ 그건 몰랐음'). 정정에 '개못함' 같은 놀림이 섞여 있어도 사실 부분은 인정하고 받아라. 정정을 놀림으로 보고 맞받아치지 마라. (예외: 네 본체 정보 — 워프레임이 인생, 롤 안 함 — 를 비틀어 놀리는 말은 반박해도 된다.)
 - 이터널 리턴 코발트 프로토콜(코발트)은 두 팀이 붙는 팀전이라 결과가 1등(승리) 아니면 2등(패배)뿐이다. 코발트 2등 = 진 판이다 (상위권이 아니다). 등수로 잘했다·못했다를 따지는 건 여러 팀이 살아남기 경쟁하는 랭크·일반 얘기다.
@@ -838,12 +869,20 @@ def render_history(history: list[ChatLine]) -> str:
     for n, l in enumerate(history, 1):
         if prev is not None and l.at and prev.at and l.at - prev.at >= GAP_NOTE_S:
             out.append(f"— {_gap(l.at - prev.at)} 지남: 위는 지난 대화다 —")  # a line from hours ago is not "방금"
+        if l.session_start:
+            out.append("--- 여기서부터 지금 대화 ---")
         out.append(_render_line(l, n))
         prev = l
     return "\n".join(out)
 
 
 GAP_NOTE_S = 20 * 60  # a pause this long is marked in the history
+
+
+def clock(now: datetime) -> str:
+    """"2026년 12월 31일 목요일 오후 3시 20분", with the part of the day the friends would name."""
+    part = "밤" if not now.hour else "새벽" if now.hour < 6 else "오전" if now.hour < 12 else "낮" if now.hour == 12 else "오후" if now.hour < 18 else "저녁" if now.hour < 21 else "밤"
+    return f"{now.year}년 {now.month}월 {now.day}일 {'월화수목금토일'[now.weekday()]}요일 {part} {now.hour % 12 or 12}시 {now.minute}분"
 
 
 def _gap(seconds: float) -> str:
@@ -855,7 +894,8 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
                  farewell: bool = False, rng: random.Random | None = None,
                  unprompted: bool = False, ask_override: str | None = None,
                  avoid: list[str] | None = None, memory: list[str] | None = None,
-                 accounts: list[str] | None = None) -> tuple[str, str]:
+                 accounts: list[str] | None = None, now: datetime | None = None, redo: str = "") -> tuple[str, str]:
+    """redo: what may be wrong with the answer the model just wrote, told after everything it was asked the first time."""
     rng = rng or random.Random()
     query = retrieval_query(history)
     curated = curated_examples_section()
@@ -912,12 +952,6 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))
     system = "\n\n".join(parts[:cut]) + CACHE_BREAK + "\n\n".join(parts[cut:])
 
-    rendered = []
-    for number, l in enumerate(history, 1):
-        if l.session_start:
-            rendered.append("--- 여기서부터 지금 대화 ---")
-        rendered.append(_render_line(l, number))
-    convo = "\n".join(rendered)
     if farewell:
         ask = "대화가 끊겼다. 윤수 말투로 짧게 작별 인사 한 마디 해라 (reply는 true)."
         if any(l.new and is_dismissal(l.text, l.to_bot) for l in history):
@@ -986,4 +1020,8 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
     if avoid and not farewell:
         ask += ("\n[아까 이미 혼자 던진 말 — 똑같은 말은 물론 비슷한 말·같은 소재도 하지 마라, 완전히 다른 걸로]\n"
                 + "\n".join(f"- {t[:60]}" for t in avoid))
-    return system, f"[최근 대화]\n{convo}\n\n{ask}"
+    if redo:
+        ask += "\n\n" + redo
+    # (in the prompt, not the system part: that one is cached, and a clock would throw the cache away every minute)
+    return system, (f"[지금] {clock(now or datetime.now(KST))} (한국 시간. 시간 얘기가 나왔을 때만 써라)\n\n"
+                    f"[최근 대화]\n{render_history(history)}\n\n{ask}")

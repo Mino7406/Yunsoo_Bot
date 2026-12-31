@@ -31,6 +31,7 @@ class LLMReply:
     situation: str | None = None  # the model's own one-line read of who is talking about what (kept for the log)
     sticker: str | None = None    # name of a server sticker to send (like an emoji, now and then)
     to_me: bool | None = None     # the model's own call: is the new message meant for the bot (False = friends talking among themselves)
+    look_up: bool | None = None   # the model's own call: a fact of the outside world was asked that it is not sure of (None = it was not asked)
 
 
 @dataclass
@@ -147,11 +148,12 @@ def parse_reply(raw: str | None) -> LLMReply:
     sticker = data.get("sticker")
     sticker = sticker.strip() or None if isinstance(sticker, str) else None
     to_me = data.get("to_me") if isinstance(data.get("to_me"), bool) else None
+    look_up = data.get("look_up") if isinstance(data.get("look_up"), bool) else None
     if not data.get("reply"):  # no words, but it may still react to the message or learn a correction
-        return LLMReply(False, [], None, reply_to, reaction, learn, situation, sticker, to_me)
+        return LLMReply(False, [], None, reply_to, reaction, learn, situation, sticker, to_me, look_up)
     msgs = [str(m).strip() for m in data.get("messages") or [] if str(m).strip()]
     gif = data.get("gif") or None
-    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn, situation, sticker, to_me)
+    return LLMReply(True, msgs[:MAX_MESSAGES], gif if isinstance(gif, str) else None, reply_to, reaction, learn, situation, sticker, to_me, look_up)
 
 
 def _name(value) -> str:
@@ -236,9 +238,10 @@ class ClaudeProvider:
             "reaction": {"type": "string"},
             "sticker": {"type": "string"},
             "to_me": {"type": "boolean"},
+            "look_up": {"type": "boolean"},
             "learn": {"type": "string"},
         },
-        "required": ["situation", "reply", "reply_to", "messages", "gif", "reaction", "learn", "sticker", "to_me"],
+        "required": ["situation", "reply", "reply_to", "messages", "gif", "reaction", "learn", "sticker", "to_me", "look_up"],
         "additionalProperties": False,
     }
 

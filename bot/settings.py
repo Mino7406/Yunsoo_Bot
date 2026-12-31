@@ -14,7 +14,6 @@ DEFAULTS = {
     "reaction_probability": 0.15,          # while the bot is in a conversation (called)
     "ambient_reaction_probability": 0.05,  # a message nobody called the bot for: chance it asks the model whether to react
     "gif_reply_probability": 0.85,  # a GIF from a friend is answered with a GIF this often (otherwise an emoji)
-    "burst_trim": 0.6,  # chance the second line of a two-line reply is dropped (he averages ~1.5 lines a time)
     "unprompted_enabled": True,  # speak up now and then without being called (edit settings.json to turn off)
     "er_watch_enabled": True,    # remark first (with the result card) when a friend's Eternal Return game is worth it
     "sticker_enabled": True,         # the server's own stickers, used now and then like emojis

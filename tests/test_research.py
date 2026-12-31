@@ -9,7 +9,7 @@ import pytest
 from bot.gameinfo import detect_info_question, source_kind
 from bot.llm import Finding, LLMRateLimited, LLMReply, LLMUnavailable, Research
 from bot.persona import ChatLine
-from bot.responder import NOT_ASKED, SOURCE_HEAD, unbacked
+from bot.responder import NOT_ASKED, SOURCE_HEAD, unbacked, _today
 from tests.test_llm_claude import api_error, provider
 from tests.test_responder import FakeSearch, responder
 
@@ -170,7 +170,7 @@ def test_the_answer_is_voiced_from_the_findings_with_their_link():
 def test_the_claims_of_the_screenshot_never_go_out():
     wrong = "검마보다도 한참 높은 익스트림 스우에서만 낮은 확률로 드랍돼서 수백 억대 가격 유지 중임"
     p = FakeSearch(LLMReply(True, ["칠흑은 부위마다 가격이 다름", wrong], None), LLMReply(True, ["칠흑은 부위마다 가격이 다름", wrong], None),
-                   search=Research([found("칠흑은 부위마다 가격이 다르다", INVEN, day=date.today())]))
+                   search=Research([found("칠흑은 부위마다 가격이 다르다", INVEN, day=_today())]))
     out = answer(p)
     assert out.messages == [f"칠흑은 부위마다 가격이 다름\n-# 출처: <{INVEN}>"]
     assert "에서만" in p.prompts[1] and "수백" in p.prompts[1]       # it was told what to leave out, once
@@ -221,7 +221,7 @@ def test_the_research_is_told_to_be_exact_and_not_to_play_the_friend():
     r._rng = random.Random(1)
     r.answer_game(asks(), detect_info_question(ASKED))
     research = p.search_systems[0]
-    assert "STYLE_GUIDE_TEXT" not in research and "메이플스토리" in research and date.today().isoformat() in research
+    assert "STYLE_GUIDE_TEXT" not in research and "메이플스토리" in research and _today().isoformat() in research
     assert "막힘없이" not in research and "STYLE_GUIDE_TEXT" in p.systems[0]
 
 

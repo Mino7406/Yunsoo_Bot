@@ -18,7 +18,7 @@ def make(*results, probability=1.0, reply_probability=1.0, enabled=True, names=N
     d = data()
     d.sticker_names = list(names)
     d.settings.update(sticker_enabled=enabled, sticker_probability=probability, sticker_reply_probability=reply_probability,
-                      emoji_enabled=True, reaction_enabled=False, gif_enabled=False, burst_trim=0.0)
+                      emoji_enabled=True, reaction_enabled=False, gif_enabled=False)
     return Responder(d, ExampleIndex(d.examples), Fake(*results), random.Random(seed))
 
 

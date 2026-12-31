@@ -500,10 +500,12 @@ def test_not_knowing_means_searching_first_and_only_then_saying_so():
     out = responder(p).respond(hist)
     assert out.messages[0].startswith("매그너스 스킬을 연속으로 써서 도는 거임\n") and p.search_calls    # searched, and answered from it
 
-    # the search finds nothing: it is said plainly, once
-    p2 = FakeSearch(told("모르겠음"), search=looked_up())    # and with no source for it
+    # the search finds nothing: it is said plainly, once, and with no source for it
+    p2 = FakeSearch(told("ㅋㅋ 그 얘기는 안 함"), search=looked_up())
     out2 = responder(p2).respond(hist)
     assert len(out2.messages) == 1 and out2.messages[0] in UNSURE and len(p2.search_calls) == 1
+    p2 = FakeSearch(told("모르겠음"), search=looked_up())      # in its own words, when it had said so itself
+    assert responder(p2).respond(hist).messages == ["모르겠음"] and len(p2.search_calls) == 1
 
     # a failed search never loops: the original reply stands
     p3 = FakeSearch(told("ㅋㅋ 그 얘기는 안 함"), told("ㅋㅋ 그 얘기는 안 함"), search=LLMUnavailable("down"))
