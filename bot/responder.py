@@ -11,7 +11,8 @@ from bot import holdon
 from bot.gameinfo import SOURCE_KINDS, InfoQuestion, game_named, source_kind
 from bot.er.charinfo import find_character_names
 from bot.games import analysis, modes, versus
-from bot.llm import CACHE_BREAK, CHAT, SMALL, UNCONFIRMED, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable, Provider
+from bot.llm import (CACHE_BREAK, CHAT, SMALL, UNCONFIRMED, WARM_BREAK, Finding, LLMBlocked, LLMRateLimited, LLMReply, LLMUnavailable,
+                     Provider)
 from bot.persona import (allowed_emojis, house_style, line_called, recent_reply_partner_id, demeans_bot, drop_repeated_swear_tail, is_gif_only, _PARTICLE_RE, reaction_key, ack_turn, interjection_turn, fixated_words, emoji_only_turn, ChatLine, ExampleIndex, PersonaData, _bigrams, ACCOUNTS_HEAD, build_prompt, gif_text, render_history,
                          retrieval_query, voice_flex, voice_head, voice_static, voice_tail, is_flowing, QUESTION_EMOJI)
 from bot.trigger import is_called, refers_to_real, strip_invocation
@@ -515,6 +516,12 @@ class Responder:
                 log.warning("LLM unavailable: %s", e)
                 return None
         return None
+
+    def _voice_system(self, task: str, query: str, keep: str = WARM_BREAK) -> str:
+        """The system prompt of an answer that is not ordinary talk: 윤수's voice first, the same for all of them so that one cached copy
+        serves every one (keep: for how long), then what changes and the task itself."""
+        return "\n\n".join(voice_static(self._data)) + keep + "\n\n".join(
+            [*voice_flex(self._data, self._rng), *voice_tail(self._data, self._index, query), task])
 
     def _gif(self, url: str | None, history: list[ChatLine]) -> str | None:
         """gif_probability is the chance a reply carries a GIF: the model's pick if valid, else a context match."""
@@ -1033,7 +1040,7 @@ class Responder:
         known = getattr(self, "_accounts", None)
         if known:
             head += "\n\n" + ACCOUNTS_HEAD + "\n".join(f"- {a}" for a in known)
-        system = "\n\n".join([head, *voice_head(self._data, self._rng), *voice_tail(self._data, self._index, question)])
+        system = self._voice_system(head, question)
         facts = "\n".join(map(_finding_line, findings))
         if unknown:
             facts += "\n\n[확인 못 한 것]\n" + "\n".join(f"- {u}" for u in unknown)
@@ -1140,8 +1147,7 @@ class Responder:
             "- 1~2줄, 한 줄은 40자 안팎. 목록·마크다운·존댓말 금지. 자료에 없는 건 지어내지 마라.\n"
             '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
         facts = "\n\n".join(f"[{label} / 닉네임 {r.nickname}]\n{r.facts}" for label, r in subjects)
-        system = "\n\n".join([head, take_examples(self._rng), *voice_head(self._data, self._rng),
-                              *voice_tail(self._data, self._index, retrieval_query(history))])
+        system = self._voice_system(head + "\n\n" + take_examples(self._rng), retrieval_query(history))
         prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[전적 자료]\n{facts}\n\n▶ 윤수로서 평가 한마디 해라."
         self.stats["calls"] += 1
         try:
@@ -1210,6 +1216,7 @@ class Responder:
             + (f"- 문장 맨 끝에 {'네 이름을 스스로 띄우듯' if me else '그 친구 이름을 놀리듯'} 크게 부르는 구절을 볼드(**)로 반드시 하나 붙여라. 형태는 '**{{수식}} 대 {spaced}**' 또는 그냥 '**대 {spaced}**' 이다 (이름 글자를 띄어 쓰고 앞에 '대'를 붙이는 게 핵심). 수식은 이터널 리턴과 엮은 두 단어쯤의 별명이고 매번 다르게 만든다 (게임은 '이터'가 아니라 '이터리'라고 부른다). 이번 수식 느낌: '{tag_hint}' (그대로 써도 되고 비슷하게 바꿔도 된다). '이터리 {spaced}' 처럼 '이터리'만 붙이는 건 금지. '노예'는 이미 너무 많이 썼으니 쓰지 마라. 이 구절은 25자 계산에 넣지 않는다." + NL if use_tag else "")
             + "- 딱 한 문장, 볼드 구절을 뺀 본문은 20자 안팎으로 아주 짧게 (예: 판 하나에서 눈에 띄는 점 하나만). 이 친구 한 명 얘기만 해라 (다른 친구 이름 꺼내지 마라). 목록·마크다운 금지. 자료에 없는 건 지어내지 마라." + NL
             + '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
+        # not cached: he speaks up at most once an hour, so a copy would mostly be paid for and never read
         system = "\n\n".join([head, take_examples(self._rng), *voice_head(self._data, self._rng),
                               *voice_tail(self._data, self._index, retrieval_query([]))])
         prompt = ((f"[사건] 네 계정({nickname})" if me else f"[사건] {name}({nickname})") + NL + "[자료]" + NL + facts + NL + NL
@@ -1276,8 +1283,7 @@ class Responder:
         head = ("너는 디스코드 서버 '감비아'에서 친구 우윤수처럼 말하는 봇이다. " + task + extra +
                 f"- 1~{max_lines}줄, 한 줄은 50자 안팎 (수치를 말하려면 길어져도 된다). 목록·마크다운·존댓말 금지.\n"
                 '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
-        system = "\n\n".join([head, *voice_head(self._data, self._rng),
-                              *voice_tail(self._data, self._index, retrieval_query(history))])
+        system = self._voice_system(head, retrieval_query(history))
         prompt = (f"[최근 대화]\n{render_history(history[-8:])}\n\n[자료]\n" + "\n\n".join(facts) +
                   ("\n\n▶ 윤수로서 물은 것만 알려줘라." if live else "\n\n▶ 윤수로서 평가 한마디 해라."))
         try:
@@ -1317,8 +1323,7 @@ class Responder:
             f"- 1~{MAX_GAME_LINES}줄, 한 줄은 50자 안팎 (근거를 말하려면 조금 길어져도 된다). 설명문 말고 채팅에서 툭 던지는 말로.\n"
             "- 목록·번호·마크다운·존댓말 금지. '분석 결과', '자료에 따르면' 같은 말도 금지.\n"
             '- 출력은 JSON 하나만: {"reply": true, "messages": ["..."]}')
-        system = "\n\n".join(voice_static(self._data)) + CACHE_BREAK + "\n\n".join(
-            [*voice_flex(self._data, self._rng), *voice_tail(self._data, self._index, retrieval_query(history)), head])
+        system = self._voice_system(head, retrieval_query(history), CACHE_BREAK)
         prompt = f"[최근 대화]\n{render_history(history[-8:])}\n\n[자료]\n" + "\n\n".join(facts) + "\n\n▶ 윤수로서 이 기록을 평가해라."
         try:
             messages = self._backed(system, prompt, " ".join([*facts, subject, _NAMES_WITH_NUMBERS]), "", MAX_GAME_LINES, "[자료]")

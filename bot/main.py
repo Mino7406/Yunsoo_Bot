@@ -2418,6 +2418,9 @@ class YunsooBot(discord.Client):
                                    self.known_people()[0] if self.accounts is not None else None, self._last_record.get(channel_id))
                         or any(newcomers.pick(self, channel_id, l) is not None for l in more)):
                     session.requeue(late)  # the next tick handles it properly: says bye, looks up stats, searches
+                elif all((l.aside or not l.new) and l.aside not in {h.author for h in history if h.new} for l in more):
+                    # all of it was said to somebody who asked nothing: the answer stands, writing it anew would only cost a second call
+                    history = fresh
                 else:
                     history = fresh
                     if should_answer(history, self._rng):

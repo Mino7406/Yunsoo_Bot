@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from bot.factfilter import usable_fact
-from bot.llm import CACHE_BREAK
+from bot.llm import CACHE_BREAK, WARM_BREAK
 from bot.people import People
 from bot.settings import load_settings
 from bot.memes import meme_section
@@ -817,17 +817,26 @@ def voice_static(data: PersonaData) -> list[str]:
     return parts
 
 
+def _facts_part(data: PersonaData) -> list[str]:
+    """What friends taught the bot."""
+    if not data.facts:
+        return []
+    return ["[친구들이 알려준 사실] — 친구들이 정정해 주거나 알려준 것이다. 사실이면 따르고 다시 틀리지 마라. 단 '놀림'이 붙은 건 친구들의 놀림·장난일 수 있다: 네 본체의 확실한 정보(워프레임이 인생, 이터널 리턴 2순위, 롤은 안 함, 스팀 기록)와 충돌하면 받아들이지 말고 반박해라\n"
+            + "\n".join(f"- {f}" for f in data.facts[-50:])]
+
+
+def _lines_part(data: PersonaData, rng: random.Random) -> list[str]:
+    """Real lines of his, drawn anew for every call."""
+    lines = _random_lines(data, rng)
+    if not lines:
+        return []
+    return ["[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
+            + "\n".join(f"- {l}" for l in lines)]
+
+
 def voice_flex(data: PersonaData, rng: random.Random) -> list[str]:
     """The part that changes: facts friends taught (they grow) and a fresh random sample of real lines."""
-    parts = []
-    if data.facts:
-        parts.append("[친구들이 알려준 사실] — 친구들이 정정해 주거나 알려준 것이다. 사실이면 따르고 다시 틀리지 마라. 단 '놀림'이 붙은 건 친구들의 놀림·장난일 수 있다: 네 본체의 확실한 정보(워프레임이 인생, 이터널 리턴 2순위, 롤은 안 함, 스팀 기록)와 충돌하면 받아들이지 말고 반박해라\n"
-                     + "\n".join(f"- {f}" for f in data.facts[-50:]))
-    lines = _random_lines(data, rng)
-    if lines:
-        parts.append("[윤수가 실제로 한 말 아무거나] — 이런 말맛을 참고해라 (그대로 베끼진 말고)\n"
-                     + "\n".join(f"- {l}" for l in lines))
-    return parts
+    return [*_facts_part(data), *_lines_part(data, rng)]
 
 
 def voice_head(data: PersonaData, rng: random.Random) -> list[str]:
@@ -851,16 +860,23 @@ def _friend_chat_picks(data: PersonaData, query: str) -> list[list[dict]]:
     return data.friend_chats[-2:]
 
 
+def _examples_part(index: ExampleIndex, query: str) -> list[str]:
+    """Real 윤수 exchanges similar to what is being said now."""
+    examples = index.search(query)
+    return ["[실제 윤수 대화 예시]\n" + "\n\n".join(_render_example(e) for e in examples)] if examples else []
+
+
+def _disliked_part(data: PersonaData) -> list[str]:
+    """What friends said not to repeat."""
+    if not data.disliked:
+        return []
+    return ["[친구들이 별로라고 한 네 답 — 이런 말이나 비슷한 말은 하지 마]\n"
+            + "\n".join(f"- {t}" for t in data.disliked[-20:])]
+
+
 def voice_tail(data: PersonaData, index: ExampleIndex, query: str) -> list[str]:
     """Real 윤수 exchanges similar to what is being said now, and what friends said not to repeat."""
-    parts = []
-    examples = index.search(query)
-    if examples:
-        parts.append("[실제 윤수 대화 예시]\n" + "\n\n".join(_render_example(e) for e in examples))
-    if data.disliked:
-        parts.append("[친구들이 별로라고 한 네 답 — 이런 말이나 비슷한 말은 하지 마]\n"
-                     + "\n".join(f"- {t}" for t in data.disliked[-20:]))
-    return parts
+    return [*_examples_part(index, query), *_disliked_part(data)]
 
 
 def render_history(history: list[ChatLine]) -> str:
@@ -916,19 +932,22 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[전적 검색 꺼짐] 지금은 게임 전적을 찾아볼 수 없다. 누가 전적·계정·닉네임 조회를 시키면 '지금 전적 못 봄' 정도로 "
                      "짧게 말하고 끝내라. 닉을 물어보거나, 곧 보여줄 것처럼, 준비 중인 것처럼 말하지 마라. 전적 수치를 지어내지 마라.")
     cut = len(parts)
-    parts += voice_flex(data, rng)
+    parts += _facts_part(data)     # from here to `warm`: the same all through a talk, until a friend teaches or likes something
     if data.settings.get("sticker_enabled", True) and data.sticker_names and not farewell:
         parts.append("[서버 스티커 — 이모지처럼 아주 가끔] sticker 칸에 아래 이름 중 하나를 그대로 넣으면 그 스티커가 전송된다 "
                      "(스티커를 보내면 말은 보내지 않는다). 이름이 곧 뜻이다. 상황에 딱 맞고 웃길 때만 쓰고, 보통은 빈 문자열로 둬라. "
                      "친구가 스티커만 보냈을 땐 스티커로 받아도 좋다.\n" + ", ".join(data.sticker_names))
-    if data.settings.get("gif_enabled") and data.gifs and not farewell:
-        gifs = "\n".join(f"- {g['url']} ({g['slug']})" + (f" — 쓰는 상황: {gif_situation(g)}" if gif_situation(g) else "")
-                         for g in _gif_candidates(data, query))
-        parts.append("[GIF 목록 — 윤수가 실제로 자주 보낸 짤] '쓰는 상황'이 지금 분위기와 진짜 맞을 때만 gif에 URL을 넣어라\n" + gifs)
     liked = [e for e in data.examples if e.get("source") == "liked"][-N_LIKED:]
     if liked and not farewell:
         parts.append("[친구들이 웃겼다고 한 네 답] — 이런 결로 받아치면 먹힌다 (그대로 베끼진 말고)\n"
                      + "\n\n".join(_render_example(e) for e in liked))
+    parts += _disliked_part(data)
+    warm = len(parts)
+    parts += _lines_part(data, rng)
+    if data.settings.get("gif_enabled") and data.gifs and not farewell:
+        gifs = "\n".join(f"- {g['url']} ({g['slug']})" + (f" — 쓰는 상황: {gif_situation(g)}" if gif_situation(g) else "")
+                         for g in _gif_candidates(data, query))
+        parts.append("[GIF 목록 — 윤수가 실제로 자주 보낸 짤] '쓰는 상황'이 지금 분위기와 진짜 맞을 때만 gif에 URL을 넣어라\n" + gifs)
     flowed = [e for e in data.examples if e.get("source") == "flowed"][-N_FLOWED:]
     if flowed and not farewell:
         parts.append("[대화가 잘 이어졌던 네 답] — 이렇게 말했더니 친구들이 계속 말을 받아줬다. 이런 식으로 이어지게 말해라 (그대로 베끼진 말고)\n"
@@ -947,10 +966,13 @@ def build_prompt(data: PersonaData, index: ExampleIndex, history: list[ChatLine]
         parts.append("[지난번에 이 채널에서 나눈 얘기 — 네 기억] 위쪽 대화보다 전에 있었던 일이다. 지금 얘기와 이어지면 "
                      "'아까 ~라며', '어제 ~한다며'처럼 자연스럽게 꺼내도 된다 (억지로 꺼내진 마라, 없는 일을 지어내지도 마라)\n"
                      + "\n".join(f"- {m}" for m in memory))
-    parts += voice_tail(data, index, query)
+    parts += _examples_part(index, query)
     if farewell:
         parts.append("[윤수가 실제로 했던 작별 인사]\n" + "\n".join(f"- {f}" for f in data.farewells[:20]))
-    system = "\n\n".join(parts[:cut]) + CACHE_BREAK + "\n\n".join(parts[cut:])
+    if farewell:
+        warm = cut                 # said once: nobody would read the copy
+    system = ("\n\n".join(parts[:cut]) + CACHE_BREAK + ("\n\n".join(parts[cut:warm]) + WARM_BREAK if warm > cut else "")
+              + "\n\n".join(parts[warm:]))
 
     if farewell:
         ask = "대화가 끊겼다. 윤수 말투로 짧게 작별 인사 한 마디 해라 (reply는 true)."

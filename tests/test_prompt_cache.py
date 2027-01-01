@@ -4,9 +4,11 @@ from types import SimpleNamespace
 
 import anthropic
 import httpx2
+import pytest
 
-from bot.llm import CACHE_BREAK, ClaudeProvider
+from bot.llm import CACHE_BREAK, WARM_BREAK, ClaudeProvider, Finding, LLMReply
 from bot.persona import ChatLine, ExampleIndex, build_prompt
+from bot.responder import Responder
 from tests.test_persona import data
 
 
@@ -98,7 +100,96 @@ def test_gemini_never_sees_the_break_marker():
     g._client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: SimpleNamespace(
         text='{"reply": false, "messages": []}', candidates=[SimpleNamespace(finish_reason="STOP")], prompt_feedback=None)))
     try:
-        g.generate("A" + CACHE_BREAK + "B", "p")
+        g.generate("A" + CACHE_BREAK + "B" + WARM_BREAK + "C", "p")
     except Exception:
         pass
-    assert CACHE_BREAK not in captured["system_instruction"] and captured["system_instruction"] == "A\n\nB"
+    assert CACHE_BREAK not in captured["system_instruction"] and captured["system_instruction"] == "A\n\nB\n\nC"
+
+
+# ------------------------------------------------------------------ what changes only now and then: cached for the five minutes of a talk
+def lived_in():
+    """A persona that has been among friends for a while."""
+    d = data()
+    d.facts, d.disliked, d.sticker_names = ["철수는 대구 삼"], ["그건 좀"], ["잘자콘"]
+    d.examples += [{"context": [{"author": "철수", "text": "너 뭐함"}], "reply": ["니 생각"], "source": "liked"}]
+    d.settings["sticker_enabled"] = True
+    return d
+
+
+def test_what_changes_only_now_and_then_is_the_same_whatever_is_said():
+    d = lived_in()
+    idx = ExampleIndex(d.examples)
+    runs = [build_prompt(d, idx, [ChatLine("철수", t, "human", new=True)], rng=random.Random(i))[0] for i, t in enumerate(["점심 뭐먹냐", "게임 ㄱ?"])]
+    warm = {r.split(CACHE_BREAK)[1].split(WARM_BREAK)[0] for r in runs}
+    assert len(warm) == 1
+    text = warm.pop()
+    assert all(w in text for w in ("철수는 대구 삼", "그건 좀", "잘자콘", "니 생각"))
+    for r in runs:
+        each = r.split(WARM_BREAK)[1]
+        assert "[실제 윤수 대화 예시]" in each and "[GIF 목록" in each and "[윤수가 실제로 한 말 아무거나]" not in text
+        assert all(r.count(head) == 1 for head in ("[친구들이 알려준 사실]", "[서버 스티커", "[친구들이 웃겼다고 한 네 답]", "[친구들이 별로라고 한 네 답"))
+
+
+def test_a_new_persona_has_nothing_to_keep_warm():
+    d = data()
+    assert WARM_BREAK not in build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "ㅎㅇ", "human", new=True)])[0]
+
+
+def test_claude_keeps_the_second_part_for_five_minutes():
+    p, fm = claude(msg())
+    p.generate("PERSONA" + CACHE_BREAK + "FACTS" + WARM_BREAK + "PER-CALL", "prompt")
+    assert fm.calls[0]["system"] == [{"type": "text", "text": "PERSONA", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                                     {"type": "text", "text": "FACTS", "cache_control": {"type": "ephemeral"}},
+                                     {"type": "text", "text": "PER-CALL"}]
+
+
+def test_a_prompt_may_have_only_a_part_for_five_minutes():
+    p, fm = claude(msg())
+    p.generate("VOICE" + WARM_BREAK + "TASK", "prompt")
+    assert fm.calls[0]["system"] == [{"type": "text", "text": "VOICE", "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": "TASK"}]
+
+
+def test_a_goodbye_keeps_nothing_warm():
+    """It is said once, and its second part differs from that of a talk: nobody would ever read the copy."""
+    d = lived_in()
+    system = build_prompt(d, ExampleIndex(d.examples), [ChatLine("철수", "ㅎㅇ", "human", new=True)], farewell=True)[0]
+    assert WARM_BREAK not in system and CACHE_BREAK in system and "철수는 대구 삼" in system
+
+
+# ------------------------------------------------------------------ answers about games, the weather, a link: the voice is cached as well
+HIST = [ChatLine("철수", "윤수봇 점심 뭐먹냐", "human", new=True, to_bot=True)]
+
+
+class Model:
+    def __init__(self):
+        self.systems = []
+
+    def generate(self, system, prompt, **kw):
+        self.systems.append(system)
+        return LLMReply(True, ["ㄱㅊ"], None)
+
+
+def asks(what):
+    """The system prompt the model gets for one kind of answer."""
+    model, d = Model(), lived_in()
+    r = Responder(d, ExampleIndex(d.examples), model, rng=random.Random(0))
+    if what == "record":
+        r.judge_record(HIST, ["데스가 많음"], "철수의 롤 전적")
+    elif what == "er":
+        r.answer_er(HIST, [("철수", SimpleNamespace(nickname="찌우", facts="3등", files=[]))])
+    elif what == "facts":
+        r.answer_character(HIST, ["서울 3도"], "날씨", True, 3)
+    else:
+        from bot.gameinfo import InfoQuestion
+        r._voice_findings(HIST, InfoQuestion("other", "", ()), "점심 뭐먹냐", [Finding("T1이 우승했다", "https://a.com")], [])
+    return model.systems[0]
+
+
+@pytest.mark.parametrize("what, task", [("er", "전적 이미지는 이미 올렸다"), ("facts", "목록·마크다운·존댓말 금지"), ("search", "[확인된 사실]에 있는 것만 말해라")])
+def test_every_answer_he_is_asked_for_shares_the_cached_voice(what, task):
+    system = asks(what)
+    static, _, rest = system.partition(WARM_BREAK)                             # five minutes: these come in bursts, or once in hours
+    assert CACHE_BREAK not in system
+    assert static == asks("record").partition(CACHE_BREAK)[0] and "STYLE_GUIDE_TEXT" in static      # the same for all of them
+    assert task in rest and "STYLE_GUIDE_TEXT" not in rest
+    assert all(w in rest for w in ("철수는 대구 삼", "그건 좀", "[실제 윤수 대화 예시]"))                 # nothing of it is lost

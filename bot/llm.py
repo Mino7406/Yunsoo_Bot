@@ -14,6 +14,9 @@ MAX_MESSAGES = 4          # what an answer may need at most (Warframe builds); o
 # Marks where the part of a system prompt that never changes between calls ends. Claude caches everything before it
 # (a cache read costs a tenth of normal input), Gemini just ignores the mark.
 CACHE_BREAK = "\n\n<<<CACHE_BREAK>>>\n\n"
+# ...and where the part ends that is worth keeping for five minutes only: what changes now and then (a new fact, a 👎), or the voice of
+# an answer that is not asked for all the time. Writing an hour's copy costs double the normal input, one for five minutes a quarter more.
+WARM_BREAK = "\n\n<<<WARM_BREAK>>>\n\n"
 # The kinds of job, each with a model of its own (config.py): what the friends read, what has to be looked up and got right, and the
 # small jobs behind the scenes (summing up, sorting, captions). Gemini does all of them with one model.
 CHAT, RESEARCH, SMALL = "chat", "research", "small"
@@ -197,7 +200,7 @@ class GeminiProvider:
         from google.genai import errors  # images are not sent to Gemini
 
         config = self._types.GenerateContentConfig(
-            system_instruction=system.replace(CACHE_BREAK, "\n\n"),
+            system_instruction=system.replace(CACHE_BREAK, "\n\n").replace(WARM_BREAK, "\n\n"),
             response_mime_type="application/json",
             response_schema=self._schema,
             safety_settings=self._safety,
@@ -254,12 +257,16 @@ class ClaudeProvider:
         self._cache_ttl: str | None = "1h"  # replies come in bursts with gaps: an hour keeps the persona cached between them
 
     def _system(self, system: str):
-        """The persona part before CACHE_BREAK as a cached block, the part that changes every call after it."""
-        if CACHE_BREAK not in system:
-            return system
-        static, dynamic = system.split(CACHE_BREAK, 1)
-        control = {"type": "ephemeral", **({"ttl": self._cache_ttl} if self._cache_ttl else {})}
-        return [{"type": "text", "text": static, "cache_control": control}, {"type": "text", "text": dynamic}]
+        """The part before CACHE_BREAK as a cached block, the one up to WARM_BREAK as one kept for five minutes (a prompt may have either,
+        both or none), and the part that changes every call after them."""
+        blocks, rest = [], system
+        if CACHE_BREAK in rest:
+            static, rest = rest.split(CACHE_BREAK, 1)
+            blocks.append({"type": "text", "text": static, "cache_control": {"type": "ephemeral", **({"ttl": self._cache_ttl} if self._cache_ttl else {})}})
+        if WARM_BREAK in rest:
+            warm, rest = rest.split(WARM_BREAK, 1)
+            blocks.append({"type": "text", "text": warm, "cache_control": {"type": "ephemeral"}})
+        return [*blocks, {"type": "text", "text": rest}] if blocks else system
 
     @staticmethod
     def _log_usage(resp, model: str) -> None:
