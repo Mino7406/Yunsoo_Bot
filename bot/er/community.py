@@ -2,20 +2,21 @@
 they reach anyone else. Anything found here is unconfirmed (anybody can post, and a code can be fake), so it is
 announced as a tip, never as official. The gallery's pinned "쿠폰 모음집" notice is re-read too, since its admins edit it."""
 import html
+import io
 import re
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
-from bot.er.news import NewsError, read_body
+import certifi
+import pycurl
+
+from bot.er.news import NewsError
 
 BASE = "https://gall.dcinside.com"
 GALLERY = "bser"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-           "Accept-Language": "ko-KR,ko;q=0.9", "Referer": f"{BASE}/mgallery/board/lists/?id={GALLERY}",
-           "Accept-Encoding": "gzip"}  # ~48 KB on the wire instead of ~236 KB, every 45 seconds
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; YunsooBot/1.0)",
+           "Accept-Language": "ko-KR,ko;q=0.9", "Referer": f"{BASE}/mgallery/board/lists/?id={GALLERY}"}
 TIMEOUT_S = 15
 _TITLE_HINT = re.compile(r"쿠폰|쿠번|쿠뽕|코드")
 _ROW = re.compile(r'(<tr class="ub-content[^>]*>)(.*?)</tr>', re.S)
@@ -58,12 +59,30 @@ class GalleryRow:
 
 
 def _http_get(path: str) -> str:
-    req = urllib.request.Request(BASE + path, headers=HEADERS)
+    """Cloudflare in front of DCinside answers urllib (HTTP/1.1 only) with a 403 check page since the end of 2026, and httpx with
+    HTTP/2 too. libcurl, which speaks HTTP/2, is let through."""
+    body = io.BytesIO()
+    c = pycurl.Curl()
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-            return read_body(r)
-    except (urllib.error.URLError, TimeoutError, OSError, EOFError) as e:
-        raise NewsError(f"dcinside: {e}") from e
+        c.setopt(c.URL, BASE + path)
+        c.setopt(c.HTTPHEADER, [f"{k}: {v}" for k, v in HEADERS.items()])
+        c.setopt(c.HTTP_VERSION, c.CURL_HTTP_VERSION_2TLS)
+        c.setopt(c.ACCEPT_ENCODING, "gzip")  # ~48 KB on the wire instead of ~236 KB, every 45 seconds
+        c.setopt(c.FOLLOWLOCATION, True)
+        c.setopt(c.MAXREDIRS, 5)
+        c.setopt(c.CAINFO, certifi.where())
+        c.setopt(c.TIMEOUT, TIMEOUT_S)
+        c.setopt(c.NOSIGNAL, True)  # it runs in worker threads
+        c.setopt(c.WRITEDATA, body)
+        c.perform()
+        status = c.getinfo(c.RESPONSE_CODE)
+    except pycurl.error as e:
+        raise NewsError(f"dcinside: {e.args[-1]}") from e
+    finally:
+        c.close()
+    if status != 200:
+        raise NewsError(f"dcinside: HTTP {status}")
+    return body.getvalue().decode("utf-8", "replace")
 
 
 def parse_rows(page: str) -> list[GalleryRow]:
